@@ -4,7 +4,7 @@
   sees it; a config page saves to POST /g/api/save/<box>, a one-time mailbox for one admin and one group.
 - /health for Docker.
 - /admin/* for the captain's agent, with the admin key as a Bearer token (ANTON_ADMIN_KEY_SHA256 holds its hash): pairing the WhatsApp number with a code
-  typed on the phone, and Anton's state with the end of its logs.
+  typed on the phone, the number's WhatsApp name and photo (anton/avatar.jpg), and Anton's state with the end of its logs.
 """
 
 from __future__ import annotations
@@ -110,6 +110,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/admin/pair" and self._admin():
             body = self._body()
             return self._json(200, pair(re.sub(r"\D", "", str(body.get("number") or "")), bool(body.get("force"))))
+        if path == "/admin/profile" and self._admin():
+            name = str(self._body().get("name") or "Anton")
+            try:
+                bridge._call("POST", "anton/profile", {"name": name, "picture": str(settings.PACKAGE / "avatar.jpg")})
+            except bridge.BridgeError as exc:
+                return self._json(502, {"error": str(exc)})
+            return self._json(200, {"ok": True, "name": name})
         return self._json(404, {"error": "no existe"})
 
 

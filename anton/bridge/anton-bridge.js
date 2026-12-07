@@ -11,9 +11,11 @@ const firstImport = source.indexOf('\nimport ');
 if (source.includes(ANCHOR) && firstImport !== -1) {
   const register = 'registerUrlButton(app, { getSock: () => sock, isConnected: () => !!sock && connectionState === '
     + "'connected', enqueueSend, trackSentMessageId, messageStore, timeoutMs: SEND_TIMEOUT_MS });\n"
-    + 'registerGroups(app, { getSock: () => sock, messageQueue, maxQueue: MAX_QUEUE_SIZE, sessionDir: SESSION_DIR });\n';
+    + 'registerGroups(app, { getSock: () => sock, messageQueue, maxQueue: MAX_QUEUE_SIZE, sessionDir: SESSION_DIR });\n'
+    + 'registerProfile(app, { getSock: () => sock });\n';
   const patched = `${source.slice(0, firstImport)}\nimport { registerUrlButton } from './url_button.js';`
     + `\nimport { registerGroups } from './groups.js';`
+    + `\nimport { registerProfile } from './profile.js';`
     + source.slice(firstImport).replace(ANCHOR, `\n${register}${ANCHOR}`);
   const generated = new URL('./bridge.anton.generated.js', import.meta.url);
   writeFileSync(generated, patched);

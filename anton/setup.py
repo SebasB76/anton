@@ -27,7 +27,7 @@ TOOLSETS = ["anton", "web", "skills", "delegation", "cronjob", "vision"]
 BLOCKED = ["terminal", "file", "code_execution", "memory", "session_search", "browser", "clarify"]
 BUILDER_TOOLSETS = ["terminal", "file", "web", "code_execution", "todo"]
 MENTION = r"(?<![\w@])@?anton\b"
-BRIDGE_FILES = ("anton-bridge.js", "url_button.js", "groups.js")
+BRIDGE_FILES = ("anton-bridge.js", "url_button.js", "groups.js", "profile.js")
 # What adopting a home leaves in place: Anton's own folder, WhatsApp's linked session, the bridge Hermes runs, and
 # Hermes' runtime (its installed environment and identity, the shell's dotfiles).
 KEEP = {"anton", "platforms", "scripts", "installs", "install_id", ".install_id.lock", ".local", ".bashrc", ".profile",

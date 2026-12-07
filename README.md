@@ -74,6 +74,9 @@ One Hermes home serves everything (no profiles; the builder runs on its own home
    aside as `session.old-<date>` and restarts the gateway without WhatsApp; call again for the code. `"force": true`
    re-links a session that still works, e.g. to gain shared history on an older link.
 
+4. Name and photo: `POST /admin/profile` sets the number's WhatsApp name to Anton (or `{"name": "..."}`) and its
+   photo to `anton/avatar.jpg`.
+
 ### On a volume another bot used
 
 Anton can take over an existing Hermes volume to keep its linked number (e.g. the old Vinci/Comadre app). On the
