@@ -31,5 +31,6 @@ uv sync
 uv run pytest
 uvx ruff check .
 docker build -t anton:local .
+# ANTON_ADMIN_KEY: the key whose sha256 is the app's ANTON_ADMIN_KEY_SHA256
 curl -H "Authorization: Bearer $ANTON_ADMIN_KEY" "$ANTON_PUBLIC_URL/admin/status"
 ```

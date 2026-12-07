@@ -1,13 +1,19 @@
 """`python3 -m anton.setup`: makes $HERMES_HOME Anton's, on every container start (deploy/cont-init.sh) and in the
 E2E. It installs the plugin, the personality and the skill, writes the keys of config.yaml and .env that Anton owns
-(leaving the rest as Hermes keeps it), puts the bridge patch next to Hermes' bridge.js, and sets up the `builder`
-profile that programs Anton when the captain asks."""
+(leaving the rest as Hermes keeps it), puts the bridge patch next to Hermes' bridge.js, and sets up the builder's
+separate Hermes home (anton/builder-home), which programs Anton when the captain asks.
+
+A home that served something else before (Vinci's volume, with the same WhatsApp number already linked) is adopted
+once: everything in it but WhatsApp's session and Hermes' own runtime moves untouched to legacy-<date>/, so nothing
+of the old bot runs (profiles, crons, plugins, personality, its conversations) and nothing of it is deleted."""
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
+from datetime import datetime
 from pathlib import Path
 
 try:
@@ -22,6 +28,35 @@ BLOCKED = ["terminal", "file", "code_execution", "memory", "session_search", "br
 BUILDER_TOOLSETS = ["terminal", "file", "web", "code_execution", "todo"]
 MENTION = r"(?<![\w@])@?anton\b"
 BRIDGE_FILES = ("anton-bridge.js", "url_button.js", "groups.js")
+# What adopting a home leaves in place: Anton's own folder, WhatsApp's linked session, the bridge Hermes runs, and
+# Hermes' runtime (its installed environment and identity, the shell's dotfiles).
+KEEP = {"anton", "platforms", "scripts", "installs", "install_id", ".install_id.lock", ".local", ".bashrc", ".profile",
+        ".bash_logout"}
+
+
+def adopt(home: Path) -> Path | None:
+    """The first time Anton starts on a home some other bot used, its things move to legacy-<date>/. Returns where."""
+    marker = home / "anton" / "home.json"
+    if marker.exists():
+        return None
+    profiles = [p for p in (home / "profiles").glob("*") if p.is_dir()]
+    plugins = [p for p in (home / "plugins").glob("*") if p.is_dir() and p.name != "anton"]
+    legacy = None
+    # Vinci left vinci/ and its profiles; Comadre over Vinci left comadre/, vinci-archivo/ and its plugin.
+    if profiles or plugins or any((home / name).exists() for name in ("vinci", "vinci-archivo", "comadre")):
+        legacy = home / f"legacy-{datetime.now():%Y%m%d-%H%M%S}"
+        legacy.mkdir(mode=0o700)
+        for item in home.iterdir():
+            if item.name not in KEEP and not item.name.startswith("legacy-"):
+                os.replace(item, legacy / item.name)
+        for item in (home / "platforms").glob("*"):  # Telegram's or any other platform's state goes too
+            if item.name != "whatsapp":
+                (legacy / "platforms").mkdir(exist_ok=True)
+                os.replace(item, legacy / "platforms" / item.name)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({"since": datetime.now().isoformat(timespec="seconds"),
+                                  "legacy": str(legacy) if legacy else None}), encoding="utf-8")
+    return legacy
 
 
 def _merge(base: dict, extra: dict) -> dict:
@@ -33,16 +68,16 @@ def _merge(base: dict, extra: dict) -> dict:
     return base
 
 
-def _write_config(path: Path, managed: dict) -> None:
+def write_config(path: Path, managed: dict) -> None:
     current = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
     merged = _merge(current if isinstance(current, dict) else {}, managed)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(merged, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
 
-def _write_env(path: Path, values: dict) -> None:
+def write_env(path: Path, values: dict, drop: tuple = ()) -> None:
     lines = [ln for ln in (path.read_text(encoding="utf-8").splitlines() if path.exists() else [])
-             if ln.split("=", 1)[0] not in values]
+             if ln.split("=", 1)[0] not in {*values, *drop}]
     path.write_text("\n".join([*lines, *(f"{k}={v}" for k, v in values.items())]) + "\n", encoding="utf-8")
     path.chmod(0o600)
 
@@ -66,6 +101,9 @@ def bridge(home: Path) -> str | None:
 
 def main() -> int:
     home = settings.home()
+    legacy = adopt(home)
+    if legacy:
+        print(f"[anton] lo que había en {home} quedó apartado en {legacy}")
     plugin = home / "plugins" / "anton"
     shutil.rmtree(plugin, ignore_errors=True)
     shutil.copytree(settings.PACKAGE, plugin, ignore=shutil.ignore_patterns("__pycache__"))
@@ -73,12 +111,15 @@ def main() -> int:
     (home / "skills" / "anton").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(settings.PACKAGE / "soul" / "SKILL.md", home / "skills" / "anton" / "SKILL.md")
 
-    whatsapp = {"reply_prefix": "", "unauthorized_dm_behavior": "ignore", "mention_patterns": [MENTION],
+    # Unpaired, the gateway would wait on a bridge forever. Only an explicit `enabled` here turns WhatsApp off:
+    # WHATSAPP_ENABLED=false in .env loses to Hermes' plugin pass, which enables it again from the keys below.
+    whatsapp = {"enabled": (settings.whatsapp_session() / "creds.json").exists(), "reply_prefix": "",
+                "unauthorized_dm_behavior": "ignore", "mention_patterns": [MENTION],
                 "bridge_port": int(os.environ.get("ANTON_BRIDGE_PORT") or 3000)}
     script = bridge(home)
     if script:
         whatsapp["bridge_script"] = script
-    _write_config(home / "config.yaml", {
+    write_config(home / "config.yaml", {
         "model": _model(),
         "timezone": str(settings.tz()),
         "group_sessions_per_user": False,  # one conversation per group, whoever writes
@@ -100,17 +141,16 @@ def main() -> int:
            "WHATSAPP_REQUIRE_MENTION": "true",
            # Without a home channel Hermes tells whoever writes first to run /sethome: nobody in a group should read that.
            "WHATSAPP_HOME_CHANNEL": settings.captain() or "none"}
-    if (settings.whatsapp_session() / "creds.json").exists():  # unpaired, the gateway would wait on a bridge forever
-        env["WHATSAPP_ENABLED"] = "true"
-    _write_env(home / ".env", env)
+    write_env(home / ".env", env, drop=("WHATSAPP_ENABLED",))
 
-    builder = home / "profiles" / "builder"
+    # Outside profiles/: the root gateway multiplexes every profile there, and the builder must never be reachable.
+    builder = settings.builder_home()
     builder.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(settings.PACKAGE / "soul" / "BUILDER.md", builder / "SOUL.md")
-    _write_config(builder / "config.yaml", {"model": _model(), "timezone": str(settings.tz()),
+    write_config(builder / "config.yaml", {"model": _model(), "timezone": str(settings.tz()),
                                             "platform_toolsets": {"cli": BUILDER_TOOLSETS},
                                             "onboarding": {"profile_build": "off"}})
-    print(f"[anton] listo en {home} (WhatsApp {'vinculado' if 'WHATSAPP_ENABLED' in env else 'sin vincular'})")
+    print(f"[anton] listo en {home} (WhatsApp {'vinculado' if whatsapp['enabled'] else 'sin vincular'})")
     return 0
 
 

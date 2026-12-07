@@ -47,7 +47,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Personality and skill (Spanish, what users read) | `anton/soul/` |
 | Hermes home setup, on every boot | `anton/setup.py`, `deploy/` |
 
-One Hermes profile serves everything, with one conversation per group (`group_sessions_per_user: false`).
+One Hermes home serves everything (no profiles; the builder runs on its own home, `anton/builder-home`), with one conversation per group (`group_sessions_per_user: false`).
 
 ## Deploy (Coolify)
 
@@ -59,7 +59,7 @@ One Hermes profile serves everything, with one conversation per group (`group_se
    |---|---|
    | `ANTON_CAPTAIN` | the owner's WhatsApp number (country code, no «+») |
    | `ANTON_PUBLIC_URL` | the app's https domain |
-   | `ANTON_ADMIN_KEY` | a long random string, for `/admin/*` |
+   | `ANTON_ADMIN_KEY_SHA256` | the sha256 hex of a long random key you keep; `/admin/*` takes the key itself as a Bearer token |
    | `ANTON_PROVIDER`, `ANTON_MODEL` | the Hermes model provider and model, e.g. `deepseek` / `deepseek-chat` |
    | the provider's key | e.g. `DEEPSEEK_API_KEY` |
    | `GITHUB_TOKEN` | optional: fine-grained, this repo only (Contents and Pull requests: write; Checks: read) |
@@ -69,6 +69,17 @@ One Hermes profile serves everything, with one conversation per group (`group_se
    code. Type it on Anton's phone (WhatsApp → Dispositivos vinculados → Vincular con el número de teléfono). The
    gateway restarts with WhatsApp on. A device paired this way also receives the history a group admin shares when
    adding Anton.
+
+   If the session stops connecting (WhatsApp drops a linked device left offline for weeks), the same call sets it
+   aside as `session.old-<date>` and restarts the gateway without WhatsApp; call again for the code. `"force": true`
+   re-links a session that still works, e.g. to gain shared history on an older link.
+
+### On a volume another bot used
+
+Anton can take over an existing Hermes volume to keep its linked number (e.g. the old Vinci/Comadre app). On the
+first boot, `anton.setup` moves everything but the WhatsApp session and Hermes' runtime into `/opt/data/legacy-<date>/`
+(nothing is deleted), so no old profile, plugin, cron, personality or conversation runs. A session linked before
+Anton lacks the history-sharing flag only a new link declares: exported chats still work; `force` gains it.
 
 ## Develop
 

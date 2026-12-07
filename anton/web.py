@@ -3,12 +3,13 @@
 - /g/: the pages Anton sends as WhatsApp buttons (anton/web/), their data in the URL fragment, so the server never
   sees it; a config page saves to POST /g/api/save/<box>, a one-time mailbox for one admin and one group.
 - /health for Docker.
-- /admin/* for the captain's agent, with ANTON_ADMIN_KEY as a Bearer token: pairing the WhatsApp number with a code
+- /admin/* for the captain's agent, with the admin key as a Bearer token (ANTON_ADMIN_KEY_SHA256 holds its hash): pairing the WhatsApp number with a code
   typed on the phone, and Anton's state with the end of its logs.
 """
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import logging
@@ -17,10 +18,12 @@ import os
 import re
 import subprocess
 import threading
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 from . import bridge, group, settings, store
+from .setup import write_config, write_env
 
 log = logging.getLogger("anton")
 WEB = settings.PACKAGE / "web"
@@ -55,9 +58,9 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, json.dumps(data, ensure_ascii=False).encode())
 
     def _admin(self) -> bool:
-        key = settings.admin_key()
+        want = settings.admin_key_hash()
         given = self.headers.get("Authorization", "").removeprefix("Bearer ").strip()
-        return bool(key) and hmac.compare_digest(given.encode(), key.encode())
+        return bool(want and given) and hmac.compare_digest(hashlib.sha256(given.encode()).hexdigest(), want)
 
     def _body(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
@@ -72,7 +75,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         if path == "/health":
-            return self._json(200, {"ok": True, "paired": paired()})
+            return self._json(200, {"ok": True, "paired": paired(), "whatsapp": whatsapp()})
         if path == "/":
             return self._send(200, "Anton".encode(), "text/plain; charset=utf-8")
         if path == "/g":
@@ -105,7 +108,8 @@ class Handler(BaseHTTPRequestHandler):
                 log.warning("guardado de la página sin aviso al grupo: %s", exc)
             return self._json(200, {"ok": True})
         if path == "/admin/pair" and self._admin():
-            return self._json(200, pair(re.sub(r"\D", "", str(self._body().get("number") or ""))))
+            body = self._body()
+            return self._json(200, pair(re.sub(r"\D", "", str(body.get("number") or "")), bool(body.get("force"))))
         return self._json(404, {"error": "no existe"})
 
 
@@ -113,11 +117,33 @@ def paired() -> bool:
     return (settings.whatsapp_session() / "creds.json").exists()
 
 
-def pair(number: str) -> dict:
+def whatsapp() -> str:
+    """What the bridge says: connected, disconnected (reconnecting, or a session WhatsApp closed), or off."""
+    try:
+        return str(bridge._call("GET", "health", timeout=3).get("status") or "unknown")
+    except bridge.BridgeError:
+        return "off"
+
+
+def pair(number: str, force: bool = False) -> dict:
     """Links the number with an 8-character code typed on its phone (WhatsApp → Dispositivos vinculados → Vincular
-    con el número de teléfono). Once linked, the gateway restarts so its WhatsApp starts with that session."""
+    con el número de teléfono). Once linked, the gateway restarts so its WhatsApp starts with that session.
+
+    A session that is not connected (WhatsApp closes a linked device left offline for weeks), or any session with
+    `force`, is set aside first (session.old-<date>, never deleted) and the gateway restarts without WhatsApp; the
+    next call then shows the code. `force` is how an old session gets what only a new link declares, such as the
+    history a group admin shares when adding Anton."""
     if paired():
-        return {"paired": True}
+        state = whatsapp()
+        if state == "connected" and not force:
+            return {"paired": True, "whatsapp": state}
+        session = settings.whatsapp_session()
+        os.replace(session, session.with_name(f"session.old-{datetime.now():%Y%m%d-%H%M%S}"))
+        _whatsapp_enabled(False)
+        log.warning("sesión de WhatsApp apartada (%s): reinicio el gateway sin WhatsApp para vincular de nuevo", state)
+        threading.Timer(1.0, os.kill, (os.getpid(), 15)).start()
+        return {"paired": False, "whatsapp": state, "restarting": True,
+                "next": "en un minuto vuelve a llamar con «number» para recibir el código"}
     running = _PAIRING.get("proc")
     if running is None or running.poll() is not None:
         if not number:
@@ -144,15 +170,13 @@ def _watch(proc) -> None:
             _PAIRING["code"] = m[1]
     if proc.wait() == 0 and paired():
         log.info("WhatsApp vinculado: reinicio el gateway para encenderlo")
-        _enable_whatsapp()
-        os.kill(os.getpid(), 15)  # s6 starts the gateway again, now with WHATSAPP_ENABLED
+        _whatsapp_enabled(True)
+        os.kill(os.getpid(), 15)  # s6 starts the gateway again, now with WhatsApp on
 
 
-def _enable_whatsapp() -> None:
-    env = settings.home() / ".env"
-    lines = [ln for ln in (env.read_text(encoding="utf-8").splitlines() if env.exists() else [])
-             if not ln.startswith("WHATSAPP_ENABLED=")]
-    env.write_text("\n".join([*lines, "WHATSAPP_ENABLED=true"]) + "\n", encoding="utf-8")
+def _whatsapp_enabled(on: bool) -> None:
+    write_config(settings.home() / "config.yaml", {"whatsapp": {"enabled": on}})
+    write_env(settings.home() / ".env", {}, drop=("WHATSAPP_ENABLED",))
 
 
 def status() -> dict:
@@ -170,5 +194,6 @@ def status() -> dict:
         file = settings.home() / "logs" / name
         if file.exists():
             logs[name] = file.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
-    return {"paired": paired(), "public_url": settings.public_url(), "groups": groups, "pending_turns": turns,
-            "logs": logs}
+    home = settings.home() / "anton" / "home.json"
+    return {"paired": paired(), "whatsapp": whatsapp(), "public_url": settings.public_url(), "groups": groups,
+            "pending_turns": turns, "home": json.loads(home.read_text()) if home.exists() else None, "logs": logs}
