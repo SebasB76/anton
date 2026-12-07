@@ -21,6 +21,10 @@ def data() -> Path:
     return folder
 
 
+def builder_home() -> Path:
+    return data() / "builder-home"
+
+
 def whatsapp_session() -> Path:
     return home() / "platforms" / "whatsapp" / "session"
 
@@ -47,8 +51,10 @@ def bridge() -> str:
     return os.environ.get("ANTON_BRIDGE") or f"http://127.0.0.1:{os.environ.get('ANTON_BRIDGE_PORT') or 3000}"
 
 
-def admin_key() -> str:
-    return os.environ.get("ANTON_ADMIN_KEY", "")
+def admin_key_hash() -> str:
+    """The SHA-256 (hex) of the admin key: only the hash lives in the deploy's variables, the key stays with whoever
+    calls /admin/*."""
+    return os.environ.get("ANTON_ADMIN_KEY_SHA256", "").strip().lower()
 
 
 def github_token() -> str:

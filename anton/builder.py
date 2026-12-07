@@ -1,7 +1,7 @@
 """«Agreguemos esta funcionalidad»: the captain asks Anton for a change to Anton itself, and Anton programs it.
 
-Only the captain, in his private chat, has the tool (`program_feature`). The work runs in a thread of the gateway so
-the chat goes on: a fresh clone of the repo, a branch, and a coding agent (the `builder` Hermes profile: terminal and
+Only the captain, in a private chat, has the tool (`program_feature`). The work runs in a thread of the gateway so
+the chat goes on: a fresh clone of the repo, a branch, and a coding agent (Hermes on its own home, anton/builder-home: terminal and
 files, no WhatsApp, the repo's AGENTS.md as its rules) that writes the change and its tests. Then this module commits,
 pushes, opens the PR, waits for its checks and sends the captain the PR with a poll: «🚀 Mergear» merges it into
 main, «🗑️ Descartar» closes it. Deploying stays the captain's Redeploy click in Coolify.
@@ -27,7 +27,6 @@ from . import bridge, group, settings, store
 
 log = logging.getLogger("anton")
 
-PROFILE = "builder"
 AGENT_TIMEOUT = 50 * 60
 CHECKS_WAIT = 12 * 60
 PR_FILE = ".anton-pr.json"
@@ -100,10 +99,11 @@ def run(request: str, now: datetime) -> None:
                         str(work)], check=True, capture_output=True, timeout=600)
         _git(work, "remote", "set-url", "origin", f"https://github.com/{repo}.git")  # the agent never sees the token
         _git(work, "checkout", "-b", branch)
-        env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_TOKEN", "ANTON_ADMIN_KEY")}
-        agent = subprocess.run([shutil.which("hermes") or "hermes", "-p", PROFILE, "chat", "-q",
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
+        agent = subprocess.run([shutil.which("hermes") or "hermes", "chat", "-q",
                                 PROMPT.format(request=request, pr_file=PR_FILE), "--oneshot", "-Q", "--yolo",
-                                "--max-turns", "200"], cwd=work, env={**env, "TERMINAL_CWD": str(work)},
+                                "--max-turns", "200"], cwd=work, env={**env, "TERMINAL_CWD": str(work),
+                                                                        "HERMES_HOME": str(settings.builder_home())},
                                capture_output=True, text=True, timeout=AGENT_TIMEOUT)
         said = (agent.stdout or "").strip()[-500:]
         meta = {}
