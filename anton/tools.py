@@ -1,0 +1,334 @@
+"""The tools Anton's model calls. Each one reads the chat and the sender from the Hermes session of the turn it runs
+in, never from its arguments, so a group can only ever touch itself."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from datetime import datetime, timedelta
+
+from . import bridge, settings
+from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, clean_sections, config_page,
+                    describe, line, mine, open_box, page_url, send_poll)
+from .store import admins, aliases, connect, groups_of, human, is_admin, iso, jid, load, name_of, note_sent, plain, save
+
+log = logging.getLogger("anton")
+
+
+class Turn:
+    """Who and where this turn is, from Hermes' session variables."""
+
+    def __init__(self):
+        from gateway.session_context import get_session_env
+        self.chat = get_session_env("HERMES_SESSION_CHAT_ID", "")
+        self.ids = [i for i in (get_session_env("HERMES_SESSION_USER_ID", ""),
+                                get_session_env("HERMES_SESSION_USER_ID_ALT", "")) if i]
+        self.name = get_session_env("HERMES_SESSION_USER_NAME", "")
+        self.now = settings.now()
+
+    def group(self) -> str:
+        if not self.chat.endswith("@g.us"):
+            raise GroupError("esto se usa desde un grupo.")
+        return self.chat
+
+
+def _person(conn, chat: str, who: str) -> tuple[str, str]:
+    number = re.sub(r"\D", "", who)
+    if len(number) >= 8:
+        return number, who
+    want = plain(who)
+    rows = conn.execute("SELECT id, name FROM people WHERE chat = ? ORDER BY last_at DESC", (chat,)).fetchall()
+    hit = [r for r in rows if want and want in plain(r["name"])]
+    if not hit:
+        raise GroupError(f"no sé quién es «{who}» en este grupo: todavía no le he visto escribir.")
+    if len({r["id"] for r in hit}) > 1:
+        raise GroupError(f"hay varios «{who}»: " + ", ".join(sorted({r['name'] for r in hit})) + ". ¿Cuál?")
+    return hit[0]["id"], hit[0]["name"]
+
+
+def group_history(args: dict, t: Turn) -> dict:
+    chat = t.group()
+    limit = max(1, min(int(args.get("limit") or 60), 300))
+    where, params = ["m.chat = ?"], [chat]
+    if args.get("days"):
+        where.append("m.at >= ?")
+        params.append(iso(t.now - timedelta(days=float(args["days"]))))
+    if args.get("person"):
+        where.append("(m.name LIKE ? OR m.sender = ?)")
+        params += [f"%{args['person']}%", re.sub(r"\D", "", str(args["person"])) or "-"]
+    cond = " AND ".join(where)
+    with connect() as conn:
+        if args.get("query"):
+            words = [w for w in re.findall(r"\w+", plain(args["query"])) if len(w) > 1]
+            if not words:
+                raise GroupError("«query» necesita al menos una palabra.")
+            rows = conn.execute(f"SELECT m.* FROM messages_fts f JOIN messages m ON m.id = f.rowid "
+                                f"WHERE messages_fts MATCH ? AND {cond} ORDER BY m.at DESC LIMIT ?",
+                                [" OR ".join(f'"{w}"*' for w in words), *params, limit]).fetchall()
+            return {"encontrados": len(rows), "mensajes": [line(r) for r in reversed(rows)]}
+        total = conn.execute(f"SELECT COUNT(*) n, MIN(m.at) a, MAX(m.at) b FROM messages m WHERE {cond}", params).fetchone()
+        people = conn.execute(f"SELECT COALESCE(NULLIF(m.name, ''), m.sender) who, COUNT(*) n, MAX(m.at) last "
+                              f"FROM messages m WHERE {cond} AND m.source <> 'anton' GROUP BY who ORDER BY n DESC "
+                              f"LIMIT 60", params).fetchall()
+        rows = conn.execute(f"SELECT m.* FROM messages m WHERE {cond} ORDER BY m.at DESC LIMIT ?",
+                            [*params, limit]).fetchall()
+        admins(conn, chat, t.now)
+        data = load(conn, chat)
+        wrote = {i for r in conn.execute("SELECT id FROM people WHERE chat = ?", (chat,)) for i in aliases([r["id"]])}
+    silent = sum(1 for p in data.get("participants") or [] if not set(p["ids"]) & wrote)
+    return {"mensajes_total": total["n"], "desde": total["a"], "hasta": total["b"],
+            "personas_en_el_grupo": len(data.get("participants") or []) or None,
+            "nunca_escribieron_desde_que_estoy": silent if data.get("participants") else None,
+            "quien_escribe": [{"persona": p["who"], "mensajes": p["n"], "ultimo": (p["last"] or "")[:10]} for p in people],
+            "ultimos": [line(r) for r in reversed(rows)]}
+
+
+def group_update(args: dict, t: Turn) -> dict:
+    chat = t.group()
+    changes = args.get("changes") or []
+    if not isinstance(changes, list) or not changes:
+        raise GroupError("«changes» es una lista de {kind, value}.")
+    for c in changes:
+        if not isinstance(c, dict) or c.get("kind") not in CHANGE_KINDS or not str(c.get("value") or "").strip():
+            raise GroupError(f"cada cambio lleva «kind» ({', '.join(CHANGE_KINDS)}) y «value».")
+    free = [c for c in changes if c["kind"] in FREE_KINDS]
+    gated = [c for c in changes if c["kind"] not in FREE_KINDS]
+    with connect() as conn:
+        data = load(conn, chat)
+        done = [apply(data, c, "Anton", t.now) for c in free]
+        admin = is_admin(conn, chat, t.ids, t.now)
+        if gated and admin:
+            done += [apply(data, c, t.name or "un admin", t.now) for c in gated]
+        save(conn, chat, data)
+    if gated and not admin:
+        who = t.name or "Alguien"
+        question = f"{who} propone: " + "; ".join(describe(c) for c in gated)
+        send_poll(chat, f"¿Aplico esto? {question}"[:255], ["✅ Sí, aplícalo", "❌ No"],
+                  {"kind": "decide", "who": "admins", "changes": gated, "proposer_name": who}, t.now)
+        return {"hecho": done, "propuesta": question,
+                "message": "No es admin: mandé una encuesta al grupo donde solo cuenta el voto de un admin. Dilo en "
+                           "una línea, nombrando a los admins si los sabes."}
+    return {"hecho": done, "message": "Guardado. Dilo en una línea."}
+
+
+def group_ask(args: dict, t: Turn) -> dict:
+    chat = t.group()
+    options = [str(o).strip()[:100] for o in args.get("options") or [] if str(o).strip()]
+    if not 2 <= len(options) <= MAX_OPTIONS or len(set(options)) != len(options):
+        raise GroupError(f"una encuesta lleva de 2 a {MAX_OPTIONS} opciones distintas.")
+    question = str(args.get("question") or "").strip()
+    if not question:
+        raise GroupError("falta «question».")
+    kind = "tally" if args.get("kind") == "tally" else "decide"
+    send_poll(chat, question, options, {"kind": kind, "who": "admins" if args.get("who") == "admins" else "anyone",
+                                        "action": str(args.get("action") or "")[:500]}, t.now)
+    return {"message": "Encuesta enviada. No repitas las opciones en tu mensaje."
+                       + (" Cuando alguien decida, te llega como un turno nuevo." if kind == "decide" else "")}
+
+
+def group_page(args: dict, t: Turn) -> dict:
+    chat = t.group()
+    if not settings.public_url():
+        raise GroupError("no tengo dirección pública para mis páginas (ANTON_PUBLIC_URL): dilo por chat.")
+    with connect() as conn:
+        data = load(conn, chat)
+        if args.get("kind") == "config":
+            if not data["roles"]:
+                raise GroupError("primero propone tus cargos con group_update role_propose.")
+            admins(conn, chat, t.now)
+            data = load(conn, chat)
+            targets = [p["ids"] for p in data.get("participants") or [] if p.get("admin")] or [data.get("added_by") or []]
+            targets = [ids for ids in targets if ids][:5]
+            if not targets:
+                raise GroupError("no sé quién es admin de este grupo.")
+            boxes = []
+            for ids in targets:
+                person = min(ids, key=len)  # the phone number when Baileys gave both
+                boxes.append((person, open_box(conn, chat, person, name_of(conn, chat, ids), t.now)))
+        else:
+            title = str(args.get("title") or "").strip()
+            if not title:
+                raise GroupError("falta «title».")
+            page = {"k": "page", "g": data.get("name") or "", "c": data.get("color"), "t": title[:120],
+                    "i": str(args.get("intro") or "")[:1000], "s": clean_sections(args.get("sections"))}
+            target, label = chat, None
+            if args.get("to"):
+                person, label = _person(conn, chat, str(args["to"]))
+                target = jid(person)
+    try:
+        if args.get("kind") == "config":
+            sent = []
+            for person, box in boxes:
+                text = (f"Para «{data.get('name') or 'tu grupo'}»: aquí prendes o apagas mis cargos, me agregas otros "
+                        "y me corriges lo que entendí mal.")
+                bridge.page(jid(person), text, "⚙️ Elegir mis cargos", page_url(config_page(data, box)))
+                note_sent(jid(person), text, t.now)
+                sent.append(person)
+            return {"enviada_a": len(sent), "message": f"La página de cargos le llegó por privado a {len(sent)} "
+                    "admin(s). Dilo en el grupo en una línea."}
+        text = str(args.get("text") or title)[:1000]
+        bridge.page(target, text, str(args.get("button") or f"📄 {title}")[:20], page_url(page))
+    except bridge.BridgeError as exc:
+        raise GroupError(f"WhatsApp no aceptó el mensaje ({exc}); inténtalo en un rato.") from None
+    note_sent(target, f"{text} [página: {title}]", t.now)
+    return {"message": (f"La página le llegó por privado a {label}. Dilo en una línea." if label else
+                        "La página ya está en el grupo como un botón. No repitas su contenido; di en una línea qué trae.")}
+
+
+def group_dm(args: dict, t: Turn) -> dict:
+    chat = t.group()
+    text = str(args.get("text") or "").strip()
+    if not text:
+        raise GroupError("falta «text».")
+    with connect() as conn:
+        person, name = _person(conn, chat, str(args.get("person") or ""))
+        group_name = load(conn, chat).get("name") or "el grupo"
+    message = f"(Desde «{group_name}») {text}"
+    try:
+        bridge.send(jid(person), message)
+    except bridge.BridgeError as exc:
+        raise GroupError(f"WhatsApp no aceptó el mensaje ({exc}).") from None
+    note_sent(jid(person), message, t.now)
+    return {"message": f"Le escribí por privado a {name}. En el grupo di solo que le escribiste, sin el contenido."}
+
+
+def group_relay(args: dict, t: Turn) -> dict:
+    chat = t.group()
+    target, text = plain(args.get("target") or ""), str(args.get("text") or "").strip()
+    if not target or not text:
+        raise GroupError("faltan «target» y «text».")
+    with connect() as conn:
+        options = {c: load(conn, c) for c in set(groups_of(conn, t.ids)) - {chat}}
+        source = load(conn, chat)
+    hits = [c for c, d in options.items() if target in plain(d.get("name") or "")]
+    if not hits:
+        names = [d.get("name") for d in options.values() if d.get("name")]
+        raise GroupError("no estoy en un grupo con ese nombre donde también estés tú"
+                         + (f". Los tuyos: {', '.join(names)}." if names else "."))
+    if len(hits) > 1:
+        raise GroupError("varios grupos se llaman así: " + ", ".join(options[c].get("name") for c in hits))
+    message = f"📣 Aviso desde «{source.get('name') or 'otro grupo'}», de {t.name or 'alguien'}:\n{text}"
+    try:
+        bridge.send(hits[0], message)
+    except bridge.BridgeError as exc:
+        raise GroupError(f"WhatsApp no aceptó el aviso ({exc}).") from None
+    note_sent(hits[0], message, t.now)
+    return {"message": f"Aviso enviado a «{options[hits[0]].get('name')}». Confírmalo en una línea."}
+
+
+def group_remind(args: dict, t: Turn) -> dict:
+    chat = t.group()
+    tz = settings.tz()
+    with connect() as conn:
+        if args.get("action") == "remove":
+            if not conn.execute("DELETE FROM reminders WHERE id = ? AND chat = ?",
+                                (int(args.get("reminder_id") or 0), chat)).rowcount:
+                raise GroupError("no hay un recordatorio pendiente con ese id.")
+            done = "Borrado"
+        else:
+            text = str(args.get("text") or "").strip()
+            if not text:
+                raise GroupError("falta «text».")
+            moments = []
+            for v in args.get("at") or []:
+                try:
+                    at = datetime.fromisoformat(str(v).strip().replace(" ", "T"))
+                except ValueError:
+                    raise GroupError(f"«{v}» no es una fecha YYYY-MM-DD HH:MM.") from None
+                at = at if at.tzinfo else at.replace(tzinfo=tz)
+                if at <= t.now:
+                    raise GroupError(f"«{v}» ya pasó.")
+                moments.append(at)
+            if not moments:
+                raise GroupError("falta «at»: una lista de fechas y horas.")
+            for at in moments:
+                conn.execute("INSERT INTO reminders(chat, text, at, by) VALUES (?, ?, ?, ?)",
+                             (chat, text[:1000], iso(at), t.name))
+            done = "Programado para el " + " y el ".join(human(at, tz) for at in moments)
+        pending = [{"id": r["id"], "cuando": human(datetime.fromisoformat(r["at"]), tz), "texto": r["text"]}
+                   for r in conn.execute("SELECT * FROM reminders WHERE chat = ? ORDER BY at", (chat,))]
+    return {"pendientes": pending, "message": done + ". Dilo así."}
+
+
+def my_groups(args: dict, t: Turn) -> dict:
+    return mine(t.ids, t.now)
+
+
+def program_feature(args: dict, t: Turn) -> dict:
+    captain = settings.captain()
+    if not captain or t.chat.endswith("@g.us") or not set(aliases(t.ids)) & set(aliases([captain])):
+        raise GroupError("solo el capitán puede pedirme programar algo, y por su chat privado.")
+    from . import builder
+    return builder.start(str(args.get("request") or ""), t.now)
+
+
+TEXT = {"type": "string"}
+TOOLS = [
+    (group_history, "Lee el historial de este grupo (el chat exportado o compartido, y todo lo que se dijo desde que "
+     "estás aquí, aunque no te hablaran). Sin «query»: estadísticas (cuántos mensajes, quién escribe cuánto, de qué fecha "
+     "a qué fecha) y los últimos mensajes. Con «query»: los mensajes que lo mencionan, con fecha y autor. «person» filtra "
+     "por quien escribió; «days» mira solo los últimos días.",
+     {"query": TEXT, "person": TEXT, "days": {"type": "number"}, "limit": {"type": "integer"}}, []),
+    (group_update, "Cambia lo que eres en este grupo. «changes» es una lista de {kind, value, note?}: brain (lo que "
+     "entendiste del grupo, en texto: qué es, quién es quién, qué se repite, qué falta; lo reemplaza entero), "
+     "role_propose (un cargo que propones; no se activa solo), role_on / role_off / role_add (activar, apagar o agregar "
+     "un cargo), goal_add / goal_done (una meta del grupo), correction (algo que entendiste mal), mode (yolo o normal), "
+     "color (#RRGGBB de tus páginas). brain y role_propose los guardas tú cuando quieras; lo demás lo aplica un admin: "
+     "si lo pide alguien que no es admin, sale una encuesta donde solo cuenta el voto de un admin.",
+     {"changes": {"type": "array", "items": {"type": "object", "properties": {
+         "kind": {"type": "string", "enum": list(CHANGE_KINDS)}, "value": TEXT, "note": TEXT},
+         "required": ["kind", "value"]}}}, ["changes"]),
+    (group_ask, "Pregunta algo al grupo con una encuesta de WhatsApp (votar es responder). kind «decide»: el primer "
+     "voto que cuenta lo decide y te llega como un turno nuevo; pon en «action» qué harás si dicen que sí. kind "
+     "«tally»: una votación abierta (una fecha, un lugar) que solo cuenta votos; ves el conteo en tu contexto. «who»: "
+     "anyone o admins (solo cuenta el voto de un admin).",
+     {"question": TEXT, "options": {"type": "array", "items": TEXT}, "kind": {"type": "string", "enum": ["decide", "tally"]},
+      "who": {"type": "string", "enum": ["anyone", "admins"]}, "action": TEXT}, ["question", "options"]),
+    (group_page, "Manda una página que se abre dentro de WhatsApp, con el diseño de Anton y el color del grupo. kind "
+     "«config»: la página donde un admin prende o apaga tus cargos, agrega otros, corrige lo que entendiste y elige el "
+     "modo y el color; le llega por privado a cada admin. kind «page»: una página que armas tú (un calendario, una lista, "
+     "un simulacro, una tabla, quién hace qué) con «title», «intro», «text» (el mensaje sobre el botón), «button» y "
+     "«sections»: cada una {type, title, items}. type list: items [{text, detail?}]; calendar: [{date YYYY-MM-DD, "
+     "time?, text, detail?}]; checklist: [{text, who?, done?}]; quiz: [{question, options[2-6], answer (índice), why?}]; "
+     "table: {columns[], rows[[]]}; text: {text}; people: [{name, note}]. «to»: alguien del grupo para mandársela por "
+     "privado.",
+     {"kind": {"type": "string", "enum": ["config", "page"]}, "title": TEXT, "intro": TEXT, "text": TEXT,
+      "button": TEXT, "to": TEXT, "sections": {"type": "array", "items": {"type": "object"}}}, ["kind"]),
+    (group_dm, "Escríbele por privado a alguien del grupo (lo delicado nunca va al grupo: notas, deudas, salud, algo "
+     "personal). «person»: su nombre como aparece en el grupo, o su número.", {"person": TEXT, "text": TEXT},
+     ["person", "text"]),
+    (group_relay, "Pasa un aviso a otro grupo donde también estás y donde también está quien te lo pide. «target»: el "
+     "nombre de ese grupo.", {"target": TEXT, "text": TEXT}, ["target", "text"]),
+    (group_remind, "Un aviso a una hora exacta en este grupo, sin el modelo: «at» es una lista de fechas y horas locales "
+     "YYYY-MM-DD HH:MM y «text» lo que dirá. action remove con «reminder_id» lo borra.",
+     {"action": {"type": "string", "enum": ["add", "remove"]}, "text": TEXT, "at": {"type": "array", "items": TEXT},
+      "reminder_id": {"type": "integer"}}, []),
+    (my_groups, "Lo de esta persona en todos los grupos donde está con Anton: qué es cada grupo, tus cargos, metas, "
+     "encuestas abiertas, recordatorios, lo último que se dijo y lo que le escribiste por privado. Úsalo en su chat "
+     "privado cuando pregunte por sus grupos o «qué tengo».", {}, []),
+    (program_feature, "Solo el capitán, en su chat privado: «agreguemos esta funcionalidad…». Programa el cambio en el "
+     "repositorio de Anton en segundo plano (clona, escribe el código y sus pruebas, abre un PR, espera las pruebas) y "
+     "le manda el PR con una encuesta para subirlo a main. «request»: lo que pidió, completo.",
+     {"request": TEXT}, ["request"]),
+]
+
+
+def register(ctx) -> None:
+    for fn, description, properties, required in TOOLS:
+        schema = {"name": fn.__name__, "description": description,
+                  "parameters": {"type": "object", "properties": properties, **({"required": required} if required else {})}}
+        ctx.register_tool(name=fn.__name__, toolset="anton", schema=schema, handler=_handler(fn))
+
+
+def _handler(fn):
+    def handle(args, **_):
+        try:
+            result = fn(dict(args or {}), Turn())
+        except GroupError as exc:
+            result = {"error": str(exc)}
+        except Exception as exc:  # the model reads it and tells the group, instead of a stuck turn
+            log.exception("herramienta %s", fn.__name__)
+            result = {"error": f"falló por dentro ({exc.__class__.__name__})."}
+        return json.dumps(result, ensure_ascii=False, default=str)
+    return handle

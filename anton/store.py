@@ -1,0 +1,298 @@
+"""Anton's one SQLite file (anton/anton.db): every group it is in, everything said there, its polls, the turns it owes
+a conversation, its reminders and the mailboxes of its pages. A tool only ever reads the chat its call comes from."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import sqlite3
+import unicodedata
+import zipfile
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from . import bridge, settings
+
+log = logging.getLogger("anton")
+
+DEFAULT_COLOR = "#7AF3C2"
+ADMINS_FRESH = timedelta(minutes=10)
+WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+          "noviembre", "diciembre")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS groups (chat TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY, chat TEXT NOT NULL, at TEXT NOT NULL, sender TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'text', key TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'live', UNIQUE(chat, key));
+CREATE INDEX IF NOT EXISTS messages_chat_at ON messages(chat, at);
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text, name, content='messages', content_rowid='id',
+  tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid, text, name) VALUES (new.id, new.text, new.name); END;
+CREATE TABLE IF NOT EXISTS people (chat TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
+  last_at TEXT NOT NULL, PRIMARY KEY(chat, id));
+CREATE TABLE IF NOT EXISTS decisions (poll TEXT PRIMARY KEY, chat TEXT NOT NULL, data TEXT NOT NULL, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (chat TEXT PRIMARY KEY, key TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY, chat TEXT NOT NULL, text TEXT NOT NULL, expires TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reminders (id INTEGER PRIMARY KEY, chat TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL,
+  by TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS boxes (id TEXT PRIMARY KEY, chat TEXT NOT NULL, person TEXT NOT NULL, name TEXT NOT NULL,
+  expires TEXT NOT NULL, used TEXT);
+"""
+
+
+@contextmanager
+def connect():
+    conn = sqlite3.connect(settings.data() / "anton.db", timeout=30)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.executescript(SCHEMA)
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def iso(at: datetime) -> str:
+    return at.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def parse(value) -> datetime | None:
+    try:
+        at = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+
+def human(at: datetime, tz: ZoneInfo) -> str:
+    local = at.astimezone(tz)
+    return f"{WEEKDAYS[local.weekday()]} {local.day} de {MONTHS[local.month - 1]}, {local:%H:%M}"
+
+
+def bare(user_id) -> str:
+    """«593…@s.whatsapp.net», «593…:12@…» or «1234…@lid» → its digits."""
+    return re.sub(r"[:@].*$", "", str(user_id or "").strip()).lstrip("+")
+
+
+def jid(person: str) -> str:
+    # A LID is 15 digits or more; a phone number with its country code is shorter.
+    return f"{person}@lid" if len(person) >= 15 else f"{person}@s.whatsapp.net"
+
+
+def plain(text) -> str:
+    text = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode()
+    return " ".join(re.sub(r"[^\w\s]", " ", text.lower()).split())
+
+
+def aliases(ids) -> list[str]:
+    """Each id with its other form (phone number ↔ LID), from the lid-mapping files Baileys keeps in the session."""
+    folder = settings.whatsapp_session()
+    found, queue = set(), [bare(i) for i in ids if i]
+    while queue:
+        current = queue.pop()
+        if not current.isdigit() or current in found:
+            continue
+        found.add(current)
+        for suffix in ("", "_reverse"):
+            try:
+                queue.append(bare(json.loads((folder / f"lid-mapping-{current}{suffix}.json").read_text("utf-8-sig"))))
+            except (OSError, ValueError):
+                pass
+    return sorted(found)
+
+
+def load(conn: sqlite3.Connection, chat: str) -> dict:
+    row = conn.execute("SELECT data FROM groups WHERE chat = ?", (chat,)).fetchone()
+    data = json.loads(row["data"]) if row else {}
+    for key, default in (("mode", "normal"), ("roles", []), ("goals", []), ("corrections", []), ("brain", ""),
+                         ("color", DEFAULT_COLOR)):
+        data.setdefault(key, default)
+    return data
+
+
+def save(conn: sqlite3.Connection, chat: str, data: dict) -> None:
+    conn.execute("INSERT INTO groups(chat, data) VALUES (?, ?) ON CONFLICT(chat) DO UPDATE SET data = excluded.data",
+                 (chat, json.dumps(data, ensure_ascii=False)))
+
+
+def known(conn: sqlite3.Connection, chat: str) -> bool:
+    return conn.execute("SELECT 1 FROM groups WHERE chat = ?", (chat,)).fetchone() is not None
+
+
+def add_message(conn: sqlite3.Connection, chat: str, at: datetime, text: str, *, sender: str = "", name: str = "",
+                kind: str = "text", key: str | None = None, source: str = "live") -> bool:
+    text = str(text or "").strip()
+    if not text:
+        return False
+    key = key or hashlib.sha1("\x1f".join((iso(at), sender or name, text)).encode()).hexdigest()[:20]
+    cur = conn.execute("INSERT OR IGNORE INTO messages(chat, at, sender, name, text, kind, key, source) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (chat, iso(at), sender, name, text, kind, key, source))
+    if cur.rowcount and sender and source == "live":
+        conn.execute("INSERT INTO people(chat, id, name, last_at) VALUES (?, ?, ?, ?) ON CONFLICT(chat, id) DO UPDATE "
+                     "SET name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE people.name END, "
+                     "last_at = excluded.last_at", (chat, sender, name, iso(at)))
+    return bool(cur.rowcount)
+
+
+def note_sent(chat: str, text: str, at: datetime | None = None) -> None:
+    """What Anton says in a chat goes in that chat's journal too."""
+    with connect() as conn:
+        add_message(conn, chat, at or settings.now(), text, sender="anton", name="Anton", source="anton")
+
+
+def remember_session(chat: str, key: str) -> None:
+    with connect() as conn:
+        conn.execute("INSERT INTO sessions(chat, key) VALUES (?, ?) ON CONFLICT(chat) DO UPDATE SET key = excluded.key",
+                     (chat, key))
+
+
+# -- the history: exported chats and what WhatsApp shares ------------------------------------------------------
+
+# iPhone: «[9/12/26, 18:05:11] Mateo: …»; Android: «9/12/26 18:05 - Mateo: …» (with «, » or «a. m.» in some
+# locales). Lines without «Name:» are WhatsApp's own notices.
+_TIME = r"(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap])?\.?\s*(?:m\.?)?"
+IOS_LINE = re.compile(rf"^\[(\d{{1,2}})[/.-](\d{{1,2}})[/.-](\d{{2,4}}),?\s+{_TIME}\]\s+([^:]{{1,80}}?):\s(.*)$", re.I)
+ANDROID_LINE = re.compile(rf"^(\d{{1,2}})[/.-](\d{{1,2}})[/.-](\d{{2,4}}),?\s+{_TIME}\s+[-–]\s+([^:]{{1,80}}?):\s(.*)$",
+                          re.I)
+ANY_START = re.compile(r"^\[?\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4},?\s+\d{1,2}:\d{2}")
+MEDIA_OMITTED = re.compile(r"^<?(?:multimedia omitido|media omitted|imagen omitida|image omitted|video omitido|"
+                           r"video omitted|audio omitido|audio omitted|sticker omitido|sticker omitted|"
+                           r"documento omitido|document omitted|gif omitido|gif omitted|adjunto:.*|attached:.*)>?$", re.I)
+EXPORT_NAME = re.compile(r"(?i)(whatsapp|chat).*\.(zip|txt)$")
+
+
+class HistoryError(Exception):
+    pass
+
+
+def export_text(path: Path) -> str:
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as zf:
+            names = [n for n in zf.namelist() if n.lower().endswith(".txt")]
+            if not names:
+                raise HistoryError("ese .zip no trae el chat (.txt) adentro.")
+            raw = zf.read(next((n for n in names if "chat" in n.lower()), names[0]))
+    else:
+        raw = path.read_bytes()
+    return raw.decode("utf-8-sig", errors="replace")
+
+
+def parse_export(text: str, tz: ZoneInfo) -> list[dict]:
+    lines = [unicodedata.normalize("NFC", ln.replace(" ", " ").replace(" ", " ").lstrip("‎﻿"))
+             for ln in text.splitlines()]
+    raw: list[list] = []
+    for ln in lines:
+        m = IOS_LINE.match(ln) or ANDROID_LINE.match(ln)
+        if m:
+            raw.append([*m.groups()[:7], m[8].strip(), m[9]])
+        elif raw and ln.strip() and not ANY_START.match(ln):
+            raw[-1][8] += "\n" + ln
+    day_first = not any(int(r[1]) > 12 for r in raw) or any(int(r[0]) > 12 for r in raw)
+    out = []
+    for d1, d2, y, hh, mm, ss, ampm, name, body in raw:
+        day, month = (int(d1), int(d2)) if day_first else (int(d2), int(d1))
+        year = int(y) + (2000 if len(y) == 2 else 0)
+        hour = int(hh) % 12 + (12 if (ampm or "").lower() == "p" else 0) if ampm else int(hh)
+        try:
+            at = datetime(year, month, day, hour, int(mm), int(ss or 0), tzinfo=tz)
+        except ValueError:
+            continue
+        body = body.strip().lstrip("‎")
+        kind = "text"
+        if MEDIA_OMITTED.match(body):
+            body, kind = "[archivo]", "media"
+        out.append({"at": at, "name": name.lstrip("~ ").strip(), "text": body, "kind": kind})
+    return out
+
+
+def import_rows(chat: str, rows: list[dict], source: str) -> dict:
+    with connect() as conn:
+        added = sum(add_message(conn, chat, r["at"], r["text"], sender=r.get("sender", ""), name=r.get("name", ""),
+                                kind=r.get("kind", "text"), source=source) for r in rows)
+        data = load(conn, chat)
+        stats = conn.execute("SELECT COUNT(*) n, MIN(at) a, MAX(at) b, COUNT(DISTINCT name) p FROM messages "
+                             "WHERE chat = ? AND source <> 'anton'", (chat,)).fetchone()
+        data["history"] = {"messages": stats["n"], "from": stats["a"], "to": stats["b"], "people": stats["p"],
+                           "imported_at": iso(settings.now())}
+        save(conn, chat, data)
+    return {"added": added, **data["history"]}
+
+
+def import_export(chat: str, path: Path) -> dict:
+    rows = parse_export(export_text(path), settings.tz())
+    if not rows:
+        raise HistoryError("no encontré mensajes en ese archivo: ¿es el chat exportado desde WhatsApp?")
+    return import_rows(chat, rows, "export")
+
+
+def import_bundle(chat: str, path: Path) -> dict:
+    """The recent messages WhatsApp shares with a new member, as the bridge decoded them: [{ts, sender, name, text}]."""
+    items = json.loads(path.read_text(encoding="utf-8"))
+    rows = []
+    for item in items if isinstance(items, list) else []:
+        at = datetime.fromtimestamp(int(item["ts"]), timezone.utc) if item.get("ts") else parse(item.get("at"))
+        if at and str(item.get("text") or "").strip():
+            rows.append({"at": at, "sender": bare(item.get("sender")), "name": str(item.get("name") or ""),
+                         "text": str(item["text"])})
+    if not rows:
+        raise HistoryError("el historial compartido llegó vacío.")
+    return import_rows(chat, rows, "shared")
+
+
+# -- who is who ------------------------------------------------------------------------------------------------
+
+
+def admins(conn: sqlite3.Connection, chat: str, now: datetime) -> set[str]:
+    """Every id (number and LID) of the group's WhatsApp admins and of whoever added Anton; cached a few minutes."""
+    data = load(conn, chat)
+    cached = data.get("admins") or {}
+    if (parse(cached.get("at")) or datetime.min.replace(tzinfo=timezone.utc)) < now - ADMINS_FRESH:
+        meta = bridge.group(chat)
+        if meta.get("participants"):
+            people = meta["participants"]
+            data["admins"] = {"ids": sorted({bare(i) for p in people if p.get("admin")
+                                             for i in (p.get("id"), p.get("phone"), p.get("lid")) if i}), "at": iso(now)}
+            data["participants"] = [{"ids": sorted({bare(i) for i in (p.get("id"), p.get("phone"), p.get("lid")) if i}),
+                                     "admin": bool(p.get("admin"))} for p in people]
+            if meta.get("subject"):
+                data["name"] = meta["subject"]
+            save(conn, chat, data)
+            cached = data["admins"]
+    return set(cached.get("ids") or []) | set(data.get("added_by") or [])
+
+
+def is_admin(conn: sqlite3.Connection, chat: str, ids, now: datetime) -> bool:
+    found = admins(conn, chat, now)
+    return not found or bool(found & set(aliases(ids)))  # nobody known to ask: nobody is locked out
+
+
+def name_of(conn: sqlite3.Connection, chat: str, ids) -> str:
+    for i in aliases(ids):
+        row = conn.execute("SELECT name FROM people WHERE id = ? AND name <> '' ORDER BY chat = ? DESC, last_at DESC",
+                           (i, chat)).fetchone()
+        if row:
+            return row["name"]
+    return ""
+
+
+def groups_of(conn: sqlite3.Connection, ids) -> list[str]:
+    """Every group Anton is in with this person: they wrote there, they are a participant, or they added it."""
+    ids = aliases(ids)
+    if not ids:
+        return []
+    marks = ",".join("?" * len(ids))
+    chats = {r["chat"] for r in conn.execute(f"SELECT DISTINCT chat FROM people WHERE id IN ({marks})", ids)}
+    for row in conn.execute("SELECT chat, data FROM groups"):
+        data = json.loads(row["data"])
+        inside = {i for p in data.get("participants") or [] for i in p.get("ids", [])} | set(data.get("added_by") or [])
+        if set(ids) & inside:
+            chats.add(row["chat"])
+    return sorted(c for c in chats if c.endswith("@g.us") and not load(conn, c).get("left_at"))

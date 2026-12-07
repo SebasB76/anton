@@ -1,0 +1,377 @@
+"""Anton end to end: the real Hermes gateway with the anton plugin, `python3 -m anton.setup` as the container runs it,
+a stand-in WhatsApp bridge and a scripted model. Everything goes in through the bridge and out through it, the way
+WhatsApp would see it."""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import hashlib
+import json
+import os
+import re
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+import zipfile
+import zlib
+from datetime import datetime, timedelta
+from pathlib import Path
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
+
+import pytest
+import yaml
+
+from tests.e2e.fakes import FakeWhatsApp, ScriptedLLM
+from tests.e2e.hermes_harness import bundled_locales, find_hermes
+
+REPO = Path(__file__).resolve().parents[2]
+TZ = ZoneInfo("America/Guayaquil")
+GROUP, PASEO = "120363000000000077@g.us", "120363000000000088@g.us"
+MARTA, CAMILA, LEO, MATEO, CAPTAIN = (f"5939700000{i:02d}@s.whatsapp.net" for i in (1, 2, 3, 4, 9))
+ADMIN_KEY = "e2e-admin-key-0123456789abcdef"
+PUBLIC = "https://anton.test"
+EXPORTED_CHAT = "\n".join([
+    "[1/11/26, 10:00:00] Marta: Buenos días, el lunes es el examen",
+    "[2/11/26, 19:03:00] Mateo: qué había de tarea?",
+    "[3/11/26, 19:10:00] Sofi: qué había de tarea??",
+    "seguro era el taller",
+    "[4/11/26, 07:30:00] Marta: Taller 4, página 82",
+    "[5/11/26, 21:00:00] Camila: ¿y el paseo cuándo?",
+    "[6/11/26, 21:05:00] Mateo: <Multimedia omitido>"])
+
+
+def flatten(content) -> str:
+    if isinstance(content, list):
+        return "\n".join(p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text")
+    return content if isinstance(content, str) else ""
+
+
+def _json(raw):
+    for _ in range(3):
+        if isinstance(raw, str) and (m := re.match(r'^<untrusted_tool_result[^>]*>\n.*?\n\n(.*)\n</untrusted_tool_result>$',
+                                                   raw, re.S)):
+            raw = m[1]
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            return raw
+        if isinstance(raw, dict) and set(raw) <= {"result", "content"} and isinstance(raw.get("result"), str):
+            raw = raw["result"]
+            continue
+        return raw
+    return raw
+
+
+def _call(name: str, **args) -> dict:
+    return {"tool_calls": [(name, args)]}
+
+
+class Script:
+    """Answers like a model would, from what Hermes sends: the latest user message (Anton's context follows it), and
+    the results of the tools it already called in this turn."""
+
+    def __init__(self):
+        self.next_minute = ""
+
+    def __call__(self, req: dict) -> dict:
+        messages = req.get("messages") or []
+        system = "\n".join(flatten(m.get("content")) for m in messages if m.get("role") == "system")
+        users = [i for i, m in enumerate(messages) if m.get("role") == "user"]
+        if "Eres **Anton**" not in system or not users:
+            return {"content": "Conversación con Anton"}  # auxiliary calls (titles and the like)
+        turn = messages[users[-1] + 1:]
+        text = flatten(messages[users[-1]].get("content"))
+        called = [c["function"]["name"] for m in turn if m.get("role") == "assistant" for c in m.get("tool_calls") or []]
+        results = [flatten(m.get("content")) for m in turn if m.get("role") == "tool"]
+        said = text.split("\nAhora: ")[0]
+        if "te pasó el historial del grupo" in said:
+            steps = [("group_history", {}), ("group_history", {"query": "tarea"}),
+                     ("group_update", {"changes": [
+                         {"kind": "brain", "value": "El curso: Marta es la profe; Mateo y Sofi preguntan la tarea."},
+                         {"kind": "role_propose", "value": "Avisar tareas y exámenes", "note": "preguntan la tarea"},
+                         {"kind": "role_propose", "value": "Sacar adelante el paseo", "note": "sin fecha"}]}),
+                     ("group_page", {"kind": "config"})]
+            if len(called) < len(steps):
+                return _call(steps[len(called)][0], **steps[len(called)][1])
+            stats, found = _json(results[0]), _json(results[1])
+            return {"content": f"Listo. Esto entendí: son {stats['mensajes_total']} mensajes; preguntaron "
+                               f"{found['encontrados']} veces por la tarea. Puedo encargarme de:\n1. Avisar tareas y "
+                               "exámenes\n2. Sacar adelante el paseo\nProfe Marta, te mandé la página por privado."}
+        if "[Sistema: en la encuesta" in said:
+            return {"content": "Modo yolo activado 🚀 Se apaga con «@Anton modo normal»." if "aplicado" in said
+                    else "Queda como estaba."}
+        if "[Sistema: ronda" in said:
+            return {"content": "Leo, la tarea es el Taller 4." if "alguien sabe qué había de tarea" in text else "[SILENT]"}
+        if "modo yolo" in said:
+            if not called:
+                return _call("group_update", changes=[{"kind": "mode", "value": "yolo"}])
+            return {"content": "Le pregunté a los admins con una encuesta." if _json(results[-1]).get("propuesta")
+                    else "Modo yolo 🚀"}
+        if "arma el calendario" in said:
+            if not called:
+                return _call("group_page", kind="page", title="Calendario del curso", sections=[
+                    {"type": "calendar", "title": "Fechas", "items": [{"date": "2026-12-14", "text": "Examen"}]}])
+            return {"content": "Ahí está el calendario."}
+        if "cuánto saqué" in said:
+            if not called:
+                return _call("group_dm", person="Mateo", text="Tu nota del taller 3 es 8/10.")
+            return {"content": "Mateo, las notas no van en el grupo: te escribí por privado."}
+        if "avísale al grupo del paseo" in said:
+            if not called:
+                return _call("group_relay", target="paseo", text="La reunión es el viernes.")
+            return {"content": "Listo, avisé en el grupo del paseo."}
+        if "recuérdanos" in said:
+            if not called:
+                return _call("group_remind", text="Traer la cuota del paseo", at=[self.next_minute])
+            return {"content": _json(results[-1]).get("message") or _json(results[-1]).get("error")}
+        if "agreguemos esta funcionalidad" in said:
+            if not called:
+                return _call("program_feature", request="que Anton salude a cada miembro nuevo del grupo")
+            done = _json(results[-1])
+            return {"content": done.get("error") or done.get("message")}
+        if "qué tengo" in said:
+            if not called:
+                return _call("my_groups")
+            return {"content": "En tus grupos: " + ", ".join(g["grupo"] for g in _json(results[-1])["grupos"])}
+        return {"content": "Aquí estoy 👋"}
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _http(method: str, url: str, body: dict | None = None, key: str | None = None) -> tuple[int, dict]:
+    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Content-Type": "application/json",
+                                          **({"Authorization": f"Bearer {key}"} if key else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            status, raw = resp.status, resp.read()
+    except urllib.error.HTTPError as exc:
+        status, raw = exc.code, exc.read()
+    try:
+        return status, json.loads(raw or b"{}")
+    except ValueError:
+        return status, {"text": raw.decode(errors="replace")}
+
+
+def _page(url: str) -> dict:
+    data = urlsplit(url).fragment.removeprefix("d=")
+    return json.loads(zlib.decompress(base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)), -15))
+
+
+@contextlib.contextmanager
+def world(tmp_path: Path):
+    hermes = find_hermes(tmp_path / "probe")
+    if not hermes:
+        pytest.skip("Hermes no está instalado aquí")
+    home = tmp_path / "home"
+    hermes_home = home / ".hermes"
+    stand_in = tmp_path / "whatsapp-bridge"
+    (stand_in / "node_modules").mkdir(parents=True)
+    (stand_in / "bridge.js").write_text("// E2E: FakeWhatsApp is the bridge\n")
+    (stand_in / "package.json").write_text("{}\n")
+    (stand_in / "node_modules" / ".hermes-pkg-hash").write_text(hashlib.sha256(b"{}\n").hexdigest()[:16])
+    session = hermes_home / "platforms" / "whatsapp" / "session"
+    session.mkdir(parents=True)
+    (session / "creds.json").write_text(json.dumps({"me": {"id": f"{FakeWhatsApp.BOT.split('@')[0]}:7@s.whatsapp.net",
+                                                           "lid": FakeWhatsApp.BOT_LID.replace("@", ":7@")}}))
+    port = _free_port()
+    with FakeWhatsApp(stand_in / "bridge.js") as wa, ScriptedLLM(Script()) as llm:
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("HERMES_", "ANTON_", "XDG_", "PYTEST_"))}
+        env.update({"HOME": str(home), "HERMES_HOME": str(hermes_home), "PYTHONPATH": str(REPO),
+                    "ANTON_CAPTAIN": CAPTAIN.split("@")[0], "ANTON_PUBLIC_URL": PUBLIC, "ANTON_PORT": str(port),
+                    "ANTON_BRIDGE": wa.base, "ANTON_BRIDGE_PORT": wa.base.rsplit(":", 1)[1],
+                    "ANTON_BRIDGE_SCRIPT": str(stand_in / "bridge.js"), "ANTON_ADMIN_KEY": ADMIN_KEY,
+                    "ANTON_ROUND_QUIET": "3", "ANTON_ROUND_EVERY": "1", "ANTON_PROVIDER": "fakellm",
+                    "ANTON_MODEL": "fake", "GITHUB_TOKEN": "",
+                    "HERMES_STATE_DB_GUARD_BYPASS": "1"})
+        if locales := bundled_locales(hermes):
+            env["HERMES_BUNDLED_LOCALES"] = locales  # Hermes refuses a home under a pytest ancestor
+        setup = subprocess.run([sys.executable, "-m", "anton.setup"], env=env, capture_output=True, text=True,
+                               timeout=60)
+        assert setup.returncode == 0 and "WhatsApp vinculado" in setup.stdout, setup.stdout + setup.stderr
+        config_file = hermes_home / "config.yaml"
+        config = yaml.safe_load(config_file.read_text())
+        assert config["group_sessions_per_user"] is False and "anton" in config["platform_toolsets"]["whatsapp"]
+        config["providers"] = {"fakellm": {"api": f"{llm.base}/v1", "api_key": "e2e", "discover_models": False,
+                                           "models": ["fake"]}}
+        config["model"]["context_length"] = 256_000
+        config["stt"] = {"enabled": False}
+        config_file.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
+        log = (tmp_path / "gateway.log").open("w")
+        proc = subprocess.Popen([hermes, "gateway", "run"], env=env, cwd=home, stdin=subprocess.DEVNULL, stdout=log,
+                                stderr=subprocess.STDOUT, start_new_session=True)
+
+        class W:
+            pass
+        w = W()
+        w.wa, w.llm, w.home, w.port, w.db = wa, llm, hermes_home, port, hermes_home / "anton" / "anton.db"
+        w.log = tmp_path / "gateway.log"
+
+        def fail(message: str) -> str:
+            return f"{message}\n--- gateway.log ---\n" + "\n".join(w.log.read_text(errors="replace").splitlines()[-60:])
+
+        def say(chat: str, sender: str, text: str, name: str, *, group: bool = False, expect: int = 1,
+                timeout: float = 120) -> list[dict]:
+            mark = len(wa.sent)
+            wa.say(chat, sender, text, name=name, group=group)
+            if not expect:
+                time.sleep(6)
+                got = wa.sent_to(chat, mark)
+                assert not got, f"nadie debía contestar a «{text}»: {got}"
+                return []
+            got = wa.wait_for(lambda b: (lambda m: m if len(m) >= expect else None)(b.sent_to(chat, mark)), timeout)
+            assert got, fail(f"nadie contestó a «{text}»")
+            return got
+
+        w.fail, w.say = fail, say
+        try:
+            assert wa.wait_for(lambda b: b.served >= 2, 120), fail("el gateway no tomó el puente")
+            assert wa.wait_for(lambda b: _http("GET", f"http://127.0.0.1:{port}/health")[0] == 200, 30), \
+                fail("la web de Anton no arrancó")
+            yield w
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+            log.close()
+
+
+def text_of(messages: list[dict]) -> str:
+    return "\n".join(m.get("message", "") for m in messages)
+
+
+def test_anton(tmp_path):
+    """Whoever adds Anton gets its greeting with no model; every message lands in the group's journal, called or not;
+    the exported chat becomes its history and Anton reads it, says what it understood, proposes its roles and sends
+    each admin the roles page privately; what the admin saves there comes back to Anton's own server once and the
+    group hears it; a change a non-admin asks for becomes a poll where only an admin's vote counts, and that vote goes
+    back to the group's conversation; a page goes to the group as a button in the group's color; a grade goes
+    privately; a member's private chat gathers their groups; a notice passes to another group; a reminder goes out at
+    its minute; a round answers what nobody answered; only the captain may ask Anton to program itself; Hermes'
+    slash commands are closed to the group; the admin API answers only its key."""
+    with world(tmp_path) as w:
+        wa, say, fail, llm = w.wa, w.say, w.fail, w.llm
+        wa.admins[GROUP] = {MARTA}
+        wa.subjects.update({GROUP: "Curso de prueba", PASEO: "Paseo de fin de año"})
+
+        mark = len(wa.sent)
+        wa.event(GROUP, MARTA, "anton_added", "[anton added]")
+        hello = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 60)
+        assert hello and "Soy Anton, un bot" in hello[0]["message"] and "Exportar chat" in hello[0]["message"] \
+            and "Curso de prueba" in hello[0]["message"], fail(f"saludo al entrar: {hello}")
+
+        before = len(llm.requests)
+        say(GROUP, LEO, "qué había de tarea hoy?", "Leo", group=True, expect=0)
+        say(GROUP, LEO, "/new", "Leo", group=True, expect=0)
+        assert len(llm.requests) == before, "lo que no llama a Anton no gasta modelo"
+
+        exported = w.home / "cache" / "documents" / f"doc_{uuid.uuid4().hex[:12]}_Chat de WhatsApp con 5to B.zip"
+        exported.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(exported, "w") as zf:
+            zf.writestr("_chat.txt", EXPORTED_CHAT)
+        mark = len(wa.sent)
+        wa.document(GROUP, MARTA, exported, name="Marta", group=True)
+        read = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Esto entendí" in m["message"]], 180)
+        assert read and "preguntaron 3 veces por la tarea" in read[0]["message"], fail(f"leer el historial: {read}")
+        page = [m for m in wa.sent_to(MARTA, mark) if m["path"] == "send-url-button"]
+        assert page and page[0]["url"].startswith(f"{PUBLIC}/g/#d="), fail(f"página de cargos por privado: {page}")
+        with sqlite3.connect(w.db) as conn:
+            data = json.loads(conn.execute("SELECT data FROM groups WHERE chat = ?", (GROUP,)).fetchone()[0])
+            sources = dict(conn.execute("SELECT source, COUNT(*) FROM messages WHERE chat = ? GROUP BY source",
+                                        (GROUP,)).fetchall())
+        assert [r["state"] for r in data["roles"]] == ["propuesto", "propuesto"], data
+        assert sources.get("export") == 6 and sources.get("live", 0) >= 2, sources
+
+        snapshot = _page(page[0]["url"])
+        assert snapshot["k"] == "config" and len(snapshot["roles"]) == 2 and snapshot["box"], snapshot
+        status, _ = _http("GET", f"http://127.0.0.1:{w.port}/g/")
+        assert status == 200
+        saved = {"kind": "group", "roles": [{"t": "Avisar tareas y exámenes", "on": True},
+                                            {"t": "Sacar adelante el paseo", "on": False}],
+                 "add": ["Avisar cumpleaños"], "fix": "Marta no es profe, es la tutora", "mode": "normal",
+                 "color": "#FFD84D"}
+        mark = len(wa.sent)
+        status, _ = _http("POST", f"http://127.0.0.1:{w.port}/g/api/save/{snapshot['box']}", saved)
+        assert status == 200, status
+        told = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Desde hoy me encargo" in m["message"]], 30)
+        assert told and "Avisar cumpleaños" in told[0]["message"] and "tutora" in told[0]["message"] \
+            and "paseo" not in told[0]["message"], fail(f"lo que guardó la admin: {told}")
+        again, _ = _http("POST", f"http://127.0.0.1:{w.port}/g/api/save/{snapshot['box']}", saved)
+        assert again == 410, "un enlace de cargos guarda una sola vez"
+
+        mark = len(wa.sent)
+        say(GROUP, CAMILA, "@anton modo yolo", "Camila", group=True)
+        poll = wa.wait_for(lambda b: b.polls_to(GROUP, mark), 30)
+        assert poll and "Camila propone" in poll[0]["question"], fail(f"encuesta para los admins: {poll}")
+        mark = len(wa.sent)
+        wa.vote(GROUP, CAMILA, poll[0]["messageId"], poll[0]["options"][0])
+        refused = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 30)
+        assert refused and "solo cuenta el voto de un admin" in refused[0]["message"], fail(f"{refused}")
+        mark = len(wa.sent)
+        wa.vote(GROUP, MARTA, poll[0]["messageId"], poll[0]["options"][0])
+        yolo = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "yolo" in m["message"]], 60)
+        assert yolo and "activado" in yolo[0]["message"], fail(f"el voto de la admin vuelve a la conversación: {yolo}")
+        with sqlite3.connect(w.db) as conn:
+            assert json.loads(conn.execute("SELECT data FROM groups WHERE chat = ?",
+                                           (GROUP,)).fetchone()[0])["mode"] == "yolo"
+
+        got = say(GROUP, MARTA, "@anton arma el calendario del curso", "Marta", group=True, expect=2)
+        button = next(m for m in got if m["path"] == "send-url-button")
+        built = _page(button["url"])
+        assert built["k"] == "page" and built["c"] == "#FFD84D" and built["s"][0]["type"] == "calendar", built
+
+        mark = len(wa.sent)
+        said = text_of(say(GROUP, MATEO, "@anton cuánto saqué en el taller 3?", "Mateo", group=True))
+        private = wa.sent_to(MATEO, mark)
+        assert "por privado" in said and private and "8/10" in private[0]["message"] and "8/10" not in said, \
+            fail(f"la nota va por privado: {said} / {private}")
+
+        mine = text_of(say(LEO, LEO, "qué tengo?", "Leo"))
+        assert "Curso de prueba" in mine, fail(f"su chat privado junta sus grupos: {mine}")
+
+        say(PASEO, MARTA, "@anton hola", "Marta", group=True)
+        mark = len(wa.sent)
+        say(GROUP, MARTA, "@anton avísale al grupo del paseo que la reunión es el viernes", "Marta", group=True)
+        relayed = wa.sent_to(PASEO, mark)
+        assert relayed and "Aviso desde «Curso de prueba»" in relayed[0]["message"], fail(f"aviso entre grupos: {relayed}")
+
+        due = (datetime.now(TZ) + timedelta(minutes=1)).replace(second=0, microsecond=0)
+        llm.script.next_minute = due.strftime("%Y-%m-%d %H:%M")
+        confirm = text_of(say(GROUP, MARTA, "@anton recuérdanos traer la cuota", "Marta", group=True))
+        assert "Programado" in confirm, fail(f"recordatorio: {confirm}")
+        mark = len(wa.sent)
+        ring = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if m["message"].startswith("⏰")], 150)
+        assert ring and "cuota" in ring[0]["message"], fail(f"el recordatorio sale a su hora: {ring}")
+
+        mark = len(wa.sent)
+        wa.say(GROUP, LEO, "alguien sabe qué había de tarea hoy?", name="Leo", group=True)
+        answered = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 90)
+        assert answered and "Taller 4" in answered[0]["message"], fail(f"la ronda contesta lo que nadie contestó: {answered}")
+
+        refused = text_of(say(LEO, LEO, "agreguemos esta funcionalidad: saludar a los nuevos", "Leo"))
+        assert "solo el capitán" in refused, fail(f"solo el capitán programa: {refused}")
+        captain = text_of(say(CAPTAIN, CAPTAIN, "agreguemos esta funcionalidad: saludar a los nuevos", "Sebas"))
+        assert "GITHUB_TOKEN" in captain, fail(f"el capitán sin token de GitHub: {captain}")
+
+        assert _http("GET", f"http://127.0.0.1:{w.port}/admin/status")[0] == 404
+        status, state = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)
+        assert status == 200 and state["paired"] and any(g["name"] == "Curso de prueba" for g in state["groups"]), state
+
+        wa.event(GROUP, MARTA, "anton_removed", "[anton removed]")
+        assert wa.wait_for(lambda b: json.loads(sqlite3.connect(w.db).execute(
+            "SELECT data FROM groups WHERE chat = ?", (GROUP,)).fetchone()[0]).get("left_at"), 30), "sacado del grupo"

@@ -1,0 +1,63 @@
+/* A group's pages (anton/web.py): its config page and the pages Anton builds for it, in the group's own color. */
+.chip { display: inline-block; padding: 3px 9px; border-radius: 999px; background: var(--strip); color: var(--ink-2);
+  font: 500 12px var(--mono); }
+.sec h2 { margin: 0 0 10px; font: 500 18px/1.2 var(--display); }
+.sec .intro, .brain { white-space: pre-wrap; color: var(--ink-2); font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.rows { list-style: none; margin: 0; padding: 0; }
+.rows li { padding: 11px 0; display: flex; gap: 12px; align-items: flex-start; overflow-wrap: anywhere; }
+.rows li + li { border-top: 1px solid var(--line-soft); }
+.rows .x { flex: 1; min-width: 0; }
+.rows .d { margin-top: 2px; font-size: 14px; color: var(--ink-3); white-space: pre-wrap; }
+.date { flex: none; width: 52px; text-align: center; border-radius: var(--r-sm); background: var(--strip); padding: 6px 0; }
+.date b { display: block; font: 500 20px/1 var(--display); }
+.date span { font: 500 11px var(--mono); color: var(--ink-3); text-transform: uppercase; }
+.date.past { opacity: .5; }
+.date.today { background: var(--accent); color: var(--on-accent); }
+.date.today span { color: inherit; }
+.dot { width: 22px; height: 22px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line); }
+.dot.on { background: var(--accent); box-shadow: none; }
+.tbl { width: 100%; overflow-x: auto; }
+.tbl table { border-collapse: collapse; font-size: 14px; min-width: 100%; }
+.tbl th, .tbl td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.tbl th { font: 500 12px var(--mono); color: var(--ink-3); text-transform: uppercase; }
+.q + .q { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line-soft); }
+.q p { font-weight: 500; margin-bottom: 10px; overflow-wrap: anywhere; }
+.opt { display: block; width: 100%; text-align: left; margin-top: 8px; padding: 12px 14px; border: 0; border-radius: var(--r-sm);
+  background: var(--paper); color: var(--ink); font: 400 15px var(--sans); cursor: pointer; overflow-wrap: anywhere;
+  transition: background-color 160ms var(--ease-out), transform 140ms var(--ease-out); }
+.opt:active:not(:disabled) { transform: scale(0.98); }
+.opt.ok { background: var(--done-bg); color: var(--done); font-weight: 500; }
+.opt.bad { background: var(--late-bg); color: var(--late); }
+.opt:disabled { cursor: default; }
+.why { margin-top: 8px; font-size: 14px; color: var(--ink-2); }
+.score { font: 500 15px var(--sans); }
+.sw { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
+.sw + .sw { border-top: 1px solid var(--line-soft); }
+.sw .x { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sw .n { font-size: 13px; color: var(--ink-3); margin-top: 2px; }
+.tg { position: relative; width: 50px; height: 30px; flex: none; border-radius: 999px; border: 0; background: var(--line);
+  cursor: pointer; transition: background-color 180ms var(--ease-out); }
+.tg::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .2); transition: transform 180ms var(--ease-out); }
+.tg[aria-checked="true"] { background: var(--accent); }
+.tg[aria-checked="true"]::after { transform: translateX(20px); }
+.add { display: flex; gap: 8px; margin-top: 10px; }
+input[type=text], textarea { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--paper); padding: 11px 12px; font: 400 16px var(--sans); color: var(--ink); }
+textarea { min-height: 84px; resize: vertical; }
+input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.colors { display: flex; flex-wrap: wrap; gap: 10px; }
+.color { width: 36px; height: 36px; border-radius: 50%; border: 0; cursor: pointer; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .08);
+  transition: transform 140ms var(--ease-out); }
+.color:active { transform: scale(0.92); }
+.color[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--paper), 0 0 0 5px var(--ink); }
+.done-msg { text-align: center; padding: 28px 16px; }
+.done-msg h2 { margin: 0 0 6px; font: 500 22px var(--display); }
+.err { color: var(--late); font-size: 14px; margin-top: 8px; }
+@media (hover: hover) {
+  .opt:hover:not(:disabled) { background: var(--panel); }
+  .btn-accent:hover { background: var(--accent-2); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .opt, .tg, .tg::after, .color { transition: none; }
+}

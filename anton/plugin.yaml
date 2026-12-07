@@ -1,0 +1,20 @@
+name: anton
+version: 1.0.0
+description: "Anton: one WhatsApp number that anyone adds to any group, where it works as one more member."
+author: SebasB76
+kind: standalone
+provides_tools:
+  - group_history
+  - group_update
+  - group_ask
+  - group_page
+  - group_dm
+  - group_relay
+  - group_remind
+  - my_groups
+  - program_feature
+provides_hooks:
+  - pre_gateway_dispatch
+  - pre_llm_call
+platforms:
+  - linux

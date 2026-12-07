@@ -1,0 +1,68 @@
+"""Everything Anton reads from its environment. Hermes runs the plugin inside the gateway, whose HERMES_HOME is
+Anton's whole state: Hermes' own files, Anton's database (anton/anton.db) and WhatsApp's session."""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+PACKAGE = Path(__file__).resolve().parent
+
+
+def home() -> Path:
+    return Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
+
+
+def data() -> Path:
+    folder = home() / "anton"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def whatsapp_session() -> Path:
+    return home() / "platforms" / "whatsapp" / "session"
+
+
+def tz() -> ZoneInfo:
+    return ZoneInfo(os.environ.get("ANTON_TZ") or "America/Guayaquil")
+
+
+def captain() -> str:
+    """The one number that may ask Anton to program itself and use Hermes' slash commands."""
+    return "".join(c for c in os.environ.get("ANTON_CAPTAIN", "") if c.isdigit())
+
+
+def public_url() -> str:
+    """Where Coolify publishes Anton's web server (https://…): its pages and what they save come back here."""
+    return os.environ.get("ANTON_PUBLIC_URL", "").rstrip("/")
+
+
+def port() -> int:
+    return int(os.environ.get("ANTON_PORT") or 8080)
+
+
+def bridge() -> str:
+    return os.environ.get("ANTON_BRIDGE") or f"http://127.0.0.1:{os.environ.get('ANTON_BRIDGE_PORT') or 3000}"
+
+
+def admin_key() -> str:
+    return os.environ.get("ANTON_ADMIN_KEY", "")
+
+
+def github_token() -> str:
+    return os.environ.get("GITHUB_TOKEN", "").strip()
+
+
+def repo() -> str:
+    return os.environ.get("ANTON_REPO") or "SebasB76/anton"
+
+
+def seconds(name: str, default: float) -> timedelta:
+    # Only the E2E shortens these: a round after 10 quiet minutes cannot wait in a test.
+    return timedelta(seconds=float(os.environ.get(name) or default))
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)

@@ -1,0 +1,24 @@
+// Hermes' WhatsApp bridge plus Anton's /send-url-button route and what it needs in groups (groups.js). anton/setup.py
+// copies this file, url_button.js and groups.js next to Hermes' bridge.js and points whatsapp.bridge_script here;
+// each start rebuilds the bridge from the bridge.js on disk, so a Hermes update reaches Anton at the next restart.
+// Without its anchor (bridge.js changed shape) it runs bridge.js untouched: pages go as plain links.
+import { readFileSync, writeFileSync } from 'fs';
+
+const ANCHOR = '\n// Health check\n';
+const source = readFileSync(new URL('./bridge.js', import.meta.url), 'utf8');
+const firstImport = source.indexOf('\nimport ');
+
+if (source.includes(ANCHOR) && firstImport !== -1) {
+  const register = 'registerUrlButton(app, { getSock: () => sock, isConnected: () => !!sock && connectionState === '
+    + "'connected', enqueueSend, trackSentMessageId, messageStore, timeoutMs: SEND_TIMEOUT_MS });\n"
+    + 'registerGroups(app, { getSock: () => sock, messageQueue, maxQueue: MAX_QUEUE_SIZE, sessionDir: SESSION_DIR });\n';
+  const patched = `${source.slice(0, firstImport)}\nimport { registerUrlButton } from './url_button.js';`
+    + `\nimport { registerGroups } from './groups.js';`
+    + source.slice(firstImport).replace(ANCHOR, `\n${register}${ANCHOR}`);
+  const generated = new URL('./bridge.anton.generated.js', import.meta.url);
+  writeFileSync(generated, patched);
+  await import(generated.href);
+} else {
+  console.warn('[anton] bridge.js has no anchor for /send-url-button: running it unchanged');
+  await import(new URL('./bridge.js', import.meta.url).href);
+}

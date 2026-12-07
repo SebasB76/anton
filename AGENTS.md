@@ -1,0 +1,35 @@
+# AGENTS.md
+
+Anton is one WhatsApp number that anyone adds to any group, where it works as one more member. Read README.md
+first: it maps every file.
+
+## Rules
+
+- Code, comments, docs and commits in English. Spanish only in what users read on WhatsApp or on a page
+  (`anton/soul/`, user-facing strings).
+- Brutally simple: one Hermes plugin, Python standard library only, one SQLite file. Add a dependency or a service
+  only with a reason a reviewer would accept.
+- No unit tests. The E2E (`tests/e2e/test_anton.py`) drives the real Hermes gateway through a stand-in bridge and a
+  scripted model. Extend it for every behavior change and run `uv run pytest` once, after all changes.
+- A tool reads its chat and sender from the Hermes session (`tools.Turn`), never from its arguments: one group must
+  never reach another's data.
+- No real data in the repo: no group ids, phone numbers, names, chat text or tokens. Tests use invented ones.
+- Conventional commits. A PR description starts with `## What`.
+
+## Done means
+
+1. `uvx ruff check .` and `uv run pytest` pass.
+2. PR against `main`, checks green, merged.
+3. The captain presses Redeploy in Coolify (its API stays off on purpose). Then check `GET /admin/status` with the
+   admin key: `paired`, the groups, the end of the logs.
+4. Say what still needs a phone: WhatsApp replies and pages opened inside WhatsApp.
+
+## Commands
+
+```bash
+uv sync
+uv run pytest
+uvx ruff check .
+docker build -t anton:local .
+curl -H "Authorization: Bearer $ANTON_ADMIN_KEY" "$ANTON_PUBLIC_URL/admin/status"
+```

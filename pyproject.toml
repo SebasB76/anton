@@ -1,0 +1,20 @@
+[project]
+name = "anton"
+version = "1.0.0"
+description = "Anton: one WhatsApp number that anyone adds to any group, where it works as one more member."
+requires-python = ">=3.11"
+dependencies = []  # Anton runs inside Hermes' own Python: stdlib, plus PyYAML for setup (Hermes ships it)
+
+[dependency-groups]
+dev = ["pytest>=8", "pyyaml>=6", "ruff>=0.6"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["F", "E9"]

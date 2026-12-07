@@ -1,0 +1,239 @@
+"""How Anton sits inside Hermes' WhatsApp gateway.
+
+The bridge hands every message of every group to the adapter. `wire` writes each one to the group's journal before
+Hermes keeps only what calls Anton (a mention, «anton», a reply to it), and lets through what Anton handles without
+being called: the bridge's own group events (anton_added, anton_removed, anton_history), an exported chat, a voice
+note and a vote on one of its polls. `dispatch` (pre_gateway_dispatch) then sorts what reached Hermes, and `context`
+(pre_llm_call) ends each turn's prompt with what Anton knows of that chat.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import group, settings, store
+from .store import aliases, bare
+
+log = logging.getLogger("anton")
+
+HEADER = "[{name} te escribe en el grupo]"
+EVENTS = ("anton_added", "anton_removed", "anton_history")
+AUDIO = ("ptt", "audio")
+PLACEHOLDER = re.compile(r"^\[(\w+) received\]$")
+CALLS_ANTON = re.compile(r"\banton\b")
+ADDED_WAIT = 8  # seconds: the group's metadata (subject, admins) settles on WhatsApp's side first
+_TASKS: set = set()
+_VOTES = asyncio.Lock()
+_HEARD: dict = {}
+
+
+def wire(_native, adapter) -> None:
+    if getattr(adapter, "_anton", False):
+        return
+    should, send, enqueue, handle = (adapter._should_process_message, adapter.send, adapter._enqueue_text_event,
+                                     adapter.handle_message)
+
+    def should_process(data):
+        chat = str(data.get("chatId") or "")
+        kind = str(data.get("mediaType") or "")
+        if not data.get("isGroup"):
+            return should(data)
+        if kind in EVENTS or kind == "poll_update":
+            return True
+        body = str(data.get("body") or "").strip()
+        placeholder = PLACEHOLDER.match(body)
+        try:
+            with store.connect() as conn:
+                at = datetime.fromtimestamp(int(data.get("timestamp") or 0) or settings.now().timestamp(), timezone.utc)
+                store.add_message(conn, chat, at, f"[{placeholder[1]}]" if placeholder else body,
+                                  sender=bare(data.get("senderId")), name=str(data.get("senderName") or ""),
+                                  kind=kind or "text", key=str(data.get("messageId") or "") or None)
+        except Exception:
+            log.exception("no pude anotar un mensaje del grupo")
+        if kind in AUDIO or (kind == "document" and store.EXPORT_NAME.search(str(data.get("fileName") or ""))):
+            return True
+        return should(data)
+
+    async def send_and_note(chat_id, content, reply_to=None, metadata=None, **kwargs):
+        result = await send(chat_id, content, reply_to=reply_to, metadata=metadata, **kwargs)
+        if isinstance(content, str) and content.strip():
+            store.note_sent(str(chat_id), content)
+        return result
+
+    # Hermes joins texts one person sends in a row and queues what reaches a busy chat past the hook: a vote goes
+    # straight to `vote` before either, or two quick votes become text no poll has.
+    def enqueue_text(event):
+        if _kind(event) == "poll_update":
+            _spawn(_vote(event))
+        else:
+            enqueue(event)
+
+    async def handle_message(event):
+        if _kind(event) == "poll_update":
+            _spawn(_vote(event))
+        else:
+            await handle(event)
+
+    adapter._should_process_message, adapter.send = should_process, send_and_note
+    adapter._enqueue_text_event, adapter.handle_message = enqueue_text, handle_message
+    adapter._anton = True
+
+
+def _spawn(coro) -> None:
+    task = asyncio.ensure_future(coro)
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
+
+
+def _kind(event) -> str:
+    return str((getattr(event, "raw_message", None) or {}).get("mediaType") or "")
+
+
+def _ids(source) -> list[str]:
+    return [i for i in (getattr(source, "user_id", None), getattr(source, "user_id_alt", None)) if i]
+
+
+def _captain(ids) -> bool:
+    return bool(settings.captain()) and bool(set(aliases(ids)) & set(aliases([settings.captain()])))
+
+
+async def _vote(event) -> None:
+    """In a group the bridge names the poll's author (Anton) as the sender; the tally of this one update names the
+    voter."""
+    source = event.source
+    chat = str(source.chat_id or "")
+    native = (getattr(event, "metadata", None) or {}).get("whatsapp_native") or {}
+    tally = (native.get("pollUpdate") or {}).get("aggregation") or []
+    voter = next((str(v) for option in tally for v in option.get("voters") or []), None)
+    voters = [voter] if voter else _ids(source)
+    poll = getattr(event, "reply_to_message_id", None)
+    if not poll or not voters:
+        return
+    try:
+        async with _VOTES:  # in the order they came: of two votes on one question, the first counts
+            said = await asyncio.to_thread(group.vote, chat, poll, str(event.text or "").strip(), voters, settings.now())
+        if said:
+            await asyncio.to_thread(group.notify, chat, said)
+    except Exception:
+        log.exception("no pude contar un voto")
+
+
+async def _hear(path: str) -> str:
+    """Its transcript with Hermes' own speech-to-text, or '' when it could not."""
+    if path not in _HEARD:
+        from tools.transcription_tools import transcribe_audio
+        result = await asyncio.to_thread(transcribe_audio, path, None, "gateway")
+        _HEARD.clear()
+        _HEARD[path] = str(result.get("transcript") or "").strip() if result.get("success") else ""
+    return _HEARD[path]
+
+
+def _skip(reason: str) -> dict:
+    return {"action": "skip", "reason": f"anton: {reason}"}
+
+
+async def dispatch(event=None, gateway=None, session_store=None, **_):
+    source = getattr(event, "source", None)
+    if source is None or getattr(getattr(source, "platform", None), "value", None) != "whatsapp":
+        return None
+    try:
+        return await _sort(event, source, gateway)
+    except Exception:
+        log.exception("no pude ordenar un mensaje de WhatsApp")
+        return _skip("error")
+
+
+async def _sort(event, source, gateway):
+    chat = str(source.chat_id or "")
+    ids = _ids(source)
+    kind = _kind(event)
+    text = str(event.text or "").strip()
+    who = str(getattr(source, "user_name", "") or "")
+    if kind == "poll_update":
+        _spawn(_vote(event))
+        return _skip("voto")
+    if kind == "sticker":
+        return _skip("sticker")
+    if text.startswith("/") or re.match(r"^@\S+\s+/", text):
+        # Hermes' own commands (/new, /model, /yolo…) change Anton for everyone: only the captain, only in private
+        return None if _captain(ids) and not chat.endswith("@g.us") else _skip("comando")
+    if not chat.endswith("@g.us"):
+        _remember(gateway, source, chat)
+        return None
+    if kind == "anton_added":
+        _spawn(_greet(chat, ids))
+        return _skip("agregado a un grupo")
+    if kind == "anton_removed":
+        group.removed(chat, settings.now())
+        return _skip("sacado de un grupo")
+    if kind == "anton_history" or kind == "document":
+        path = text.split("] ", 1)[1] if kind == "anton_history" else str((event.media_urls or [""])[0])
+        try:
+            result = await asyncio.to_thread(store.import_bundle if kind == "anton_history" else store.import_export,
+                                             chat, Path(path))
+        except (store.HistoryError, OSError, ValueError) as exc:
+            await asyncio.to_thread(group.notify, chat, f"⚠️ No pude leer ese historial: {exc}")
+            return _skip("historial ilegible")
+        _remember(gateway, source, chat)
+        return {"action": "rewrite", "text": group.history_turn(result, who or "Alguien")}
+    if kind in AUDIO and event.media_urls:
+        heard = await _hear(str(event.media_urls[0]))
+        if heard:
+            with store.connect() as conn:
+                store.add_message(conn, chat, settings.now(), f"🎙️ {heard}", sender=bare(source.user_id), name=who,
+                                  kind="audio", key=f"{event.message_id}:heard")
+        quoted = bare((getattr(event, "raw_message", None) or {}).get("quotedParticipant"))
+        if not getattr(event, "reply_to_is_own_message", False) and not CALLS_ANTON.search(store.plain(heard)) \
+                and quoted not in _own_ids():
+            return _skip("audio que no llama a Anton")
+        text = f'"{heard}"' if heard else text
+    _remember(gateway, source, chat)
+    return {"action": "rewrite", "text": f"{HEADER.format(name=who or 'Alguien')}\n{text}"}
+
+
+def _own_ids() -> set[str]:
+    try:
+        import json
+        creds = json.loads((settings.whatsapp_session() / "creds.json").read_text("utf-8"))
+        return {bare((creds.get("me") or {}).get(k)) for k in ("id", "lid")} - {""}
+    except (OSError, ValueError):
+        return set()
+
+
+def _remember(gateway, source, chat: str) -> None:
+    """The conversation's Hermes session key: a vote, a round or a saved page later comes back to it."""
+    try:
+        key = gateway._session_key_for_source(source)
+    except Exception:
+        return
+    if key:
+        store.remember_session(chat if chat.endswith("@g.us") else store.jid(bare(chat)), key)
+
+
+async def _greet(chat: str, ids: list[str]) -> None:
+    await asyncio.sleep(ADDED_WAIT)
+    try:
+        intro = await asyncio.to_thread(group.added, chat, ids, settings.now())
+        if intro:
+            await asyncio.to_thread(group.notify, chat, intro)
+    except Exception:
+        log.exception("no pude saludar al grupo nuevo")
+
+
+def context(**_):
+    try:
+        from gateway.session_context import get_session_env
+        if get_session_env("HERMES_SESSION_PLATFORM", "") != "whatsapp":
+            return None
+        ids = [i for i in (get_session_env("HERMES_SESSION_USER_ID", ""),
+                           get_session_env("HERMES_SESSION_USER_ID_ALT", "")) if i]
+        text = group.context(get_session_env("HERMES_SESSION_CHAT_ID", ""), ids,
+                             get_session_env("HERMES_SESSION_USER_NAME", ""), settings.now())
+        return {"context": text}
+    except Exception:  # the turn goes on without it
+        log.exception("contexto del turno")
+        return None

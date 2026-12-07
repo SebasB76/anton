@@ -1,0 +1,328 @@
+/* Anton's page design system: Funnel Display for titles and big numbers, Inter Tight for text, IBM Plex Mono for
+   small captions, dates and figures. Pages need `font-src 'self'` in their CSP: the fonts live here so no page calls
+   a third party. */
+
+@font-face {
+  font-family: "Inter Tight";
+  src: url("fonts/inter-tight-latin.woff2") format("woff2");
+  font-weight: 300 500;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Funnel Display";
+  src: url("fonts/funnel-display-400-latin.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Funnel Display";
+  src: url("fonts/funnel-display-500-latin.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("fonts/ibm-plex-mono-400-latin.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("fonts/ibm-plex-mono-500-latin.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Gelasio";
+  src: url("fonts/gelasio-400-latin.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  --paper: #F7F4F0;
+  --panel: #E8E4DE;
+  --card: #FFFFFF;
+  --strip: #F1EDE7;
+  --line: #CDC6BC;
+  --line-soft: #ECE8E2;
+  --ink: #000000;
+  --ink-2: #544E45;
+  --ink-3: #70685C;
+  --ink-4: #A39B8F;
+  --accent: #7AF3C2;
+  --accent-2: #65E6B4;
+  --on-accent: #000000;
+  --late: #B5432E;
+  --late-bg: #F8E2DA;
+  --done: #2F7A4A;
+  --done-bg: #DFF0DC;
+  /* One pastel per subject, picked by its name (dashboard.js hue), and its strong tone for dots and bars. */
+  --c0: #D5E6F5;
+  --c1: #E3DDF7;
+  --c2: #F7DCCB;
+  --c3: #EFE3CF;
+  --c4: #F5DCE6;
+  --k0: #5B89B5;
+  --k1: #7B68C8;
+  --k2: #D07A49;
+  --k3: #B08F4E;
+  --k4: #C9668F;
+  --today: #E9FBF3;
+  --deep: #13704F;
+  --shadow: 0 1px 2px rgb(30 25 15 / .05), 0 8px 24px rgb(30 25 15 / .06);
+  --r-sm: 12px;
+  --r-md: 20px;
+  --r-lg: 36px;
+  --sans: "Inter Tight", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --display: "Funnel Display", "Inter Tight", system-ui, sans-serif;
+  --serif: "Gelasio", Georgia, serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Every transition here: fast at the start, so a tap answers at once. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  /* Light only, even on a dark phone; "only" also stops a browser from darkening the page itself. */
+  color-scheme: only light;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 16px/1.35 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Controls answer the tap at once (no double-tap wait) and a long press does not select their label. */
+button, .btn {
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+p { margin: 0; }
+b, strong { font-weight: 500; }
+
+main {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 22px 16px calc(28px + env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-content: start;
+}
+
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+svg.i {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Page header: an accent square with an icon, the title and one line of context. */
+.head { display: flex; gap: 14px; align-items: center; padding: 4px 4px 8px; }
+.head h1 { margin: 0; font: 500 23px/1.15 var(--display); letter-spacing: -0.015em; }
+.head .meta { margin-top: 3px; font-size: 14px; color: var(--ink-3); }
+
+.isq {
+  width: 48px;
+  height: 48px;
+  border-radius: 13px;
+  background: var(--accent);
+  color: var(--on-accent);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.isq svg.i { width: 22px; height: 22px; }
+
+.card { background: var(--card); border-radius: var(--r-md); padding: 16px; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 999px;
+  font: 500 15px var(--sans);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn.sm { height: 34px; padding: 0 14px; font-size: 14px; }
+.btn.block { width: 100%; }
+.btn-accent { background: var(--accent); color: var(--on-accent); }
+.btn-accent:active { background: var(--accent-2); }
+.btn-line { background: none; color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.btn-line:active { background: var(--line-soft); }
+.btn-quiet { background: var(--line-soft); color: var(--ink); }
+.btn-quiet:active:not(:disabled) { background: var(--line); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+
+/* Numbered steps inside a card. */
+.steps { list-style: none; margin: 0; padding: 4px 16px; }
+.steps li { display: flex; align-items: center; gap: 12px; padding: 11px 0; font-size: 14px; color: var(--ink-2); }
+.steps li + li { border-top: 1px solid var(--line-soft); }
+.steps .x { flex: 1; min-width: 0; }
+.num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 500;
+  flex: none;
+}
+
+/* A text box with an action strip under it, like a chat composer. */
+.prompt { background: var(--card); border-radius: var(--r-md); overflow: hidden; }
+.prompt + .prompt { margin-top: 0; }
+.strip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 16px;
+  background: var(--strip);
+  border-top: 1px solid var(--line-soft);
+}
+.strip .hint { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-3); min-width: 0; }
+.strip .hint svg.i { width: 15px; height: 15px; }
+
+.lbl { display: block; padding: 14px 16px 0; font-size: 13px; color: var(--ink-3); }
+.field { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 16px; min-height: 56px; }
+.field input {
+  flex: 1;
+  min-width: 0;
+  height: 52px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 400 16px var(--sans);
+}
+.field input.mono { font: 16px var(--mono); }  /* under 16px, iOS zooms the page in on focus */
+.field input::placeholder { color: var(--ink-4); }
+.field + .lbl { border-top: 1px solid var(--line-soft); }
+.suffix { flex: none; font-size: 14px; color: var(--ink-3); padding-right: 8px; }
+.reveal {
+  flex: none;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-2);
+  font: 500 14px var(--sans);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out);
+}
+.reveal:active:not(:disabled) { background: var(--line-soft); }
+.reveal:disabled { opacity: 0.45; }
+.prompt:focus-within { box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+
+/* Status line under a form; form.js and portal.js set data-kind. */
+.status { min-height: 1.35em; margin: 0 6px; font-size: 14px; color: var(--ink-2); }
+.status:empty { display: none; }
+.status[data-kind="error"] { color: var(--late); }
+.status[data-kind="ok"] { color: var(--done); }
+
+.pill { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--line-soft); color: var(--ink-2); white-space: nowrap; }
+.pill.hi { background: var(--accent); color: var(--on-accent); }
+.pill.late { background: var(--late-bg); color: var(--late); }
+.pill.done { background: var(--done-bg); color: var(--done); }
+
+/* Quiet outlined rows that explain the privacy of a form. */
+.trust { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; }
+.trust li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--ink-3);
+}
+.trust li svg.i { width: 16px; height: 16px; margin-top: 1px; }
+.trust b { color: var(--ink); }
+
+/* A subject's two tones: .k<hue> sets --k (strong: dots, bars) and --c (pastel: fills). */
+.k0 { --k: var(--k0); --c: var(--c0); } .k1 { --k: var(--k1); --c: var(--c1); } .k2 { --k: var(--k2); --c: var(--c2); }
+.k3 { --k: var(--k3); --c: var(--c3); } .k4 { --k: var(--k4); --c: var(--c4); }
+
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* A small caption in mono: dates, counts, «semana 7 de 17». */
+.mono { font: 400 11.5px var(--mono); letter-spacing: .02em; color: var(--ink-3); }
+
+/* The white sheet that sums a page up, lifted off the paper by a soft shadow. */
+.v-sheet { background: var(--card); border-radius: 24px; padding: 20px; box-shadow: var(--shadow); }
+.v-eyebrow { display: flex; justify-content: space-between; gap: 12px; font: 400 11.5px var(--mono); letter-spacing: .03em; color: var(--ink-3); }
+
+/* A section's title over its card, with a count on the right. */
+.v-cap { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 0 6px 8px; }
+.v-cap h2 { margin: 0; font: 500 17px/1.2 var(--display); letter-spacing: -0.01em; }
+
+/* A segmented control: the white pill slides under the chosen segment (JS sets --seg-n and --seg-at on .v-seg). */
+.v-seg { position: relative; display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; padding: 4px; border-radius: 999px; background: var(--panel); }
+.v-seg .ind { position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / var(--seg-n, 2)); border-radius: 999px;
+  background: var(--card); box-shadow: 0 1px 2px rgb(0 0 0 / .06), 0 2px 8px rgb(0 0 0 / .04); transform: translateX(calc(100% * var(--seg-at, 0))); }
+.v-seg[data-ready] .ind { transition: transform 250ms var(--ease-out); }
+.v-seg button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 38px; padding: 0 6px;
+  border: 0; background: none; font: 500 14px var(--sans); color: var(--ink-3); cursor: pointer; white-space: nowrap;
+  transition: color 150ms var(--ease-out), transform 140ms var(--ease-out); }
+.v-seg button:active { transform: scale(0.97); }
+.v-seg button[aria-selected="true"] { color: var(--ink); }
+.v-seg .badge { min-width: 18px; padding: 1px 6px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font: 500 11px var(--mono); }
+
+/* The round tick: its mark draws itself (pathLength="1" on the path) and the circle fills with the accent. */
+.v-tick { position: relative; flex: none; width: 28px; height: 28px; padding: 0; border-radius: 50%; display: grid; place-items: center;
+  border: 1.5px solid var(--line); background: var(--card); color: #0B3327; cursor: pointer;
+  transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), transform 140ms var(--ease-out); }
+.v-tick::before { content: ""; position: absolute; inset: -9px; }
+.v-tick:active { transform: scale(0.95); }
+.v-tick svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.v-tick path { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 220ms var(--ease-out) 40ms; }
+.v-tick[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
+.v-tick[aria-pressed="true"] path { stroke-dashoffset: 0; }
+
+/* The <symbol> sprite each page carries; inline style attributes are blocked by the CSP. */
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* A box the page reveals mid-flow (the next step of a form, the copy fallback) fades in instead of popping. */
+.appear { transition: opacity 220ms var(--ease-out), transform 220ms var(--ease-out); }
+@starting-style { .appear { opacity: 0; transform: translateY(6px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .btn:active:not(:disabled), .v-seg button:active, .v-tick:active { transform: none; }
+  .v-tick path { transition: none; }
+  @starting-style { .appear { transform: none; } }
+}

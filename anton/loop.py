@@ -1,0 +1,65 @@
+"""Anton's clock, a thread in the gateway: the turns it owes a conversation go back into it (ctx.inject_message), each
+quiet group with a role gets its round, and reminders go out at their minute."""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+
+from . import bridge, group, settings, store
+
+log = logging.getLogger("anton")
+TICK = 2
+ROUNDS_EVERY = 30
+
+
+def start(ctx) -> None:
+    threading.Thread(target=_run, args=(ctx,), name="anton-loop", daemon=True).start()
+
+
+def _run(ctx) -> None:
+    last_rounds = 0.0
+    while True:
+        time.sleep(TICK)
+        for step in (lambda: _turns(ctx), _reminders):
+            try:
+                step()
+            except Exception:
+                log.exception("anton-loop")
+        if time.monotonic() - last_rounds >= ROUNDS_EVERY:
+            last_rounds = time.monotonic()
+            try:
+                group.rounds(settings.now())
+            except Exception:
+                log.exception("anton-loop: rondas")
+
+
+def _turns(ctx) -> None:
+    now = settings.now()
+    with store.connect() as conn:
+        due = conn.execute("SELECT t.id, t.chat, t.text, t.expires, s.key FROM turns t LEFT JOIN sessions s "
+                           "ON s.chat = t.chat ORDER BY t.id").fetchall()
+    for row in due:
+        expired = (store.parse(row["expires"]) or now) < now
+        if not expired and (not row["key"] or not ctx.inject_message(row["text"], session_key=row["key"])):
+            continue  # the gateway cannot take it yet: next tick
+        if expired:
+            log.warning("un turno para %s venció sin volver a su chat", row["chat"])
+        with store.connect() as conn:
+            conn.execute("DELETE FROM turns WHERE id = ?", (row["id"],))
+
+
+def _reminders() -> None:
+    now = settings.now()
+    with store.connect() as conn:
+        due = conn.execute("SELECT * FROM reminders WHERE at <= ? ORDER BY at", (store.iso(now),)).fetchall()
+    for row in due:
+        late = now - (store.parse(row["at"]) or now)
+        try:
+            if late.total_seconds() < 6 * 3600:  # after a long outage an old reminder only confuses
+                group.notify(row["chat"], f"⏰ {row['text']}")
+        except bridge.BridgeError:
+            continue  # WhatsApp is down: it goes out when it is back
+        with store.connect() as conn:
+            conn.execute("DELETE FROM reminders WHERE id = ?", (row["id"],))
