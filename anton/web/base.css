@@ -26,9 +26,9 @@
   --ink-2: #c9c9c9;
   --ink-3: #9a9a9a;
   --ink-4: #6b6b6b;
-  --accent: #7AF3C2;
-  --accent-2: #65E6B4;
-  --on-accent: #000000;
+  --accent: #346BF1;
+  --accent-2: #2A5BD7;
+  --on-accent: #FFFFFF;
   --late: #ff8a75;
   --late-bg: #3a1a14;
   --done: #7be3a0;
@@ -43,8 +43,8 @@
   --k2: #ff9f6b;
   --k3: #e0bd6a;
   --k4: #f08cb6;
-  --today: #10261d;
-  --deep: #7AF3C2;
+  --today: #0f1a33;
+  --deep: #8DB0FF;
   --shadow: none;
   --r-sm: 12px;
   --r-md: 16px;
@@ -113,8 +113,9 @@ svg.i {
   width: 48px;
   height: 48px;
   border-radius: 13px;
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--strip);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--accent);
   display: grid;
   place-items: center;
   flex: none;
