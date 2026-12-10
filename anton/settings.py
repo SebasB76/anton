@@ -71,4 +71,5 @@ def seconds(name: str, default: float) -> timedelta:
 
 
 def now() -> datetime:
-    return datetime.now(timezone.utc)
+    shift = home() / "anton" / "clock-shift"
+    return datetime.now(timezone.utc) + timedelta(seconds=float(shift.read_text()) if shift.is_file() else 0)

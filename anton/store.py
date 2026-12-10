@@ -19,7 +19,7 @@ from . import bridge, settings
 
 log = logging.getLogger("anton")
 
-DEFAULT_COLOR = "#7AF3C2"
+DEFAULT_COLOR = "#346BF1"
 ADMINS_FRESH = timedelta(minutes=10)
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",

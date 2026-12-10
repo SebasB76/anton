@@ -1,92 +1,60 @@
-/* Anton's page design system: Funnel Display for titles and big numbers, Inter Tight for text, IBM Plex Mono for
-   small captions, dates and figures. Pages need `font-src 'self'` in their CSP: the fonts live here so no page calls
-   a third party. */
+/* Anton's page design system, dark: Google Sans Flex for titles and text, Google Sans Code for small captions, dates
+   and figures. Pages need `font-src 'self'` in their CSP: the fonts live here so no page calls a third party. */
 
 @font-face {
-  font-family: "Inter Tight";
-  src: url("fonts/inter-tight-latin.woff2") format("woff2");
-  font-weight: 300 500;
+  font-family: "Google Sans Flex";
+  src: url("fonts/google-sans-flex-latin.woff2") format("woff2");
+  font-weight: 100 1000;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Funnel Display";
-  src: url("fonts/funnel-display-400-latin.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Funnel Display";
-  src: url("fonts/funnel-display-500-latin.woff2") format("woff2");
-  font-weight: 500;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "IBM Plex Mono";
-  src: url("fonts/ibm-plex-mono-400-latin.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "IBM Plex Mono";
-  src: url("fonts/ibm-plex-mono-500-latin.woff2") format("woff2");
-  font-weight: 500;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Gelasio";
-  src: url("fonts/gelasio-400-latin.woff2") format("woff2");
-  font-weight: 400;
+  font-family: "Google Sans Code";
+  src: url("fonts/google-sans-code-latin.woff2") format("woff2");
+  font-weight: 300 800;
   font-display: swap;
 }
 
 :root {
-  --paper: #F7F4F0;
-  --panel: #E8E4DE;
-  --card: #FFFFFF;
-  --strip: #F1EDE7;
-  --line: #CDC6BC;
-  --line-soft: #ECE8E2;
-  --ink: #000000;
-  --ink-2: #544E45;
-  --ink-3: #70685C;
-  --ink-4: #A39B8F;
-  --accent: #7AF3C2;
-  --accent-2: #65E6B4;
-  --on-accent: #000000;
-  --late: #B5432E;
-  --late-bg: #F8E2DA;
-  --done: #2F7A4A;
-  --done-bg: #DFF0DC;
-  /* One pastel per subject, picked by its name (dashboard.js hue), and its strong tone for dots and bars. */
-  --c0: #D5E6F5;
-  --c1: #E3DDF7;
-  --c2: #F7DCCB;
-  --c3: #EFE3CF;
-  --c4: #F5DCE6;
-  --k0: #5B89B5;
-  --k1: #7B68C8;
-  --k2: #D07A49;
-  --k3: #B08F4E;
-  --k4: #C9668F;
-  --today: #E9FBF3;
-  --deep: #13704F;
-  --shadow: 0 1px 2px rgb(30 25 15 / .05), 0 8px 24px rgb(30 25 15 / .06);
+  --paper: #000000;
+  --panel: #1c1c1c;
+  --card: #111111;
+  --strip: #1a1a1a;
+  --line: #2b2b2b;
+  --line-soft: #1e1e1e;
+  --ink: #f5f5f5;
+  --ink-2: #c9c9c9;
+  --ink-3: #9a9a9a;
+  --ink-4: #6b6b6b;
+  --accent: #346BF1;
+  --accent-2: #2A5BD7;
+  --on-accent: #FFFFFF;
+  --late: #ff8a75;
+  --late-bg: #3a1a14;
+  --done: #7be3a0;
+  --done-bg: #12301f;
+  --c0: #16273a;
+  --c1: #241f3d;
+  --c2: #3a2417;
+  --c3: #322a17;
+  --c4: #3a1c29;
+  --k0: #7fb2e6;
+  --k1: #a796ff;
+  --k2: #ff9f6b;
+  --k3: #e0bd6a;
+  --k4: #f08cb6;
+  --today: #0f1a33;
+  --deep: #8DB0FF;
+  --shadow: none;
   --r-sm: 12px;
-  --r-md: 20px;
-  --r-lg: 36px;
-  --sans: "Inter Tight", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --display: "Funnel Display", "Inter Tight", system-ui, sans-serif;
-  --serif: "Gelasio", Georgia, serif;
-  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  /* Every transition here: fast at the start, so a tap answers at once. */
+  --r-md: 16px;
+  --r-lg: 28px;
+  --sans: "Google Sans Flex", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --display: "Google Sans Flex", ui-sans-serif, system-ui, sans-serif;
+  --serif: "Google Sans Flex", ui-sans-serif, system-ui, sans-serif;
+  --mono: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  /* Light only, even on a dark phone; "only" also stops a browser from darkening the page itself. */
-  color-scheme: only light;
+  color-scheme: only dark;
 }
 
 * { box-sizing: border-box; }
@@ -96,7 +64,7 @@ html, body {
   margin: 0;
   background: var(--paper);
   color: var(--ink);
-  font: 400 16px/1.35 var(--sans);
+  font: 400 16px/1.45 var(--sans);
   -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
@@ -138,15 +106,16 @@ svg.i {
 
 /* Page header: an accent square with an icon, the title and one line of context. */
 .head { display: flex; gap: 14px; align-items: center; padding: 4px 4px 8px; }
-.head h1 { margin: 0; font: 500 23px/1.15 var(--display); letter-spacing: -0.015em; }
+.head h1 { margin: 0; font: 500 26px/1.05 var(--display); letter-spacing: -0.04em; }
 .head .meta { margin-top: 3px; font-size: 14px; color: var(--ink-3); }
 
 .isq {
   width: 48px;
   height: 48px;
   border-radius: 13px;
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--strip);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--accent);
   display: grid;
   place-items: center;
   flex: none;
@@ -294,7 +263,7 @@ svg.i {
 /* A segmented control: the white pill slides under the chosen segment (JS sets --seg-n and --seg-at on .v-seg). */
 .v-seg { position: relative; display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; padding: 4px; border-radius: 999px; background: var(--panel); }
 .v-seg .ind { position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / var(--seg-n, 2)); border-radius: 999px;
-  background: var(--card); box-shadow: 0 1px 2px rgb(0 0 0 / .06), 0 2px 8px rgb(0 0 0 / .04); transform: translateX(calc(100% * var(--seg-at, 0))); }
+  background: var(--card); box-shadow: 0 1px 2px rgb(0 0 0 / .4); transform: translateX(calc(100% * var(--seg-at, 0))); }
 .v-seg[data-ready] .ind { transition: transform 250ms var(--ease-out); }
 .v-seg button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 38px; padding: 0 6px;
   border: 0; background: none; font: 500 14px var(--sans); color: var(--ink-3); cursor: pointer; white-space: nowrap;
@@ -305,7 +274,7 @@ svg.i {
 
 /* The round tick: its mark draws itself (pathLength="1" on the path) and the circle fills with the accent. */
 .v-tick { position: relative; flex: none; width: 28px; height: 28px; padding: 0; border-radius: 50%; display: grid; place-items: center;
-  border: 1.5px solid var(--line); background: var(--card); color: #0B3327; cursor: pointer;
+  border: 1.5px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer;
   transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), transform 140ms var(--ease-out); }
 .v-tick::before { content: ""; position: absolute; inset: -9px; }
 .v-tick:active { transform: scale(0.95); }

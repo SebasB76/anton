@@ -4,7 +4,7 @@
 // this same server, and Anton tells the group. k "page": a page Anton built for the group (calendar, list, checklist,
 // quiz, table, text, people).
 
-const COLORS = ["#7AF3C2", "#FFD84D", "#FF9F7A", "#FF8FB8", "#B79CFF", "#7FC4FF", "#9BE38A", "#D9D3CA"];
+const COLORS = ["#346BF1", "#FFD84D", "#FF9F7A", "#FF8FB8", "#B79CFF", "#7FC4FF", "#9BE38A", "#D9D3CA"];
 const app = document.getElementById("app");
 
 async function decode(payload) {

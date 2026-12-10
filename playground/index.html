@@ -1,0 +1,678 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anton playground</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@400;500;600&family=Google+Sans+Code:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #000; --bg-subtle: #111; --bg-raise: #181818; --fg: #f5f5f5; --fg-muted: #b3b3b3; --fg-faint: #818181;
+  --border: #191919; --border-strong: #2a2a2a; --accent: #346bf1; --accent-soft: #0f1a33;
+  --good: #4ade80; --bad: #f87171; --warn: #fbbf24; --tool: #a78bfa; --tok: #38bdf8; --time: #f59e0b;
+  --sans: "Google Sans Flex", ui-sans-serif, system-ui, sans-serif;
+  --mono: "Google Sans Code", ui-monospace, "SF Mono", Menlo, monospace;
+  --r: 10px; --r-lg: 16px;
+  --wa-bg: #0b141a; --wa-bar: #202c33; --wa-in: #202c33; --wa-out: #005c4b; --wa-text: #e9edef; --wa-meta: #8696a0;
+  --wa-green: #00a884; --wa-link: #53bdeb; --wa-input: #2a3942; --wa-sys: #182229;
+  --wa-font: "Segoe UI", "Helvetica Neue", Helvetica, "Lucida Grande", Arial, ui-sans-serif, sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.55 var(--sans); -webkit-font-smoothing: antialiased; display: grid; grid-template-rows: auto 1fr; overflow: hidden; }
+h1, h2, h3 { font-weight: 500; letter-spacing: -0.03em; line-height: 1.1; margin: 0; }
+button, select, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+::selection { background: var(--accent-soft); }
+.mono { font-family: var(--mono); }
+.faint { color: var(--fg-faint); }
+.muted { color: var(--fg-muted); }
+.btn { background: var(--bg-raise); border: 1px solid var(--border-strong); border-radius: 999px; padding: 6px 14px; font-size: 13px; transition: border-color .15s, background .15s; }
+.btn:hover { border-color: #444; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
+.btn.icon { padding: 4px 10px; }
+.btn.quiet { background: transparent; border-color: transparent; color: var(--fg-faint); }
+.btn.quiet:hover { color: var(--fg); }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font: 500 12px var(--mono); background: var(--bg-subtle); border: 1px solid var(--border-strong); color: var(--fg-muted); white-space: nowrap; }
+.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pill.ok { color: var(--good); } .pill.busy { color: var(--warn); } .pill.err { color: var(--bad); }
+.field { background: var(--bg-subtle); border: 1px solid var(--border-strong); border-radius: var(--r); padding: 7px 10px; outline: none; }
+.field:focus { border-color: var(--accent); }
+textarea.field { width: 100%; resize: vertical; font: 12.5px/1.55 var(--mono); }
+.seg { display: inline-flex; background: var(--bg-subtle); border: 1px solid var(--border-strong); border-radius: 999px; padding: 2px; }
+.seg button { border: 0; background: transparent; padding: 4px 12px; border-radius: 999px; font-size: 12.5px; color: var(--fg-faint); }
+.seg button.on { background: var(--bg-raise); color: var(--fg); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.label { font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--fg-faint); }
+
+header { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 10px; margin-right: 6px; }
+.brand h1 { font-size: 19px; }
+.mark { width: 30px; height: 30px; border-radius: 9px; background: #c96f26; display: grid; place-items: center; box-shadow: inset 0 -4px 0 #1d8cff; position: relative; }
+.mark::before { content: ""; position: absolute; inset: 5px 5px 7px; border-radius: 5px; background: #222; }
+.mark i { position: relative; width: 5px; height: 8px; border-radius: 50%; background: #2ff3ff; margin: 0 2px; }
+.sp { flex: 1; }
+.ctl { display: flex; align-items: center; gap: 8px; }
+
+main { display: grid; grid-template-columns: 260px minmax(420px, 1fr) 440px; min-height: 0; }
+#left { border-right: 1px solid var(--border); overflow: auto; padding: 16px 12px; display: flex; flex-direction: column; gap: 18px; }
+.block-head { display: flex; align-items: center; justify-content: space-between; padding: 0 8px 6px; }
+.chat-item { display: flex; gap: 10px; align-items: center; padding: 9px 10px; border-radius: 12px; cursor: pointer; }
+.chat-item:hover { background: var(--bg-subtle); }
+.chat-item.on { background: var(--bg-raise); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.av { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 14px; flex: none; }
+.chat-item .meta { min-width: 0; flex: 1; }
+.chat-item .meta b { display: block; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-item .meta small { display: block; color: var(--fg-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.chat-item .bot { font: 500 10.5px var(--mono); color: var(--good); }
+.scen { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px; }
+.scen:hover { background: var(--bg-subtle); }
+.scen span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hint { font-size: 12.5px; color: var(--fg-faint); padding: 0 10px; }
+
+#center { min-width: 0; display: flex; flex-direction: column; padding: 14px; gap: 10px; }
+.mock-label { display: flex; align-items: center; gap: 10px; }
+.wa { flex: 1; min-height: 0; display: flex; flex-direction: column; border-radius: var(--r-lg); overflow: hidden; border: 1px solid var(--border-strong); font-family: var(--wa-font); color: var(--wa-text); background: var(--wa-bg); }
+.wa-head { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--wa-bar); }
+.wa-head .av { width: 40px; height: 40px; }
+.wa-head .who { min-width: 0; flex: 1; }
+.wa-head .who b { display: block; font-weight: 500; font-size: 16px; }
+.wa-head .who small { display: block; color: var(--wa-meta); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wa-head .who small.typing { color: var(--wa-green); }
+.wa-head .tools { display: flex; gap: 6px; }
+.wa-head .tools .btn { font-family: var(--sans); background: rgba(255,255,255,.06); border-color: transparent; color: var(--wa-text); }
+#msgs { flex: 1; overflow: auto; padding: 18px 6% 10px; display: flex; flex-direction: column; gap: 3px;
+  background-image: radial-gradient(rgba(255,255,255,.025) 1px, transparent 1px); background-size: 22px 22px; }
+.r { display: flex; margin-top: 2px; }
+.r.out { justify-content: flex-end; }
+.r.sys { justify-content: center; margin: 8px 0; }
+.r.gap { margin-top: 10px; }
+.sys-msg { background: var(--wa-sys); color: var(--wa-meta); font-size: 12.5px; padding: 5px 12px; border-radius: 8px; text-align: center; max-width: 80%; }
+.b { max-width: min(540px, 72%); background: var(--wa-in); border-radius: 8px; padding: 6px 8px 4px 9px; position: relative; font-size: 14.2px; line-height: 19px; box-shadow: 0 1px .5px rgba(11,20,26,.13); }
+.r.out .b { background: var(--wa-out); }
+.b .name { font-size: 12.8px; font-weight: 500; margin-bottom: 2px; }
+.b .txt { white-space: pre-wrap; word-break: break-word; }
+.b .txt code { font-family: ui-monospace, monospace; font-size: 13px; }
+.b .meta { float: right; margin: 6px 0 -4px 10px; font-size: 11px; color: var(--wa-meta); display: flex; gap: 6px; align-items: center; position: relative; top: 2px; }
+.r.out .b .meta { color: rgba(233,237,239,.6); }
+.b .q { background: rgba(0,0,0,.2); border-left: 4px solid var(--wa-green); border-radius: 6px; padding: 5px 8px; margin: 0 0 5px; font-size: 13px; color: var(--wa-meta); white-space: pre-wrap; max-height: 64px; overflow: hidden; }
+.b .q b { display: block; color: var(--wa-green); font-weight: 500; font-size: 12.5px; }
+.b .cta { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 8px -8px -4px -9px; padding: 9px; border-top: 1px solid rgba(255,255,255,.08); color: var(--wa-link); font-size: 14px; background: none; border-left: 0; border-right: 0; border-bottom: 0; width: calc(100% + 17px); font-family: var(--wa-font); }
+.b .cta:hover { background: rgba(255,255,255,.03); }
+.poll { min-width: 300px; }
+.poll .qq { font-weight: 500; margin-bottom: 2px; }
+.poll .sub { color: var(--wa-meta); font-size: 12.5px; margin-bottom: 6px; }
+.opt { display: grid; grid-template-columns: 22px 1fr auto; gap: 4px 10px; align-items: center; width: 100%; background: none; border: 0; padding: 7px 0; text-align: left; font-family: var(--wa-font); font-size: 14px; color: var(--wa-text); }
+.opt .radio { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--wa-meta); display: grid; place-items: center; }
+.opt.mine .radio { border-color: var(--wa-green); background: var(--wa-green); }
+.opt.mine .radio::after { content: "✓"; font-size: 11px; color: var(--wa-bg); font-weight: 700; }
+.opt .n { font-size: 13px; color: var(--wa-meta); }
+.opt .track { grid-column: 2 / 4; height: 6px; border-radius: 99px; background: rgba(255,255,255,.1); overflow: hidden; }
+.opt .fill { height: 100%; background: var(--wa-green); border-radius: 99px; transition: width .3s; }
+.opt .who { grid-column: 2 / 4; font-size: 11.5px; color: var(--wa-meta); }
+.tools-row { display: flex; gap: 2px; align-items: center; justify-content: flex-end; margin-top: 3px; font-family: var(--sans); }
+.tools-row .tag { font: 500 10.5px var(--mono); color: var(--wa-meta); padding: 1px 6px; border-radius: 6px; background: rgba(0,0,0,.25); }
+.tools-row button { border: 0; background: transparent; color: var(--wa-meta); font-size: 12px; padding: 1px 6px; border-radius: 6px; }
+.tools-row button:hover { color: var(--wa-text); background: rgba(255,255,255,.06); }
+.tools-row button.on { color: var(--wa-text); }
+.reply-btn { opacity: 0; transition: opacity .15s; }
+.b:hover .reply-btn { opacity: 1; }
+.fbnote { margin-top: 6px; font-size: 12.5px; color: var(--wa-meta); font-family: var(--sans); }
+.note-in { display: flex; gap: 6px; margin-top: 8px; font-family: var(--sans); }
+.note-in input { flex: 1; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.1); border-radius: 8px; padding: 6px 8px; color: var(--wa-text); outline: none; }
+.wa-compose { background: var(--wa-bar); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
+.wa-quote { display: none; align-items: center; gap: 8px; background: var(--wa-input); border-radius: 8px; padding: 6px 10px; border-left: 4px solid var(--wa-green); font-size: 13px; color: var(--wa-meta); }
+.wa-quote.on { display: flex; }
+.wa-quote span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wa-line { display: flex; align-items: flex-end; gap: 8px; }
+.wa-as { background: var(--wa-input); border: 0; color: var(--wa-text); border-radius: 8px; padding: 9px 10px; font-family: var(--wa-font); font-size: 14px; max-width: 160px; }
+.wa-line textarea { flex: 1; background: var(--wa-input); border: 0; border-radius: 8px; padding: 9px 12px; color: var(--wa-text); font: 15px/20px var(--wa-font); resize: none; max-height: 140px; outline: none; }
+.wa-send { width: 42px; height: 42px; border-radius: 50%; border: 0; background: var(--wa-green); color: #111b21; display: grid; place-items: center; flex: none; }
+.wa-send svg { width: 20px; height: 20px; }
+.wa-retry { width: 42px; height: 42px; border-radius: 50%; border: 0; background: transparent; color: var(--wa-meta); font-size: 18px; flex: none; }
+.wa-retry:hover { color: var(--wa-text); }
+.members { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.member { font-size: 12.5px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--bg-subtle); cursor: pointer; }
+.member.admin { border-color: #1e3a8a; color: #93b4ff; }
+.menu { position: relative; }
+.menu .items { display: none; position: absolute; right: 0; top: calc(100% + 6px); background: var(--bg-raise); border: 1px solid var(--border-strong); border-radius: 14px; padding: 6px; z-index: 10; min-width: 270px; box-shadow: 0 16px 40px rgba(0,0,0,.5); font-family: var(--sans); }
+.menu.open .items { display: block; }
+.menu .items button { display: flex; gap: 10px; width: 100%; text-align: left; border: 0; background: transparent; padding: 9px 10px; border-radius: 10px; color: var(--fg); font-size: 13.5px; }
+.menu .items button:hover { background: var(--bg-subtle); }
+.menu .items small { display: block; color: var(--fg-faint); font-size: 12px; }
+
+#right { border-left: 1px solid var(--border); display: flex; flex-direction: column; min-width: 0; }
+.tabs { display: flex; gap: 4px; padding: 12px 14px 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.tabs button { border: 0; background: transparent; color: var(--fg-faint); padding: 8px 10px 10px; border-bottom: 2px solid transparent; font-size: 13.5px; white-space: nowrap; }
+.tabs button.on { color: var(--fg); border-bottom-color: var(--fg); }
+.pane { flex: 1; overflow: auto; padding: 16px; display: none; }
+.pane.on { display: block; }
+.pane h2 { font-size: 22px; margin: 2px 0 6px; }
+.pane > p.lead { color: var(--fg-muted); margin: 0 0 14px; font-size: 13.5px; }
+.panel { background: var(--bg-subtle); border-radius: var(--r-lg); padding: 14px; margin-bottom: 10px; }
+.panel.focus { box-shadow: inset 0 0 0 1px var(--accent); }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.stat { background: var(--bg-subtle); border-radius: var(--r-lg); padding: 12px 14px; }
+.stat b { display: block; font: 500 26px/1.1 var(--mono); letter-spacing: -0.03em; }
+.stat small { color: var(--fg-faint); font-size: 12px; }
+.call-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.call-top .t { font: 500 12px var(--mono); color: var(--fg-muted); }
+.said { color: var(--fg-faint); font-size: 12.5px; margin: 6px 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bars { display: grid; grid-template-columns: 58px 1fr 76px; gap: 6px 10px; align-items: center; font-size: 12px; }
+.bars .k { color: var(--fg-faint); }
+.bars .v { font-family: var(--mono); text-align: right; color: var(--fg-muted); }
+.bar { height: 8px; border-radius: 99px; background: var(--bg-raise); overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: 99px; }
+.toolcall { margin-top: 10px; border-radius: 12px; background: var(--bg); padding: 10px 12px; }
+.toolcall .nm { font: 500 12.5px var(--mono); color: var(--tool); }
+.toolcall pre, .answer pre { margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; font: 12px/1.55 var(--mono); color: var(--fg-muted); max-height: 260px; overflow: auto; }
+.answer { margin-top: 10px; }
+details > summary { cursor: pointer; color: var(--fg-faint); font-size: 12.5px; margin-top: 10px; list-style: none; }
+details > summary::before { content: "▸ "; }
+details[open] > summary::before { content: "▾ "; }
+.msg { margin-top: 10px; }
+.msg .role { font: 500 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.msg pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font: 11.5px/1.5 var(--mono); color: var(--fg-muted); max-height: 340px; overflow: auto; background: var(--bg); border-radius: 10px; padding: 8px 10px; }
+.err { color: var(--bad); font-size: 12.5px; margin-top: 6px; }
+.kv { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; font-size: 13px; }
+.kv .v { font-family: var(--mono); color: var(--fg-muted); text-align: right; }
+.cols { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-top: 8px; }
+.cols .panel { background: var(--bg); margin: 0; }
+.prices { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-faint); margin-bottom: 12px; }
+.prices .sp { flex: 1; }
+.prices input { width: 58px; padding: 3px 8px; font: 12px var(--mono); border-radius: 999px; }
+.switch { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--fg-faint); cursor: pointer; }
+.soul-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 16px; align-items: center; }
+#toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--bg-raise); border: 1px solid var(--border-strong); border-radius: 999px; padding: 8px 16px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
+#toast.on { opacity: 1; }
+
+#phone { position: fixed; inset: 0; background: rgba(0,0,0,.72); display: none; place-items: center; z-index: 30; }
+#phone.on { display: grid; }
+.device { width: 402px; height: min(840px, 94vh); background: #050505; border-radius: 52px; padding: 14px; box-shadow: 0 0 0 2px #2a2a2a, 0 30px 80px rgba(0,0,0,.7); display: flex; flex-direction: column; }
+.device .wv-bar { display: flex; align-items: center; gap: 10px; padding: 14px 14px 10px; background: var(--wa-bar); border-radius: 40px 40px 0 0; font-family: var(--wa-font); color: var(--wa-text); }
+.device .wv-bar b { flex: 1; font-weight: 500; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.device .wv-bar small { display: block; font-size: 11.5px; color: var(--wa-meta); font-weight: 400; }
+.device .wv-bar button { background: none; border: 0; color: var(--wa-text); font-size: 18px; }
+.device iframe { flex: 1; border: 0; width: 100%; border-radius: 0 0 40px 40px; background: #000; }
+dialog { background: var(--bg-subtle); color: var(--fg); border: 1px solid var(--border-strong); border-radius: 20px; width: min(580px, 92vw); padding: 22px; }
+dialog::backdrop { background: rgba(0,0,0,.6); }
+dialog h2 { font-size: 22px; margin-bottom: 6px; }
+dialog p { color: var(--fg-muted); font-size: 13.5px; margin: 0 0 12px; }
+dialog input.field { width: 100%; margin-bottom: 8px; }
+.dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+@media (max-width: 1320px) { main { grid-template-columns: 220px minmax(380px, 1fr) 380px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="mark"><i></i><i></i></span><h1>Anton playground</h1></div>
+  <span id="status" class="pill"><span class="dot"></span><span>…</span></span>
+  <span id="replay" class="pill busy" hidden></span>
+  <span class="sp"></span>
+  <div class="ctl"><span class="label">Modelo</span><div class="seg" id="model"></div></div>
+  <div class="ctl"><span class="label">Reloj</span><span id="clock" class="pill">+0m</span>
+    <button class="btn icon" data-clock="15">+15m</button><button class="btn icon" data-clock="60">+1h</button><button class="btn icon" data-clock="1440">+1d</button></div>
+  <div class="ctl"><span class="label">Alma</span><span id="soulv" class="pill">—</span></div>
+  <button class="btn" id="restart" title="Reinicia el gateway sin borrar nada">Reiniciar</button>
+  <button class="btn" id="reset" title="Borra chats y memoria y arranca de cero">Mundo nuevo</button>
+</header>
+<main>
+  <aside id="left">
+    <section>
+      <div class="block-head"><span class="label">Grupos</span><button class="btn quiet icon" id="newgroup" title="Nuevo grupo">＋</button></div>
+      <div id="groups"></div>
+    </section>
+    <section>
+      <div class="block-head"><span class="label">Privados con Anton</span><button class="btn quiet icon" id="newperson" title="Nueva persona">＋</button></div>
+      <div id="privates"></div>
+    </section>
+    <section>
+      <div class="block-head"><span class="label">Escenarios</span><button class="btn quiet icon" id="savescen" title="Guardar lo que mandaron las personas">Guardar</button></div>
+      <div id="scenarios"></div>
+    </section>
+  </aside>
+  <section id="center">
+    <div class="mock-label">
+      <div class="members" id="members"></div>
+      <span class="sp"></span>
+      <div class="menu" id="eventsmenu">
+        <button class="btn" id="eventsbtn">Eventos del grupo ▾</button>
+        <div class="items">
+          <button data-event="added"><span>➕</span><span>Agregar a Anton<small>Lo agrega la persona con la que escribes</small></span></button>
+          <button data-event="history"><span>🕘</span><span>Agregarlo compartiendo mensajes anteriores<small>Lo que WhatsApp le pasa al nuevo miembro</small></span></button>
+          <button data-event="export"><span>📎</span><span>Mandar un chat exportado<small>El .txt de «Exportar chat → Sin archivos»</small></span></button>
+          <button data-event="removed"><span>➖</span><span>Sacar a Anton del grupo</span></button>
+        </div>
+      </div>
+    </div>
+    <div class="wa">
+      <div class="wa-head">
+        <div class="av" id="headav"></div>
+        <div class="who"><b id="chatname">—</b><small id="chatsub"></small></div>
+      </div>
+      <div id="msgs"></div>
+      <div class="wa-compose">
+        <div class="wa-quote" id="quoting"><span></span><button class="btn quiet icon" id="unquote">✕</button></div>
+        <div class="wa-line">
+          <select class="wa-as" id="as" title="Quién escribe"></select>
+          <textarea id="text" rows="1" placeholder="Escribe un mensaje"></textarea>
+          <button class="wa-retry" id="retry" title="Repite el último mensaje de este chat">↻</button>
+          <button class="wa-send" id="send" title="Enviar"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10.2 16 12 3.4 13.8z"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </section>
+  <aside id="right">
+    <div class="tabs">
+      <button data-tab="inspector" class="on">Inspector</button>
+      <button data-tab="memory">Memoria</button>
+      <button data-tab="soul">Alma</button>
+      <button data-tab="compare">Comparar</button>
+      <button data-tab="feedback">Feedback</button>
+      <button data-tab="log">Log</button>
+    </div>
+    <div class="pane on" id="pane-inspector">
+      <h2>Qué pensó Anton</h2>
+      <p class="lead">Cada llamada al modelo en este chat: qué herramientas usó, cuánto tardó y cuántos tokens gastó.</p>
+      <div class="stats" id="stats"></div>
+      <div class="prices">
+        <label class="switch"><input type="checkbox" id="showaux"> llamadas auxiliares</label><span class="sp"></span>
+        <span>US$/1M</span><input class="field" id="pin" placeholder="entra" title="US$ por millón de tokens de entrada"><input class="field" id="pout" placeholder="sale" title="US$ por millón de tokens de salida">
+      </div>
+      <div id="calls"></div>
+    </div>
+    <div class="pane" id="pane-memory">
+      <h2>Lo que Anton guarda</h2>
+      <p class="lead">Su base de datos para este chat, tal como la lee en cada turno. Se actualiza sola.</p>
+      <div id="memory"></div>
+    </div>
+    <div class="pane" id="pane-soul">
+      <h2>Su personalidad e instrucciones</h2>
+      <p class="lead">Edita, aplica (reinicia en ~30 s) y repite tu último mensaje con ↻. El repo no cambia hasta «Guardar en el repo».</p>
+      <div class="soul-actions">
+        <button class="btn primary" id="soulapply">Aplicar y reiniciar</button>
+        <button class="btn" id="soulrevert">Volver a lo del repo</button>
+        <button class="btn" id="soulsave">Guardar en el repo</button>
+      </div>
+      <div class="label" style="margin-bottom:6px">SOUL.md · quién es</div>
+      <textarea class="field" id="soul-SOUL" rows="16"></textarea>
+      <div class="label" style="margin:14px 0 6px">SKILL.md · cómo trabaja</div>
+      <textarea class="field" id="soul-SKILL" rows="20"></textarea>
+    </div>
+    <div class="pane" id="pane-compare">
+      <h2>Lo mismo, otra versión</h2>
+      <p class="lead">Respuestas a un mismo mensaje, lado a lado, por versión del alma y modelo. Cambia algo y usa ↻.</p>
+      <div id="compare"></div>
+    </div>
+    <div class="pane" id="pane-feedback">
+      <h2>Lo que marcaste</h2>
+      <p class="lead">Cada 👍/👎 con su nota y contexto queda en <span class="mono">playground/.data/feedback.jsonl</span>. Pásaselo a Claude para ajustar el alma.</p>
+      <div id="feedback"></div>
+    </div>
+    <div class="pane" id="pane-log">
+      <h2>Log del gateway</h2>
+      <p class="lead">Las últimas 200 líneas. <button class="btn icon" id="loadlog">Actualizar</button></p>
+      <div class="panel"><pre id="gwlog" class="mono" style="margin:0;white-space:pre-wrap;font-size:11.5px;color:var(--fg-muted)"></pre></div>
+    </div>
+  </aside>
+</main>
+<div id="phone"><div class="device"><div class="wv-bar"><button id="phoneclose" title="Cerrar">✕</button><b><span id="phonetitle">Página</span><small>anton.playground</small></b></div><iframe id="phoneframe"></iframe></div></div>
+<dialog id="dlg"><form method="dialog"><h2 id="dlgtitle"></h2><div id="dlgbody"></div>
+  <div class="dlg-actions"><button class="btn" value="cancel">Cancelar</button><button class="btn primary" value="ok">Listo</button></div></form></dialog>
+<div id="toast"></div>
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const store = { get: k => { try { return localStorage.getItem(k) || ""; } catch { return ""; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+const S = { log: [], state: null, chat: store.get("pg.chat"), as: store.get("pg.as"), quote: null, focusCall: null, noteOpen: null, tab: "inspector" };
+const NAMECOLORS = ["#25d366", "#53bdeb", "#ffbc38", "#ff7eb6", "#a791ff", "#06cf9c", "#fc9775", "#e542a3"];
+const colorOf = id => NAMECOLORS[[...id].reduce((a, c) => a + c.charCodeAt(0), 0) % NAMECOLORS.length];
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const wa = s => esc(s).replace(/```([\s\S]+?)```/g, "<code>$1</code>").replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<b>$2</b>")
+  .replace(/(^|[\s(])_([^_\n]+)_/g, "$1<i>$2</i>").replace(/(^|[\s(])~([^~\n]+)~/g, "$1<s>$2</s>");
+const hhmm = ts => new Date(ts * 1000).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+const isGroup = id => id.endsWith("@g.us");
+const nameOf = id => S.state?.people.find(p => p.id === id)?.name || S.state?.groups[id]?.subject || id.split("@")[0];
+const initials = name => name.replace(/\(.*?\)/g, "").trim().split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase();
+const ROBOT = `<span style="font-size:18px">🤖</span>`;
+function toast(text) { const t = $("#toast"); t.textContent = text; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), 3500); }
+const api = async (path, body) => {
+  const res = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = res.headers.get("content-type")?.includes("json") ? await res.json() : await res.text();
+  if (!res.ok) { toast(data.error || res.statusText); throw new Error(data.error); }
+  return data;
+};
+
+async function poll() {
+  try {
+    const st = await api("/api/state");
+    S.state = st; S.log = st.log.filter(m => m.kind !== "other");
+    if (!S.chat || !(st.groups[S.chat] || st.people.some(p => p.id === S.chat))) S.chat = Object.keys(st.groups)[0] || st.people[0].id;
+    if (!S.as || !st.people.some(p => p.id === S.as)) S.as = st.captain;
+    render();
+  } catch { setStatus("sin conexión", "err"); }
+  setTimeout(poll, 1000);
+}
+function setStatus(text, cls) { const s = $("#status"); s.className = `pill ${cls}`; s.lastElementChild.textContent = text; }
+
+function render() {
+  const st = S.state;
+  setStatus(st.status === "listo" ? (st.inflight ? `pensando · ${st.inflight}` : "listo") : st.status, st.status === "listo" ? (st.inflight ? "busy" : "ok") : st.status === "arrancando" ? "busy" : "err");
+  const rp = $("#replay");
+  rp.hidden = !st.replay.running;
+  rp.textContent = `▶ ${st.replay.name} · ${st.replay.step}/${st.replay.total}`;
+  const seg = st.models.map(m => `<button class="${m === st.model ? "on" : ""}" data-model="${m}">${m.replace("deepseek-", "")}</button>`).join("");
+  if ($("#model").innerHTML !== seg) $("#model").innerHTML = seg;
+  const mins = Math.round(st.clock / 60);
+  $("#clock").textContent = mins >= 1440 ? `+${+(mins / 1440).toFixed(1)}d` : mins >= 60 ? `+${+(mins / 60).toFixed(1)}h` : `+${mins}m`;
+  $("#soulv").textContent = st.soul;
+  renderLeft(); renderHead(); renderMessages(); renderComposer();
+  if (S.tab === "inspector") renderCalls();
+  if (S.tab === "compare") renderCompare();
+}
+
+const lastOf = chat => [...S.log].reverse().find(m => m.chat === chat);
+const preview = m => !m ? "" : `${m.dir === "out" ? "Anton: " : m.kind === "event" ? "" : m.name + ": "}${m.kind === "poll" ? "📊 " : ""}${m.text}`.replace(/\n/g, " ");
+function renderLeft() {
+  const st = S.state;
+  const item = (id, title, sub, av, bot) => `<div class="chat-item ${id === S.chat ? "on" : ""}" data-chat="${esc(id)}">
+    <div class="av" style="background:${colorOf(id)}26;color:${colorOf(id)}">${av}</div>
+    <div class="meta"><b>${esc(title)}</b><small>${esc(sub) || "&nbsp;"}</small></div>${bot ? `<span class="bot">● Anton</span>` : ""}</div>`;
+  const g = Object.entries(st.groups).map(([id, x]) => item(id, x.subject, preview(lastOf(id)) || "sin mensajes", "👥", x.anton)).join("");
+  const p = st.people.map(x => item(x.id, x.name, preview(lastOf(x.id)) || "escríbele a Anton en privado", esc(initials(x.name)))).join("");
+  if ($("#groups").dataset.h !== g) { $("#groups").innerHTML = g; $("#groups").dataset.h = g; }
+  if ($("#privates").dataset.h !== p) { $("#privates").innerHTML = p; $("#privates").dataset.h = p; }
+}
+
+function renderHead() {
+  const st = S.state, g = st.groups[S.chat];
+  $("#chatname").textContent = g ? g.subject : `Anton`;
+  $("#headav").innerHTML = g ? "👥" : ROBOT;
+  $("#headav").style.cssText = g ? `background:${colorOf(S.chat)}26` : "background:#13283a";
+  const typing = st.typing.includes(S.chat) || st.calls.some(c => c.ms === null && !c.aux && c.chat === S.chat);
+  const sub = $("#chatsub");
+  sub.className = typing ? "typing" : "";
+  sub.textContent = typing ? (g ? "Anton está escribiendo…" : "escribiendo…") : g ? st.people.filter(p => g.admins.includes(p.id) || S.log.some(m => m.chat === S.chat && m.sender === p.id)).map(p => p.name.replace(/ \(.*\)/, "")).concat(g.anton ? ["Anton"] : []).join(", ") : `chat privado con ${nameOf(S.chat).replace(/ \(.*\)/, "")}`;
+  $("#eventsbtn").disabled = !g;
+  $("#eventsmenu").style.visibility = g ? "visible" : "hidden";
+  const m = g ? `<span class="label">Admins</span>` + st.people.map(p => `<span class="member ${g.admins.includes(p.id) ? "admin" : ""}" data-admin="${esc(p.id)}" title="Clic para ${g.admins.includes(p.id) ? "quitar" : "dar"} admin">${g.admins.includes(p.id) ? "★ " : ""}${esc(p.name)}</span>`).join("")
+    : `<span class="label">Privado · escribes como ${esc(nameOf(S.chat))}</span>`;
+  if ($("#members").dataset.h !== m) { $("#members").innerHTML = m; $("#members").dataset.h = m; }
+}
+
+let msgKey = "";
+function renderMessages() {
+  const box = $("#msgs");
+  const items = S.log.filter(m => m.chat === S.chat);
+  const key = JSON.stringify([S.chat, S.as, S.noteOpen, items.map(m => [m.seq, m.feedback?.rating]), Object.values(S.state.polls).map(p => p.votes), S.state.calls.length]);
+  if (key === msgKey) return;
+  msgKey = key;
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  const g = S.state.groups[S.chat];
+  box.innerHTML = items.map((m, i) => bubble(m, items[i - 1])).join("") ||
+    `<div class="r sys"><div class="sys-msg">${g ? (g.anton ? "Escribe algo. En grupos Anton responde cuando lo mencionan (@Anton) o le responden." : "Anton todavía no está en este grupo. Usa «Eventos del grupo → Agregar a Anton».") : "Escríbele a Anton en privado."}</div></div>`;
+  if (atBottom || items.length < 4) box.scrollTop = box.scrollHeight;
+}
+
+function bubble(m, prev) {
+  if (m.kind === "event" || m.kind === "vote") return `<div class="r sys"><div class="sys-msg">${esc(m.kind === "vote" ? `${m.name} ${m.text}` : m.text)}</div></div>`;
+  const out = m.dir === "in" && (isGroup(m.chat) ? m.sender === S.as : true);
+  const anton = m.dir === "out";
+  const same = prev && prev.dir === m.dir && prev.sender === m.sender && prev.kind !== "event" && prev.kind !== "vote";
+  const name = isGroup(m.chat) && !out && !same ? `<div class="name" style="color:${anton ? "#53bdeb" : colorOf(m.sender)}">${anton ? "Anton" : esc(m.name)}</div>` : "";
+  const quote = m.quote ? `<div class="q"><b>Anton</b>${wa(m.quote)}</div>` : "";
+  const meta = `<span class="meta">${hhmm(m.ts)}${out ? ` <span style="color:#53bdeb">✓✓</span>` : ""}</span>`;
+  let body = `<div class="txt">${wa(m.text)}${meta}</div>`;
+  if (m.kind === "document") body = `<div class="txt">📄 ${esc(m.text.replace(/^📎 /, ""))}${meta}</div>`;
+  if (m.kind === "poll") {
+    const p = S.state.polls[m.messageId] || { options: m.options, votes: {} };
+    const total = Object.keys(p.votes).length;
+    body = `<div class="poll"><div class="qq">${wa(m.text)}</div><div class="sub">Selecciona una opción · votas como ${esc(nameOf(senderNow()))}</div>` + p.options.map(o => {
+      const voters = Object.entries(p.votes).filter(([, v]) => v === o).map(([id]) => nameOf(id).replace(/ \(.*\)/, ""));
+      const pct = total ? voters.length / total * 100 : 0;
+      return `<button class="opt ${p.votes[senderNow()] === o ? "mine" : ""}" data-vote="${esc(m.messageId)}" data-option="${esc(o)}">
+        <span class="radio"></span><span>${wa(o)}</span><span class="n">${voters.length}</span>
+        <span></span><span class="track"><span class="fill" style="width:${pct}%;display:block"></span></span>
+        ${voters.length ? `<span></span><span class="who">${esc(voters.join(", "))}</span>` : ""}</button>`;
+    }).join("") + `<div class="txt">${meta}</div></div>`;
+  }
+  if (m.kind === "page") body += `<button class="cta" data-page="${esc(m.url)}" data-title="${esc(m.button)}">↗ ${esc(m.button || "Abrir")}</button>`;
+  let tools = "";
+  if (anton) {
+    const calls = callsBefore(m);
+    tools = `<div class="tools-row"><span class="tag" title="versión del alma · modelo">${esc(m.soul)} · ${esc(m.model.replace("deepseek-", ""))}</span>
+      ${calls.length ? `<button data-calls="${calls.map(c => c.id).join(",")}" title="Ver en el inspector">🔍 ${calls.length}</button>` : ""}
+      <button class="${m.feedback?.rating === "good" ? "on" : ""}" data-fb="good" data-seq="${m.seq}">👍</button><button class="${m.feedback?.rating === "bad" ? "on" : ""}" data-fb="bad" data-seq="${m.seq}">👎</button>
+      ${m.kind !== "poll" ? `<button class="reply-btn" data-reply="${m.seq}">↩ responder</button>` : ""}</div>`;
+  }
+  const note = S.noteOpen?.seq === m.seq ? `<div class="note-in"><input id="notein" placeholder="${S.noteOpen.rating === "good" ? "¿Qué estuvo bien?" : "¿Qué estuvo mal?"} (opcional)"><button class="btn primary icon" id="notesend">Guardar</button></div>` : "";
+  const fb = m.feedback?.note ? `<div class="fbnote">📝 ${esc(m.feedback.note)}</div>` : "";
+  return `<div class="r ${out ? "out" : ""} ${same ? "" : "gap"}"><div class="b">${name}${quote}${body}${fb}${tools}${note}</div></div>`;
+}
+
+function callsBefore(m) {
+  const prevOut = [...S.log].reverse().find(x => x.seq < m.seq && x.chat === m.chat && x.dir === "out");
+  const lastIn = [...S.log].reverse().find(x => x.seq < m.seq && x.chat === m.chat && x.dir === "in");
+  const from = Math.max(prevOut?.ts || 0, lastIn?.ts || 0) - 0.5;
+  return S.state.calls.filter(c => !c.aux && c.at >= from && c.at <= m.ts && (!c.chat || c.chat === m.chat));
+}
+
+const senderNow = () => isGroup(S.chat) ? S.as : S.chat;
+function renderComposer() {
+  const sel = $("#as");
+  const opts = S.state.people.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
+  if (sel.dataset.k !== opts) { sel.innerHTML = opts; sel.dataset.k = opts; }
+  sel.value = senderNow();
+  sel.disabled = !isGroup(S.chat);
+  const q = $("#quoting");
+  q.classList.toggle("on", !!S.quote);
+  if (S.quote) q.firstElementChild.textContent = `Respondiendo a Anton: ${S.quote.text}`;
+}
+
+function cost(u) {
+  const pin = parseFloat($("#pin").value), pout = parseFloat($("#pout").value);
+  if (!u || isNaN(pin) || isNaN(pout)) return null;
+  return (u.prompt_tokens * pin + u.completion_tokens * pout) / 1e6;
+}
+
+let callsKey = "";
+function renderCalls() {
+  const aux = $("#showaux").checked;
+  const calls = S.state.calls.filter(c => (aux || !c.aux) && (c.chat === S.chat || S.focusCall?.includes(c.id)));
+  const key = JSON.stringify([S.chat, aux, S.focusCall, calls.map(c => [c.id, c.ms, c.error]), $("#pin").value, $("#pout").value]);
+  if (key === callsKey) return;
+  callsKey = key;
+  const sum = calls.reduce((a, c) => ({ ms: a.ms + (c.ms || 0), pt: a.pt + (c.usage?.prompt_tokens || 0), ct: a.ct + (c.usage?.completion_tokens || 0) }), { ms: 0, pt: 0, ct: 0 });
+  const total = cost({ prompt_tokens: sum.pt, completion_tokens: sum.ct });
+  $("#stats").innerHTML = `<div class="stat"><b>${calls.length}</b><small>llamadas al modelo</small></div>
+    <div class="stat"><b>${(sum.ms / 1000).toFixed(1)}<span style="font-size:14px"> s</span></b><small>pensando en total</small></div>
+    <div class="stat"><b>${total === null ? ((sum.pt + sum.ct) / 1000).toFixed(1) + '<span style="font-size:14px">k</span>' : "$" + total.toFixed(4)}</b><small>${total === null ? "tokens en total" : "US$ estimados"}</small></div>`;
+  const maxMs = Math.max(1, ...calls.map(c => c.ms || 0)), maxTok = Math.max(1, ...calls.map(c => c.usage?.prompt_tokens || 0));
+  $("#calls").innerHTML = calls.slice().reverse().map(c => {
+    const u = c.usage, k = cost(u);
+    return `<div class="panel ${S.focusCall?.includes(c.id) ? "focus" : ""}" id="call-${c.id}">
+      <div class="call-top"><span class="t">${new Date(c.at * 1000).toLocaleTimeString("es")}</span>${c.aux ? `<span class="pill">auxiliar</span>` : ""}<span class="sp"></span><span class="pill">${esc(c.soul)} · ${esc(c.model.replace("deepseek-", ""))}</span></div>
+      <div class="said">↳ ${esc(c.said.split("\n")[0].slice(0, 200)) || "—"}</div>
+      <div class="bars">
+        <span class="k">tiempo</span><span class="bar"><i style="width:${(c.ms || 0) / maxMs * 100}%;background:var(--time)"></i></span><span class="v">${c.ms === null ? "en curso" : (c.ms / 1000).toFixed(1) + " s"}</span>
+        <span class="k">entrada</span><span class="bar"><i style="width:${(u?.prompt_tokens || 0) / maxTok * 100}%;background:var(--tok)"></i></span><span class="v">${u ? u.prompt_tokens.toLocaleString() : "—"}</span>
+        <span class="k">salida</span><span class="bar"><i style="width:${Math.min(100, (u?.completion_tokens || 0) / maxTok * 100 * 8)}%;background:var(--tool)"></i></span><span class="v">${u ? u.completion_tokens.toLocaleString() + (k !== null ? ` · $${k.toFixed(4)}` : "") : "—"}</span>
+      </div>
+      ${c.error ? `<div class="err">${esc(c.error)}</div>` : ""}
+      ${(c.tool_calls || []).map(t => `<div class="toolcall"><span class="nm">${esc(t.name)}</span><pre>${esc(pretty(t.arguments))}</pre></div>`).join("")}
+      ${c.content ? `<div class="answer"><span class="label">respuesta</span><pre>${esc(c.content)}</pre></div>` : ""}
+      <details data-full="${c.id}"><summary>todo lo que vio el modelo</summary><div class="full faint">cargando…</div></details>
+    </div>`;
+  }).join("") || `<div class="panel faint">Todavía no hay llamadas al modelo en este chat.</div>`;
+  if (S.focusCall) $(`#call-${S.focusCall[0]}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+}
+const pretty = s => { try { return JSON.stringify(JSON.parse(s), null, 1); } catch { return s; } };
+
+async function loadFull(id, el) {
+  const c = await api(`/api/call/${id}`);
+  const tools = (c.request.tools || []).map(t => t.function?.name).filter(Boolean);
+  el.innerHTML = `<div class="msg"><div class="role">herramientas disponibles · ${tools.length}</div><pre>${esc(tools.join(", "))}</pre></div>` +
+    (c.reasoning ? `<div class="msg"><div class="role">razonamiento</div><pre>${esc(c.reasoning)}</pre></div>` : "") +
+    (c.request.messages || []).map(m => `<div class="msg"><div class="role">${esc(m.role)}</div><pre>${esc(typeof m.content === "string" ? m.content : JSON.stringify(m.content, null, 1))}${m.tool_calls ? "\n" + esc(JSON.stringify(m.tool_calls.map(t => t.function), null, 1)) : ""}</pre></div>`).join("");
+}
+
+function renderCompare() {
+  const items = S.log.filter(m => m.chat === S.chat);
+  const byText = new Map();
+  items.forEach((m, i) => {
+    if (m.dir !== "in" || m.kind !== "text") return;
+    const answers = [];
+    for (let j = i + 1; j < items.length && items[j].dir === "out"; j++) answers.push(items[j]);
+    if (!answers.length) return;
+    byText.set(m.text, [...(byText.get(m.text) || []), answers]);
+  });
+  const html = [...byText.entries()].filter(([, l]) => l.length > 1).map(([text, list]) => `<div class="panel"><div><b style="font-weight:500">«${esc(text)}»</b> <span class="faint">· ${list.length} intentos</span></div>
+    <div class="cols">${list.map(a => `<div class="panel"><div class="call-top"><span class="pill">${esc(a[0].soul)} · ${esc(a[0].model.replace("deepseek-", ""))}</span><span>${a.map(x => x.feedback ? (x.feedback.rating === "good" ? "👍" : "👎") : "").join("")}</span></div>
+      ${a.map(x => `<pre class="mono" style="white-space:pre-wrap;font-size:12px;color:var(--fg-muted);margin:8px 0 0">${esc(x.kind === "poll" ? "📊 " + x.text + "\n· " + x.options.join("\n· ") : x.text)}</pre>`).join("")}</div>`).join("")}</div></div>`).join("")
+    || `<div class="panel faint">Cuando mandes el mismo mensaje más de una vez en este chat, sus respuestas aparecen aquí lado a lado.</div>`;
+  if ($("#compare").dataset.h !== html) { $("#compare").innerHTML = html; $("#compare").dataset.h = html; }
+}
+
+async function renderMemory() {
+  const d = await api(`/api/memory?chat=${encodeURIComponent(S.chat)}`);
+  const el = $("#memory");
+  if (!d || !Object.keys(d).length) { el.innerHTML = `<div class="panel faint">Todavía no hay base de datos.</div>`; return; }
+  const g = d.group;
+  const roles = g?.roles?.length ? g.roles.map(r => `<div class="kv"><span>${esc(r.t || r.value || r.name || JSON.stringify(r))}</span><span class="v">${esc(r.state || (r.on ? "activo" : ""))}</span></div>`).join("") : "";
+  el.innerHTML = `
+    <div class="stats"><div class="stat"><b>${d.sources.reduce((a, s) => a + s.n, 0)}</b><small>mensajes guardados</small></div>
+      <div class="stat"><b>${d.reminders.length}</b><small>recordatorios</small></div><div class="stat"><b>${d.decisions.length}</b><small>encuestas</small></div></div>
+    ${g ? `<div class="panel"><div class="call-top"><span class="label">Grupo</span><span class="sp"></span><span class="pill">modo ${esc(g.mode || "normal")}</span></div>
+      ${g.brain ? `<p style="margin:10px 0 0;white-space:pre-wrap">${esc(g.brain)}</p>` : ""}
+      ${roles ? `<div class="label" style="margin:14px 0 6px">Cargos</div>${roles}` : ""}
+      <details><summary>JSON completo</summary><pre class="mono" style="white-space:pre-wrap;font-size:11.5px;color:var(--fg-muted)">${esc(JSON.stringify(g, null, 1))}</pre></details></div>` : ""}
+    <div class="panel"><span class="label">De dónde salen sus mensajes</span><div class="kv" style="margin-top:8px">${d.sources.map(s => `<span>${esc({ live: "en vivo", export: "chat exportado", shared: "historial compartido" }[s.source] || s.source)}</span><span class="v">${s.n}</span>`).join("") || `<span class="faint">—</span>`}</div></div>
+    <div class="panel"><span class="label">Personas que conoce</span><div class="kv" style="margin-top:8px">${d.people.map(p => `<span>${esc(p.name || p.id)}</span><span class="v">${esc(p.last_at.slice(5, 16).replace("T", " "))}</span>`).join("") || `<span class="faint">—</span>`}</div></div>
+    ${d.reminders.length ? `<div class="panel"><span class="label">Recordatorios</span>${d.reminders.map(r => `<div class="kv" style="margin-top:8px"><span>⏰ ${esc(r.text)}</span><span class="v">${esc(r.at.slice(5, 16).replace("T", " "))}</span></div>`).join("")}</div>` : ""}
+    ${d.decisions.length ? `<div class="panel"><span class="label">Encuestas</span>${d.decisions.map(r => `<pre class="mono" style="white-space:pre-wrap;font-size:11.5px;color:var(--fg-muted)">${esc(r.data)}</pre>`).join("")}</div>` : ""}
+    ${d.turns.length ? `<div class="panel"><span class="label">Turnos pendientes</span>${d.turns.map(r => `<pre class="mono" style="white-space:pre-wrap;font-size:11.5px;color:var(--fg-muted)">${esc(r.text)}</pre>`).join("")}</div>` : ""}
+    <div class="panel"><details><summary>últimos 40 mensajes que recuerda</summary>${d.messages.map(m => `<div style="font-size:12.5px;margin-top:6px"><span class="mono faint">${esc(m.at.slice(5, 16).replace("T", " "))}</span> <b style="font-weight:500">${esc(m.name)}</b> ${esc(m.text)}</div>`).join("")}</details></div>`;
+}
+
+async function renderFeedback() {
+  const items = await api("/api/feedback");
+  $("#feedback").innerHTML = items.slice().reverse().map(f => `<div class="panel"><div class="call-top"><span style="font-size:16px">${f.rating === "good" ? "👍" : "👎"}</span><b style="font-weight:500">${esc(f.chat)}</b><span class="sp"></span><span class="pill">${esc(f.soul)} · ${esc((f.model || "").replace("deepseek-", ""))}</span></div>
+    ${f.note ? `<p style="margin:8px 0 0">📝 ${esc(f.note)}</p>` : ""}
+    <pre class="mono" style="white-space:pre-wrap;font-size:12px;color:var(--fg-muted);margin:8px 0 0">${esc(f.anton)}</pre>
+    <details><summary>contexto</summary><pre class="mono" style="white-space:pre-wrap;font-size:11.5px;color:var(--fg-faint)">${esc(f.context.join("\n"))}</pre></details></div>`).join("")
+    || `<div class="panel faint">Todavía nada. Usa 👍/👎 en las burbujas de Anton.</div>`;
+}
+
+async function renderScenarios() {
+  const items = await api("/api/scenarios");
+  $("#scenarios").innerHTML = items.map(s => `<div class="scen"><span title="${esc(s.saved)}">${esc(s.name)} <small class="faint mono">${s.steps}</small></span><button class="btn icon" data-run="${esc(s.slug)}" title="Mundo nuevo y repetirlo">▶</button></div>`).join("")
+    || `<p class="hint">Guarda lo que hicieron las personas en esta sesión para repetirlo después de cada cambio.</p>`;
+}
+
+function ask(title, html) {
+  return new Promise(resolve => {
+    const d = $("#dlg");
+    $("#dlgtitle").textContent = title;
+    $("#dlgbody").innerHTML = html;
+    d.onclose = () => resolve(d.returnValue === "ok" ? Object.fromEntries($$("[name]", d).map(i => [i.name, i.value])) : null);
+    d.returnValue = "";
+    d.showModal();
+    $("[name]", d)?.focus();
+  });
+}
+
+async function send() {
+  const text = $("#text").value.trim();
+  if (!text) return;
+  $("#text").value = ""; autosize();
+  await api("/api/say", { chat: S.chat, sender: senderNow(), text, quote: S.quote?.text || "" });
+  S.quote = null; renderComposer();
+}
+function autosize() { const t = $("#text"); t.style.height = "auto"; t.style.height = Math.min(140, t.scrollHeight) + "px"; }
+
+function setTab(tab) {
+  S.tab = tab;
+  $$(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  $$(".pane").forEach(p => p.classList.toggle("on", p.id === `pane-${tab}`));
+  callsKey = "";
+  if (tab === "memory") renderMemory();
+  if (tab === "soul") loadSoul();
+  if (tab === "feedback") renderFeedback();
+  if (tab === "log") loadLog();
+  if (tab === "inspector") renderCalls();
+  if (tab === "compare") renderCompare();
+}
+async function loadSoul() { const s = await api("/api/soul"); $("#soul-SOUL").value = s.SOUL; $("#soul-SKILL").value = s.SKILL; }
+async function loadLog() { $("#gwlog").textContent = await api("/api/log"); }
+
+document.addEventListener("click", async e => {
+  const t = e.target.closest("button, .chat-item, .member");
+  if (!t || !t.closest("#eventsmenu")) $("#eventsmenu").classList.remove("open");
+  if (!t) return;
+  if (t.matches(".chat-item")) { S.chat = t.dataset.chat; store.set("pg.chat", S.chat); S.quote = null; S.focusCall = null; S.noteOpen = null; msgKey = ""; render(); if (S.tab === "memory") renderMemory(); return; }
+  if (t.matches(".member")) { const g = S.state.groups[S.chat]; return api("/api/admin", { chat: S.chat, person: t.dataset.admin, admin: !g.admins.includes(t.dataset.admin) }); }
+  if (t.id === "eventsbtn") { $("#eventsmenu").classList.toggle("open"); return; }
+  if (t.dataset.event) {
+    $("#eventsmenu").classList.remove("open");
+    const ev = t.dataset.event, who = senderNow();
+    if (ev === "added" || ev === "removed") return api("/api/event", { chat: S.chat, sender: who, kind: ev });
+    if (ev === "history") {
+      const r = await ask("Agregar a Anton con mensajes anteriores", `<p>Lo que WhatsApp le pasa a quien entra cuando el admin marca «compartir mensajes anteriores». Una línea por mensaje: «Nombre: texto».</p><textarea class="field" name="history" rows="10" placeholder="Marta: el lunes es el examen&#10;Leo: qué había de tarea?"></textarea>`);
+      if (r?.history?.trim()) { await api("/api/event", { chat: S.chat, sender: who, kind: "added" }); toast("Agregado. El historial llega en unos segundos…"); api("/api/event", { chat: S.chat, sender: who, kind: "history", history: r.history }); }
+      return;
+    }
+    if (ev === "export") {
+      const r = await ask("Mandar un chat exportado", `<p>Pega el .txt de «Exportar chat → Sin archivos», o escríbelo con ese formato.</p><input class="field" name="filename" value="Chat de WhatsApp con ${esc(nameOf(S.chat))}.txt"><textarea class="field" name="text" rows="12" placeholder="[1/11/26, 10:00:00] Marta: Buenos días, el lunes es el examen"></textarea>`);
+      if (r?.text?.trim()) await api("/api/export", { chat: S.chat, sender: who, text: r.text, filename: r.filename });
+      return;
+    }
+  }
+  if (t.dataset.chat) return;
+  if (t.dataset.vote) return api("/api/vote", { poll: t.dataset.vote, sender: senderNow(), option: t.dataset.option });
+  if (t.dataset.model) return api("/api/model", { model: t.dataset.model });
+  if (t.dataset.page) {
+    const u = new URL(t.dataset.page);
+    $("#phoneframe").src = S.state.anton + u.pathname + u.search + u.hash;
+    $("#phonetitle").textContent = t.dataset.title || "Página";
+    $("#phone").classList.add("on");
+    return;
+  }
+  if (t.id === "phoneclose") { $("#phone").classList.remove("on"); $("#phoneframe").src = "about:blank"; return; }
+  if (t.dataset.fb) { S.noteOpen = { seq: +t.dataset.seq, rating: t.dataset.fb }; msgKey = ""; renderMessages(); $("#notein")?.focus(); return; }
+  if (t.id === "notesend") { await api("/api/feedback", { seq: S.noteOpen.seq, rating: S.noteOpen.rating, note: $("#notein").value }); S.noteOpen = null; msgKey = ""; toast("Guardado en el feedback"); return; }
+  if (t.dataset.reply) { S.quote = { text: S.log.find(x => x.seq === +t.dataset.reply).text }; renderComposer(); $("#text").focus(); return; }
+  if (t.id === "unquote") { S.quote = null; renderComposer(); return; }
+  if (t.dataset.calls) { S.focusCall = t.dataset.calls.split(","); setTab("inspector"); return; }
+  if (t.dataset.tab) return setTab(t.dataset.tab);
+  if (t.dataset.clock) { const r = await api("/api/clock", { minutes: +t.dataset.clock }); toast(`Reloj de Anton adelantado (+${Math.round(r.clock / 60)} min en total)`); return; }
+  if (t.dataset.run) { if (!S.state.replay.running) { await api("/api/scenario/run", { slug: t.dataset.run }); toast("Mundo nuevo y repitiendo el escenario…"); } return; }
+  const actions = {
+    send, retry: () => api("/api/retry", { chat: S.chat }),
+    restart: async () => { await api("/api/restart", {}); toast("Reiniciando el gateway…"); },
+    reset: async () => { if (await ask("¿Empezar con un mundo nuevo?", `<p>Borra los chats, la memoria y la configuración del Anton del playground. El feedback y los escenarios se quedan.</p>`)) { await api("/api/reset", {}); toast("Arrancando un mundo nuevo…"); } },
+    newgroup: async () => { const r = await ask("Nuevo grupo", `<input class="field" name="subject" placeholder="Nombre del grupo">`); if (r?.subject) { const g = await api("/api/group", { subject: r.subject }); S.chat = g.chat; } },
+    newperson: async () => { const r = await ask("Nueva persona", `<input class="field" name="name" placeholder="Nombre">`); if (r?.name) await api("/api/person", { name: r.name }); },
+    savescen: async () => { const r = await ask("Guardar como escenario", `<p>Guarda lo que mandaron las personas en esta sesión (no lo que respondió Anton), para repetirlo en un mundo nuevo después de cada cambio.</p><input class="field" name="name" placeholder="p. ej. el curso pide un calendario">`); if (r?.name) { await api("/api/scenario/save", { name: r.name }); renderScenarios(); toast("Escenario guardado"); } },
+    soulapply: async () => { const v = await api("/api/soul", { SOUL: $("#soul-SOUL").value, SKILL: $("#soul-SKILL").value }); toast(`Alma ${v.version} aplicada. Reiniciando…`); },
+    soulrevert: async () => { await api("/api/soul/revert", {}); await loadSoul(); toast("Volvió a lo del repo. Reiniciando…"); },
+    soulsave: async () => { const r = await api("/api/soul/save", {}); toast(`Guardado en ${r.saved.join(" y ")}`); },
+    loadlog: loadLog,
+  };
+  if (actions[t.id]) actions[t.id]();
+});
+document.addEventListener("toggle", e => { const d = e.target; if (d.dataset?.full && d.open && !d.dataset.loaded) { d.dataset.loaded = 1; loadFull(d.dataset.full, $(".full", d)); } }, true);
+document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "notein") { e.preventDefault(); $("#notesend").click(); } if (e.key === "Escape" && $("#phone").classList.contains("on")) $("#phoneclose").click(); });
+$("#text").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+$("#text").addEventListener("input", autosize);
+$("#as").addEventListener("change", e => { S.as = e.target.value; store.set("pg.as", S.as); msgKey = ""; render(); });
+$("#showaux").addEventListener("change", () => { callsKey = ""; renderCalls(); });
+for (const id of ["pin", "pout"]) { $(`#${id}`).value = store.get(`pg.${id}`); $(`#${id}`).addEventListener("input", e => { store.set(`pg.${id}`, e.target.value); callsKey = ""; renderCalls(); }); }
+setInterval(() => { if (S.tab === "memory") renderMemory(); }, 4000);
+renderScenarios();
+poll();
+</script>
+</body>
+</html>
