@@ -131,7 +131,10 @@ def main() -> int:
         "gateway": {"message_timestamps": {"enabled": True}},
         # Hermes' notices are English and for an operator: in a group everyone would read them.
         "display": {"suppress_warning_notifications": True, "busy_ack_enabled": False,
-                    "platforms": {"whatsapp": {"tool_progress": "off", "busy_ack_detail": False}}},
+                    "platforms": {"whatsapp": {"tool_progress": "off", "busy_ack_detail": False,
+                                               "interim_assistant_messages": False}}},
+        "auxiliary": {"background_review": {"enabled": False}},
+        "curator": {"enabled": False},
         "stt": {"language": "es"},
         "onboarding": {"profile_build": "off"},
         "whatsapp": whatsapp,

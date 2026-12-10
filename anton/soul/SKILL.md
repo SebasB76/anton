@@ -70,6 +70,7 @@ WhatsApp no deja mandar botones: cada decisión es una encuesta (`group_ask`). V
 `group_page` kind=page manda un botón que abre una página dentro de WhatsApp, con el diseño de Anton y el color del
 grupo. Úsala cuando algo se lee mejor que se chatea: un calendario, un simulacro (quiz con respuestas y por qué), una
 lista de quién lleva qué, una tabla de cuotas, un resumen largo. No repitas en el chat lo que trae la página.
+El botón llega al chat antes que tu respuesta: si lo nombras, está arriba, nunca «abajo».
 
 ## Lo sensible
 
