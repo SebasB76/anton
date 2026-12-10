@@ -91,3 +91,17 @@ uv sync
 uv run pytest        # the E2E: real Hermes gateway, stand-in WhatsApp bridge, scripted model
 uvx ruff check .
 ```
+
+### Playground
+
+```bash
+uv run python -m playground.server   # http://127.0.0.1:8790
+```
+
+The real gateway with the anton plugin on the E2E's stand-in WhatsApp bridge, with DeepSeek as the model
+(`DEEPSEEK_API_KEY` in `~/.config/anton/playground.env`). The page is a WhatsApp-like chat: write as any member in any
+group or in private, add or remove Anton, share history or send an exported chat, vote in its polls and open its pages
+in a phone frame. Beside it: every model call with its tools, tokens and time; what Anton keeps for the chat; its
+SOUL.md and SKILL.md to edit and apply; answers to the same message side by side; 👍/👎 notes saved to
+`playground/.data/feedback.jsonl`; a clock to move forward (`anton/clock-shift` in its home); and scenarios that replay
+what people sent in a fresh world. Nothing reaches the real number.
