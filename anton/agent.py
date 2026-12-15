@@ -75,6 +75,10 @@ def start_link(ids: list[str], chat: str, address: str) -> str:
     base = f"{parts.scheme}://{parts.netloc}"
     try:
         meta = json.loads(_http(f"{base}/.well-known/oauth-authorization-server", timeout=15)[1])
+        endpoints = [meta["registration_endpoint"], meta["authorization_endpoint"], meta["token_endpoint"],
+                     meta.get("revocation_endpoint") or f"{base}/"]
+        if not all(str(e).startswith(f"{base}/") for e in endpoints):
+            raise ValueError
         client = json.loads(_http(meta["registration_endpoint"], {
             "client_name": "Anton", "redirect_uris": [settings.agent_callback()], "grant_types": ["authorization_code"],
             "response_types": ["code"], "token_endpoint_auth_method": "none"}, timeout=15)[1])["client_id"]
