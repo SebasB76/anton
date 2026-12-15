@@ -165,13 +165,20 @@ def _http(method: str, url: str, body: dict | None = None, key: str | None = Non
         return status, {"text": raw.decode(errors="replace")}
 
 
+def _up(url: str) -> bool:
+    try:
+        return _http("GET", url)[0] == 200
+    except urllib.error.URLError:
+        return False
+
+
 def _page(url: str) -> dict:
     data = urlsplit(url).fragment.removeprefix("d=")
     return json.loads(zlib.decompress(base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)), -15))
 
 
 @contextlib.contextmanager
-def world(tmp_path: Path):
+def world(tmp_path: Path, linked: bool = True):
     hermes = find_hermes(tmp_path / "probe")
     if not hermes:
         pytest.skip("Hermes no está instalado aquí")
@@ -184,8 +191,11 @@ def world(tmp_path: Path):
     (stand_in / "node_modules" / ".hermes-pkg-hash").write_text(hashlib.sha256(b"{}\n").hexdigest()[:16])
     session = hermes_home / "platforms" / "whatsapp" / "session"
     session.mkdir(parents=True)
-    (session / "creds.json").write_text(json.dumps({"me": {"id": f"{FakeWhatsApp.BOT.split('@')[0]}:7@s.whatsapp.net",
-                                                           "lid": FakeWhatsApp.BOT_LID.replace("@", ":7@")}}))
+    if linked:
+        (session / "creds.json").write_text(json.dumps({"me": {"id": f"{FakeWhatsApp.BOT.split('@')[0]}:7@s.whatsapp.net",
+                                                               "lid": FakeWhatsApp.BOT_LID.replace("@", ":7@")}}))
+    else:
+        (session / "creds.json").write_text(json.dumps({"registered": False}))
     port = _free_port()
     with FakeWhatsApp(stand_in / "bridge.js") as wa, ScriptedLLM(Script()) as llm:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HERMES_", "ANTON_", "XDG_", "PYTEST_"))}
@@ -195,12 +205,14 @@ def world(tmp_path: Path):
                     "ANTON_BRIDGE_SCRIPT": str(stand_in / "bridge.js"), "ANTON_ADMIN_KEY_SHA256": hashlib.sha256(ADMIN_KEY.encode()).hexdigest(),
                     "ANTON_ROUND_QUIET": "3", "ANTON_ROUND_EVERY": "1", "ANTON_PROVIDER": "fakellm",
                     "ANTON_MODEL": "fake", "GITHUB_TOKEN": "",
+                    "ANTON_BAILEYS_DIR": str(REPO / "tests" / "e2e" / "fake_baileys"),
                     "HERMES_STATE_DB_GUARD_BYPASS": "1"})
         if locales := bundled_locales(hermes):
             env["HERMES_BUNDLED_LOCALES"] = locales  # Hermes refuses a home under a pytest ancestor
         setup = subprocess.run([sys.executable, "-m", "anton.setup"], env=env, capture_output=True, text=True,
                                timeout=60)
-        assert setup.returncode == 0 and "WhatsApp vinculado" in setup.stdout, setup.stdout + setup.stderr
+        expected = "WhatsApp vinculado" if linked else "WhatsApp sin vincular"
+        assert setup.returncode == 0 and expected in setup.stdout, setup.stdout + setup.stderr
         config_file = hermes_home / "config.yaml"
         config = yaml.safe_load(config_file.read_text())
         assert config["group_sessions_per_user"] is False and "anton" in config["platform_toolsets"]["whatsapp"]
@@ -237,8 +249,8 @@ def world(tmp_path: Path):
 
         w.fail, w.say = fail, say
         try:
-            assert wa.wait_for(lambda b: b.served >= 2, 120), fail("el gateway no tomó el puente")
-            assert wa.wait_for(lambda b: _http("GET", f"http://127.0.0.1:{port}/health")[0] == 200, 30), \
+            assert not linked or wa.wait_for(lambda b: b.served >= 2, 120), fail("el gateway no tomó el puente")
+            assert wa.wait_for(lambda b: _up(f"http://127.0.0.1:{port}/health"), 60), \
                 fail("la web de Anton no arrancó")
             yield w
         finally:
@@ -375,3 +387,27 @@ def test_anton(tmp_path):
         wa.event(GROUP, MARTA, "anton_removed", "[anton removed]")
         assert wa.wait_for(lambda b: json.loads(sqlite3.connect(w.db).execute(
             "SELECT data FROM groups WHERE chat = ?", (GROUP,)).fetchone()[0]).get("left_at"), 30), "sacado del grupo"
+
+
+def test_pairing(tmp_path):
+    """A half-made session from a code that expired is not a link: asking again gives a new code right away, with no
+    restart, and the code typed on the phone links the number and turns WhatsApp on."""
+    with world(tmp_path, linked=False) as w:
+        status = f"http://127.0.0.1:{w.port}/admin/status"
+        pair = f"http://127.0.0.1:{w.port}/admin/pair"
+        assert _http("GET", status, key=ADMIN_KEY)[1]["paired"] is False
+        assert "falta «number»" in _http("POST", pair, {}, key=ADMIN_KEY)[1]["error"]
+
+        expired = _http("POST", pair, {"number": "+593 97 000 0077"}, key=ADMIN_KEY)[1]
+        fresh = _http("POST", pair, {"number": "+593 97 000 0077"}, key=ADMIN_KEY)[1]
+        assert re.fullmatch(r"[0-9A-Z]{4}-[0-9A-Z]{4}", expired["code"] or ""), w.fail(f"primer código: {expired}")
+        assert re.fullmatch(r"[0-9A-Z]{4}-[0-9A-Z]{4}", fresh["code"] or "") and fresh["code"] != expired["code"] \
+            and "restarting" not in fresh, w.fail(f"un código caducado se reemplaza sin reiniciar: {fresh}")
+        assert _http("GET", status, key=ADMIN_KEY)[1]["paired"] is False
+
+        session = w.home / "platforms" / "whatsapp" / "session"
+        (session / "typed-on-phone").write_text(fresh["code"].replace("-", ""))
+        config = w.home / "config.yaml"
+        assert w.wa.wait_for(lambda b: yaml.safe_load(config.read_text())["whatsapp"]["enabled"] is True, 30), \
+            w.fail("vincular enciende WhatsApp")
+        assert json.loads((session / "creds.json").read_text())["me"]["id"].startswith("593970000077")

@@ -68,7 +68,8 @@ One Hermes home serves everything (no profiles; the builder runs on its own home
 3. Pair the number: `POST /admin/pair {"number": "<Anton's number>"}` with the admin key returns an 8-character
    code. Type it on Anton's phone (WhatsApp → Dispositivos vinculados → Vincular con el número de teléfono). The
    gateway restarts with WhatsApp on. A device paired this way also receives the history a group admin shares when
-   adding Anton.
+   adding Anton. If a code expires before it is typed, call again: until the phone links, each call gives a
+   fresh code.
 
    If the session stops connecting (WhatsApp drops a linked device left offline for weeks), the same call sets it
    aside as `session.old-<date>` and restarts the gateway without WhatsApp; call again for the code. `"force": true`

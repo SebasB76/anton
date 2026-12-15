@@ -3,6 +3,7 @@ Anton's whole state: Hermes' own files, Anton's database (anton/anton.db) and Wh
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -27,6 +28,13 @@ def builder_home() -> Path:
 
 def whatsapp_session() -> Path:
     return home() / "platforms" / "whatsapp" / "session"
+
+
+def whatsapp_linked() -> bool:
+    try:
+        return bool(json.loads((whatsapp_session() / "creds.json").read_text(encoding="utf-8")).get("me"))
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def tz() -> ZoneInfo:
