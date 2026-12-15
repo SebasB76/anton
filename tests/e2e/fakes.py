@@ -7,10 +7,13 @@ participants with their admin flag, as anton/bridge/groups.js does.
 
 ScriptedLLM stands in for the model's OpenAI-compatible API: a script reads each request and answers with text or
 tool calls, streamed or not, as the request asks.
+
+FakeT3 stands in for a person's T3 Code reached over T3 Connect (OAuth and its MCP endpoint).
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import itertools
 import json
@@ -19,7 +22,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 
 class _Server:
@@ -233,3 +236,129 @@ class _LLMHandler(_Quiet):
         chunk({}, finish, usage=usage)
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()
+
+
+class FakeT3(_Server):
+    TOKEN = "t3-e2e-token"
+
+    def __init__(self):
+        super().__init__(_T3Handler)
+        self.challenges: dict[str, str] = {}
+        self.calls: list[tuple[str, dict]] = []
+        self.revoked: list[str] = []
+        self.threads: dict[str, dict] = {}
+        self.sessions: set[str] = set()
+        self.lock = threading.Lock()
+
+    def ask(self, thread: str, question: str) -> None:
+        with self.lock:
+            self.threads[thread].update(status="waiting", question=question)
+
+    def finish(self, thread: str, text: str) -> None:
+        with self.lock:
+            t = self.threads[thread]
+            t["items"].append({"type": "assistant_message", "text": text, "runId": t["run"],
+                               "position": len(t["items"])})
+            t.update(status="completed", question=None)
+
+
+class _T3Handler(_Quiet):
+    def _body(self) -> bytes:
+        return self.rfile.read(int(self.headers.get("Content-Length", 0) or 0))
+
+    def do_GET(self):
+        t3: FakeT3 = self.server.owner
+        url = urlsplit(self.path)
+        if url.path == "/.well-known/oauth-authorization-server":
+            return self._json(200, {"issuer": t3.base, "authorization_endpoint": f"{t3.base}/oauth/mcp/authorize",
+                                    "token_endpoint": f"{t3.base}/oauth/mcp/token",
+                                    "registration_endpoint": f"{t3.base}/oauth/mcp/register",
+                                    "revocation_endpoint": f"{t3.base}/oauth/mcp/revoke",
+                                    "code_challenge_methods_supported": ["S256"]})
+        if url.path == "/oauth/mcp/authorize":
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            code = f"code-{next(_T3_IDS)}"
+            t3.challenges[code] = q["code_challenge"]
+            self.send_response(302)
+            self.send_header("Location", f"{q['redirect_uri']}?{urlencode({'code': code, 'state': q['state']})}")
+            self.end_headers()
+            return None
+        return self._json(404, {"error": "not found"})
+
+    def do_POST(self):
+        t3: FakeT3 = self.server.owner
+        path = urlsplit(self.path).path
+        if path == "/oauth/mcp/register":
+            return self._json(201, {"client_id": "client-anton", **json.loads(self._body())})
+        if path == "/oauth/mcp/token":
+            form = {k: v[0] for k, v in parse_qs(self._body().decode()).items()}
+            want = t3.challenges.pop(form.get("code", ""), None)
+            given = base64.urlsafe_b64encode(hashlib.sha256(form.get("code_verifier", "").encode()).digest())
+            if not want or given.decode().rstrip("=") != want:
+                return self._json(400, {"error": "invalid_grant"})
+            return self._json(200, {"access_token": FakeT3.TOKEN, "token_type": "Bearer"})
+        if path == "/oauth/mcp/revoke":
+            t3.revoked.append(parse_qs(self._body().decode()).get("token", [""])[0])
+            return self._json(200, {})
+        if path != "/mcp":
+            return self._json(404, {"error": "not found"})
+        if self.headers.get("Authorization") != f"Bearer {FakeT3.TOKEN}" or FakeT3.TOKEN in t3.revoked:
+            return self._json(401, {"error": "invalid_mcp_credential"})
+        msg = json.loads(self._body())
+        if msg.get("method") == "initialize":
+            session = f"s{next(_T3_IDS)}"
+            t3.sessions.add(session)
+            return self._answer(msg, {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}}, session)
+        if self.headers.get("Mcp-Session-Id") not in t3.sessions:
+            return self._json(404, {"error": "no session"})
+        if "id" not in msg:
+            self.send_response(202)
+            self.end_headers()
+            return None
+        name, args = msg["params"]["name"], msg["params"]["arguments"]
+        with t3.lock:
+            t3.calls.append((name, args))
+            result = self._tool(t3, name, args)
+        return self._answer(msg, {"content": [{"type": "text", "text": json.dumps(result)}]},
+                            stream=name == "t3_thread_read")
+
+    def _tool(self, t3: FakeT3, name: str, args: dict) -> dict:
+        if name == "t3_project_list":
+            return {"projects": [{"projectId": "p-paseo", "title": "paseo-web"}]}
+        if name == "t3_thread_launch":
+            thread = f"thread-{next(_T3_IDS)}"
+            t3.threads[thread] = {"status": "running", "run": "run-1", "runs": 1, "question": None, "items": [
+                {"type": "user_message", "text": args["message"], "runId": "run-1", "position": 0}]}
+            return {"threadId": thread, "link": f"[{args['title']}](t3-thread://v2/env/{thread})", "status": "preparing"}
+        t = t3.threads[args["threadId"]]
+        if name == "t3_thread_send":
+            if t["status"] != "waiting":
+                t["runs"] += 1
+                t["run"] = f"run-{t['runs']}"
+            t.update(status="running", question=None)
+            t["items"].append({"type": "user_message", "text": args["message"], "runId": t["run"],
+                               "position": len(t["items"])})
+            return {"sequence": len(t["items"])}
+        if name == "t3_pending_request":
+            return {"requestId": "q1", "questions": [{"id": "color", "header": "Color", "question": t["question"],
+                                                      "options": [{"label": "Azul", "description": ""},
+                                                                  {"label": "Verde", "description": ""}]}]}
+        waiting = t["question"] is not None
+        return {"thread": {"threadId": args["threadId"], "status": t["status"], "latestRunId": t["run"],
+                           "pendingRequestCount": int(waiting), **({"pendingQuestionRequestIds": ["q1"]} if waiting
+                                                                   else {})},
+                "items": list(reversed(t["items"]))}
+
+    def _answer(self, msg: dict, result: dict, session: str = "", stream: bool = False) -> None:
+        body = json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result})
+        raw = f"event: message\ndata: {body}\n\n".encode() if stream else body.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
+        if session:
+            self.send_header("Mcp-Session-Id", session)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+
+_T3_IDS = itertools.count(1)

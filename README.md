@@ -24,9 +24,13 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   everything from your groups.
 - **Learns.** What it can't do yet, it builds in the background while it keeps answering. Skills are shared across
   groups; facts about people stay in their group.
-- **Programs itself (captain only).** «agreguemos esta funcionalidad: …» in the captain's private chat makes Anton
-  clone this repo, write the change with its E2E, open a PR, wait for checks and ask by poll whether to merge.
-  Deploying stays a Redeploy click.
+- **Launches threads in your own coding agent.** Anyone links their T3 Code («@anton vincula mi agente
+  https://….t3coderelay.com»): Anton registers itself there with OAuth and sends that person, privately, a button to
+  approve it. Then «@anton lanza un hilo para…» from any group or in private starts a T3 thread (Claude Code or Codex)
+  on that person's computer, with the request and what the group said that matters. When the thread finishes, its
+  summary and links (a page, a PR, a repo) come back to the chat that asked, addressed to that person; a question it
+  asks comes back too, and «@anton dile al hilo que…» answers it. A change to Anton itself is one more thread, in the
+  captain's T3 Code. «desvincula mi agente» revokes the access.
 
 ## How it is built
 
@@ -41,13 +45,13 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Tools the model calls | `anton/tools.py` |
 | WhatsApp wiring: journal everything, votes, events, dispatch | `anton/hooks.py` |
 | Turns back into a conversation, rounds, reminders | `anton/loop.py` |
-| Pages (`/g/`), their saves, `/health`, admin API (`/admin/*`) | `anton/web.py`, `anton/web/` |
-| Self-programming | `anton/builder.py` |
+| Pages (`/g/`), their saves, the T3 Code sign-in callback, `/health`, admin API (`/admin/*`) | `anton/web.py`, `anton/web/` |
+| Each person's T3 Code: OAuth link, MCP calls, threads watched until they finish | `anton/agent.py` |
 | Bridge patch: url buttons, group events, shared history, group metadata, pairing | `anton/bridge/` |
 | Personality and skill (Spanish, what users read) | `anton/soul/` |
 | Hermes home setup, on every boot | `anton/setup.py`, `deploy/` |
 
-One Hermes home serves everything (no profiles; the builder runs on its own home, `anton/builder-home`), with one conversation per group (`group_sessions_per_user: false`).
+One Hermes home serves everything (no profiles), with one conversation per group (`group_sessions_per_user: false`).
 
 ## Deploy (Coolify)
 
@@ -62,7 +66,6 @@ One Hermes home serves everything (no profiles; the builder runs on its own home
    | `ANTON_ADMIN_KEY_SHA256` | the sha256 hex of a long random key you keep; `/admin/*` takes the key itself as a Bearer token |
    | `ANTON_PROVIDER`, `ANTON_MODEL` | the Hermes model provider and model, e.g. `deepseek` / `deepseek-chat` |
    | the provider's key | e.g. `DEEPSEEK_API_KEY` |
-   | `GITHUB_TOKEN` | optional: fine-grained, this repo only (Contents and Pull requests: write; Checks: read) |
    | `ANTON_TZ` | optional, default `America/Guayaquil` |
 
 3. Pair the number: `POST /admin/pair {"number": "<Anton's number>"}` with the admin key returns an 8-character
@@ -77,6 +80,10 @@ One Hermes home serves everything (no profiles; the builder runs on its own home
 
 4. Name and photo: `POST /admin/profile` sets the number's WhatsApp name to Anton (or `{"name": "..."}`) and its
    photo to `anton/avatar.jpg`.
+
+5. The captain's agent: `POST /admin/agent {"address": "<T3 Connect address>"}` returns the T3 page where the captain
+   approves Anton once; after that «@anton lanza un hilo para…» runs in that T3 Code. Anyone else links theirs from
+   WhatsApp («@anton vincula mi agente <address>»).
 
 ### On a volume another bot used
 
@@ -105,4 +112,5 @@ group or in private, add or remove Anton, share history or send an exported chat
 in a phone frame. Beside it: every model call with its tools, tokens and time; what Anton keeps for the chat; its
 SOUL.md and SKILL.md to edit and apply; answers to the same message side by side; 👍/👎 notes saved to
 `playground/.data/feedback.jsonl`; a clock to move forward (`anton/clock-shift` in its home); and scenarios that replay
-what people sent in a fresh world. Nothing reaches the real number.
+what people sent in a fresh world. Nothing reaches the real number. A T3 Code linked there is real: its sign-in comes
+back to the local Anton (`ANTON_AGENT_CALLBACK`), and its threads run on that computer.

@@ -1,5 +1,6 @@
 """Anton's one SQLite file (anton/anton.db): every group it is in, everything said there, its polls, the turns it owes
-a conversation, its reminders and the mailboxes of its pages. A tool only ever reads the chat its call comes from."""
+a conversation, its reminders, the mailboxes of its pages, and each person's linked T3 Code with the threads Anton
+launched there. A tool only ever reads the chat its call comes from."""
 
 from __future__ import annotations
 
@@ -45,6 +46,12 @@ CREATE TABLE IF NOT EXISTS reminders (id INTEGER PRIMARY KEY, chat TEXT NOT NULL
   by TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS boxes (id TEXT PRIMARY KEY, chat TEXT NOT NULL, person TEXT NOT NULL, name TEXT NOT NULL,
   expires TEXT NOT NULL, used TEXT);
+CREATE TABLE IF NOT EXISTS agents (person TEXT PRIMARY KEY, base TEXT NOT NULL, client TEXT NOT NULL,
+  token TEXT NOT NULL DEFAULT '', revoke TEXT NOT NULL DEFAULT '', token_url TEXT NOT NULL, state TEXT,
+  verifier TEXT, chat TEXT NOT NULL, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_threads (id TEXT PRIMARY KEY, person TEXT NOT NULL, chat TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, done TEXT NOT NULL DEFAULT '', asked TEXT NOT NULL DEFAULT '',
+  open INTEGER NOT NULL DEFAULT 1, down INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL);
 """
 
 

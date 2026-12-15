@@ -2,6 +2,7 @@
 
 - /g/: the pages Anton sends as WhatsApp buttons (anton/web/), their data in the URL fragment, so the server never
   sees it; a config page saves to POST /g/api/save/<box>, a one-time mailbox for one admin and one group.
+- /agent/callback: where a person's T3 Code sends them back after they approve Anton (agent.py).
 - /health for Docker.
 - /admin/* for the captain's agent, with the admin key as a Bearer token (ANTON_ADMIN_KEY_SHA256 holds its hash): pairing the WhatsApp number with a code
   typed on the phone, the number's WhatsApp name and photo (anton/avatar.jpg), and Anton's state with the end of its logs.
@@ -21,15 +22,20 @@ import subprocess
 import threading
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from html import escape
+from urllib.parse import parse_qs, urlsplit
 
-from . import bridge, group, settings, store
+from . import agent, bridge, group, settings, store
 from .setup import write_config, write_env
 
 log = logging.getLogger("anton")
 WEB = settings.PACKAGE / "web"
 MAX_BODY = 16 * 1024
 _PAIRING: dict = {}
+AGENT_PAGE = ("<!doctype html><html lang=\"es\"><meta charset=\"utf-8\"><meta name=\"viewport\" "
+              "content=\"width=device-width, initial-scale=1\"><title>Anton</title><link rel=\"stylesheet\" "
+              "href=\"/g/base.css\"><body style=\"padding:2rem;font-family:sans-serif\"><h1>{title}</h1><p>{text}</p>"
+              "</body></html>")
 
 
 def start() -> None:
@@ -92,9 +98,28 @@ class Handler(BaseHTTPRequestHandler):
             kind = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
             return self._send(200, file.read_bytes(), kind + ("; charset=utf-8" if kind.startswith("text/") or
                                                               kind.endswith("javascript") else ""))
+        if path == "/agent/callback":
+            return self._agent_callback()
         if path == "/admin/status" and self._admin():
             return self._json(200, status())
         return self._json(404, {"error": "no existe"})
+
+    def _agent_callback(self) -> None:
+        query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+        try:
+            if query.get("error"):
+                raise agent.AgentError("no se aprobó el acceso. Si fue un error, pídele a Anton otro enlace.")
+            person = agent.finish_link(query.get("state", ""), query.get("code", ""))
+        except agent.AgentError as exc:
+            return self._send(400, AGENT_PAGE.format(title="No quedó vinculado", text=escape(str(exc))).encode(),
+                              "text/html; charset=utf-8")
+        try:
+            group.notify(store.jid(person), "Listo ✅ Tu T3 Code quedó vinculado. Pídeme «@anton lanza un hilo para…» "
+                                            "en cualquier grupo o aquí.")
+        except bridge.BridgeError as exc:
+            log.warning("vinculado sin aviso por WhatsApp: %s", exc)
+        return self._send(200, AGENT_PAGE.format(title="Listo ✅", text="Tu T3 Code quedó vinculado a Anton. Ya "
+                                                 "puedes volver a WhatsApp.").encode(), "text/html; charset=utf-8")
 
     def do_POST(self):
         path = urlsplit(self.path).path
@@ -111,6 +136,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/admin/pair" and self._admin():
             body = self._body()
             return self._json(200, pair(re.sub(r"\D", "", str(body.get("number") or "")), bool(body.get("force"))))
+        if path == "/admin/agent" and self._admin():
+            captain = store.jid(settings.captain())
+            try:
+                url = agent.start_link([captain], captain, str(self._body().get("address") or ""))
+            except agent.AgentError as exc:
+                return self._json(400, {"error": str(exc)})
+            return self._json(200, {"url": url})
         if path == "/admin/profile" and self._admin():
             name = str(self._body().get("name") or "Anton")
             try:

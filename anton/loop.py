@@ -1,5 +1,6 @@
 """Anton's clock, a thread in the gateway: the turns it owes a conversation go back into it (ctx.inject_message), each
-quiet group with a role gets its round, and reminders go out at their minute."""
+quiet group with a role gets its round, reminders go out at their minute, and the threads people launched in their
+T3 Code come back to the chat that asked (agent.py, on its own thread: a laptop that is off must not hold the rest)."""
 
 from __future__ import annotations
 
@@ -7,7 +8,7 @@ import logging
 import threading
 import time
 
-from . import bridge, group, settings, store
+from . import agent, bridge, group, settings, store
 
 log = logging.getLogger("anton")
 TICK = 2
@@ -16,6 +17,7 @@ ROUNDS_EVERY = 30
 
 def start(ctx) -> None:
     threading.Thread(target=_run, args=(ctx,), name="anton-loop", daemon=True).start()
+    agent.start()
 
 
 def _run(ctx) -> None:

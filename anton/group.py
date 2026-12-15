@@ -188,42 +188,33 @@ def vote(chat: str, poll: str, option: str, voters: list[str], now: datetime) ->
         if row is None:
             return ""
         d = json.loads(row["data"])
-        if d.get("kind") != "builder" and row["chat"] != chat:  # a private chat may come by number or by LID
+        if row["chat"] != chat:
             return ""
         option = option if option in d.get("options", []) else ""
         voter = aliases(voters)[0] if aliases(voters) else ""
-        if d.get("kind") == "builder":
-            if d.get("decided") or not option or not set(aliases(voters)) & set(aliases([settings.captain()])):
-                return ""
-            d["decided"] = option
+        name = name_of(conn, chat, voters) or ("un admin" if d.get("who") == "admins" else "alguien")
+        if d.get("kind") == "tally":
+            if option:
+                d["votes"][voter] = option
+            else:
+                d["votes"].pop(voter, None)
             _store(conn, poll, d)
-        else:
-            name = name_of(conn, chat, voters) or ("un admin" if d.get("who") == "admins" else "alguien")
-            if d.get("kind") == "tally":
-                if option:
-                    d["votes"][voter] = option
-                else:
-                    d["votes"].pop(voter, None)
-                _store(conn, poll, d)
+            return ""
+        if d.get("decided") or not option:
+            return ""
+        if d.get("who") == "admins" and not is_admin(conn, chat, voters, now):
+            if d.get("warned"):
                 return ""
-            if d.get("decided") or not option:
-                return ""
-            if d.get("who") == "admins" and not is_admin(conn, chat, voters, now):
-                if d.get("warned"):
-                    return ""
-                d["warned"] = True
-                _store(conn, poll, d)
-                return f"{name}, en esa encuesta solo cuenta el voto de un admin del grupo."
-            d.update(decided=option, by=name, at=iso(now))
-            applied = ""
-            if d.get("changes") and option == d["options"][0]:
-                data = load(conn, chat)
-                applied = "; ".join(apply(data, c, d.get("proposer_name") or name, now) for c in d["changes"])
-                save(conn, chat, data)
+            d["warned"] = True
             _store(conn, poll, d)
-    if d.get("kind") == "builder":
-        from . import builder
-        return builder.decide(int(d["pr"]), option == d["options"][0])
+            return f"{name}, en esa encuesta solo cuenta el voto de un admin del grupo."
+        d.update(decided=option, by=name, at=iso(now))
+        applied = ""
+        if d.get("changes") and option == d["options"][0]:
+            data = load(conn, chat)
+            applied = "; ".join(apply(data, c, d.get("proposer_name") or name, now) for c in d["changes"])
+            save(conn, chat, data)
+        _store(conn, poll, d)
     text = f"[Sistema: en la encuesta «{d['question']}», {name} votó «{option}»."
     if applied:
         text += f" Ya quedó aplicado: {applied}. Anúncialo en una línea."
@@ -336,10 +327,7 @@ def context(chat: str, ids: list[str], name: str, now: datetime) -> str:
     tz = settings.tz()
     clock = f"Ahora: {human(now, tz)} de {now.astimezone(tz).year}."
     if not chat.endswith("@g.us"):
-        captain = bool(settings.captain()) and settings.captain() in aliases(ids)
-        return "\n\n".join([clock, f"Estás en el chat privado de {name or 'esta persona'}"
-                            + (" (el capitán: puede pedirte que programes algo nuevo con program_feature)." if captain
-                               else "."),
+        return "\n\n".join([clock, f"Estás en el chat privado de {name or 'esta persona'}.",
                             "Sus grupos contigo: " + json.dumps(mine(ids, now), ensure_ascii=False)])
     with connect() as conn:
         admin = is_admin(conn, chat, ids, now)
@@ -372,7 +360,7 @@ def context(chat: str, ids: list[str], name: str, now: datetime) -> str:
         parts.append("Metas del grupo:\n" + "\n".join(goals))
     if fixes:
         parts.append("Correcciones que te hicieron (tienen prioridad sobre lo que creías):\n" + "\n".join(fixes))
-    open_polls = [p for p in polls if not p.get("decided") and p.get("kind") != "builder"]
+    open_polls = [p for p in polls if not p.get("decided")]
     if open_polls:
         parts.append("Encuestas tuyas abiertas:\n" + "\n".join(
             f"- «{p['question']}»" + (f" votos: {_tally(p)}" if p.get("kind") == "tally" else " (esperando)")

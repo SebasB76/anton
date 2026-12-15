@@ -231,7 +231,8 @@ class World:
                     "ANTON_BRIDGE": self.wa.base, "ANTON_BRIDGE_PORT": self.wa.base.rsplit(":", 1)[1],
                     "ANTON_BRIDGE_SCRIPT": str(self.root / "whatsapp-bridge" / "bridge.js"),
                     "ANTON_ADMIN_KEY_SHA256": hashlib.sha256(secrets.token_hex(16).encode()).hexdigest(),
-                    "ANTON_PROVIDER": "playground", "ANTON_MODEL": MODELS[0], "GITHUB_TOKEN": ""})
+                    "ANTON_PROVIDER": "playground", "ANTON_MODEL": MODELS[0],
+                    "ANTON_AGENT_CALLBACK": f"http://127.0.0.1:{self.port}/agent/callback"})
         if locales := bundled_locales(self.hermes):
             env["HERMES_BUNDLED_LOCALES"] = locales
         return env
