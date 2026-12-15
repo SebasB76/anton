@@ -25,6 +25,7 @@ EVENTS = ("anton_added", "anton_removed", "anton_history")
 AUDIO = ("ptt", "audio")
 PLACEHOLDER = re.compile(r"^\[(\w+) received\]$")
 CALLS_ANTON = re.compile(r"\banton\b")
+EXPORTED = re.compile(r"(?i)^(?:whatsapp chat (?:-|with) |chat de whatsapp con )(.+?)\.(?:zip|txt)$")
 ADDED_WAIT = 8  # seconds: the group's metadata (subject, admins) settles on WhatsApp's side first
 _TASKS: set = set()
 _VOTES = asyncio.Lock()
@@ -162,6 +163,8 @@ async def _sort(event, source, gateway):
         # Hermes' own commands (/new, /model, /yolo…) change Anton for everyone: only the captain, only in private
         return None if _captain(ids) and not chat.endswith("@g.us") else _skip("comando")
     if not chat.endswith("@g.us"):
+        if kind == "document" and (exported := _exported_group(event)):
+            return await _private_export(event, chat, ids, exported, who)
         _remember(gateway, source, chat)
         return None
     if kind == "anton_added":
@@ -193,6 +196,34 @@ async def _sort(event, source, gateway):
         text = f'"{heard}"' if heard else text
     _remember(gateway, source, chat)
     return {"action": "rewrite", "text": f"{HEADER.format(name=who or 'Alguien')}\n{text}"}
+
+
+def _exported_group(event) -> str:
+    raw = getattr(event, "raw_message", None) or {}
+    name = str(raw.get("fileName") or Path(str((event.media_urls or [""])[0])).name)
+    name = re.sub(r"^doc_[0-9a-f]+_", "", name).replace("_", " ")
+    m = EXPORTED.match(name)
+    return m[1].strip() if m else ""
+
+
+async def _private_export(event, chat: str, ids: list[str], exported: str, who: str):
+    with store.connect() as conn:
+        chats = store.groups_of(conn, ids)
+        names = {c: store.load(conn, c).get("name") or "" for c in chats}
+    target = next((c for c, n in names.items() if store.plain(n) == store.plain(exported)), "")
+    if not target:
+        await asyncio.to_thread(group.notify, chat, f"Ese es el chat de «{exported}», pero no estoy en ese grupo "
+                                "contigo. Agrégame allí y mándamelo dentro del grupo.")
+        return _skip("historial de otro grupo")
+    try:
+        result = await asyncio.to_thread(store.import_export, target, Path(str((event.media_urls or [""])[0])))
+    except (store.HistoryError, OSError, ValueError) as exc:
+        await asyncio.to_thread(group.notify, chat, f"⚠️ No pude leer ese historial: {exc}")
+        return _skip("historial ilegible")
+    group.queue_turn(target, group.history_turn(result, who or "Alguien"))
+    await asyncio.to_thread(group.notify, chat, f"Recibido el chat de «{names[target]}». Lo leo y en el grupo cuento "
+                            "lo que entendí.")
+    return _skip("historial por privado")
 
 
 def _own_ids() -> set[str]:
