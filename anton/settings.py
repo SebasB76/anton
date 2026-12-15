@@ -22,10 +22,6 @@ def data() -> Path:
     return folder
 
 
-def builder_home() -> Path:
-    return data() / "builder-home"
-
-
 def whatsapp_session() -> Path:
     return home() / "platforms" / "whatsapp" / "session"
 
@@ -42,7 +38,7 @@ def tz() -> ZoneInfo:
 
 
 def captain() -> str:
-    """The one number that may ask Anton to program itself and use Hermes' slash commands."""
+    """The one number that may use Hermes' slash commands."""
     return "".join(c for c in os.environ.get("ANTON_CAPTAIN", "") if c.isdigit())
 
 
@@ -65,12 +61,8 @@ def admin_key_hash() -> str:
     return os.environ.get("ANTON_ADMIN_KEY_SHA256", "").strip().lower()
 
 
-def github_token() -> str:
-    return os.environ.get("GITHUB_TOKEN", "").strip()
-
-
-def repo() -> str:
-    return os.environ.get("ANTON_REPO") or "SebasB76/anton"
+def agent_callback() -> str:
+    return os.environ.get("ANTON_AGENT_CALLBACK") or f"{public_url()}/agent/callback"
 
 
 def seconds(name: str, default: float) -> timedelta:

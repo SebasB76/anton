@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 import pytest
 import yaml
 
-from tests.e2e.fakes import FakeWhatsApp, ScriptedLLM
+from tests.e2e.fakes import FakeT3, FakeWhatsApp, ScriptedLLM
 from tests.e2e.hermes_harness import bundled_locales, find_hermes
 
 REPO = Path(__file__).resolve().parents[2]
@@ -80,6 +80,7 @@ class Script:
 
     def __init__(self):
         self.next_minute = ""
+        self.t3 = ""
 
     def __call__(self, req: dict) -> dict:
         messages = req.get("messages") or []
@@ -132,11 +133,27 @@ class Script:
             if not called:
                 return _call("group_remind", text="Traer la cuota del paseo", at=[self.next_minute])
             return {"content": _json(results[-1]).get("message") or _json(results[-1]).get("error")}
-        if "agreguemos esta funcionalidad" in said:
+        if "desvincula mi agente" in said:
             if not called:
-                return _call("program_feature", request="que Anton salude a cada miembro nuevo del grupo")
+                return _call("agent_link", action="unlink")
+            return {"content": _json(results[-1]).get("message")}
+        if "vincula mi agente" in said:
+            if not called:
+                return _call("agent_link", address=self.t3)
             done = _json(results[-1])
-            return {"content": done.get("error") or done.get("message")}
+            return {"content": done.get("error") or "Te mandé el enlace por privado."}
+        if "lanza un hilo" in said:
+            if not called:
+                return _call("agent_thread", request="Una página para el paseo de fin de año: el viernes 18, cuota $10.",
+                             project="paseo")
+            done = _json(results[-1])
+            return {"content": done.get("error") or ("Vincula tu agente primero: «@anton vincula mi agente …»"
+                                                     if done.get("sin_agente") else "Lancé el hilo, aviso al terminar.")}
+        if "dile al hilo" in said:
+            if not called:
+                return _call("agent_thread", request="Azul", follow_up=True)
+            done = _json(results[-1])
+            return {"content": done.get("error") or "Se lo pasé al hilo."}
         if "qué tengo" in said:
             if not called:
                 return _call("my_groups")
@@ -197,14 +214,14 @@ def world(tmp_path: Path, linked: bool = True):
     else:
         (session / "creds.json").write_text(json.dumps({"registered": False}))
     port = _free_port()
-    with FakeWhatsApp(stand_in / "bridge.js") as wa, ScriptedLLM(Script()) as llm:
+    with FakeWhatsApp(stand_in / "bridge.js") as wa, ScriptedLLM(Script()) as llm, FakeT3() as t3:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HERMES_", "ANTON_", "XDG_", "PYTEST_"))}
         env.update({"HOME": str(home), "HERMES_HOME": str(hermes_home), "PYTHONPATH": str(REPO),
                     "ANTON_CAPTAIN": CAPTAIN.split("@")[0], "ANTON_PUBLIC_URL": PUBLIC, "ANTON_PORT": str(port),
                     "ANTON_BRIDGE": wa.base, "ANTON_BRIDGE_PORT": wa.base.rsplit(":", 1)[1],
                     "ANTON_BRIDGE_SCRIPT": str(stand_in / "bridge.js"), "ANTON_ADMIN_KEY_SHA256": hashlib.sha256(ADMIN_KEY.encode()).hexdigest(),
                     "ANTON_ROUND_QUIET": "3", "ANTON_ROUND_EVERY": "1", "ANTON_PROVIDER": "fakellm",
-                    "ANTON_MODEL": "fake", "GITHUB_TOKEN": "",
+                    "ANTON_MODEL": "fake", "ANTON_AGENT_POLL": "1",
                     "ANTON_BAILEYS_DIR": str(REPO / "tests" / "e2e" / "fake_baileys"),
                     "HERMES_STATE_DB_GUARD_BYPASS": "1"})
         if locales := bundled_locales(hermes):
@@ -229,6 +246,7 @@ def world(tmp_path: Path, linked: bool = True):
             pass
         w = W()
         w.wa, w.llm, w.home, w.port, w.db = wa, llm, hermes_home, port, hermes_home / "anton" / "anton.db"
+        w.t3 = t3
         w.log = tmp_path / "gateway.log"
 
         def fail(message: str) -> str:
@@ -274,8 +292,10 @@ def test_anton(tmp_path):
     group hears it; a change a non-admin asks for becomes a poll where only an admin's vote counts, and that vote goes
     back to the group's conversation; a page goes to the group as a button in the group's color; a grade goes
     privately; a member's private chat gathers their groups; a notice passes to another group; a reminder goes out at
-    its minute; a round answers what nobody answered; only the captain may ask Anton to program itself; Hermes'
-    slash commands are closed to the group; the admin API answers only its key."""
+    its minute; a round answers what nobody answered; a member links their own T3 Code (OAuth with PKCE, approved on a
+    page Anton sends privately), launches a thread from the group, sees its question and its result come back to the
+    group and answers it, while another member never reaches that T3 Code, and unlinking revokes it; Hermes' slash
+    commands are closed to the group; the admin API answers only its key."""
     with world(tmp_path) as w:
         wa, say, fail, llm = w.wa, w.say, w.fail, w.llm
         wa.admins[GROUP] = {MARTA}
@@ -404,10 +424,63 @@ def test_anton(tmp_path):
         answered = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 90)
         assert answered and "Taller 4" in answered[0]["message"], fail(f"la ronda contesta lo que nadie contestó: {answered}")
 
-        refused = text_of(say(LEO, LEO, "agreguemos esta funcionalidad: saludar a los nuevos", "Leo"))
-        assert "solo el capitán" in refused, fail(f"solo el capitán programa: {refused}")
-        captain = text_of(say(CAPTAIN, CAPTAIN, "agreguemos esta funcionalidad: saludar a los nuevos", "Sebas"))
-        assert "GITHUB_TOKEN" in captain, fail(f"el capitán sin token de GitHub: {captain}")
+        t3 = w.t3
+        llm.script.t3 = t3.base
+        mark = len(wa.sent)
+        said = text_of(say(GROUP, MARTA, "@anton vincula mi agente", "Marta", group=True))
+        link = wa.wait_for(lambda b: [m for m in b.sent_to(MARTA, mark) if "/oauth/mcp/authorize?" in m["message"]], 30)
+        assert "por privado" in said and link, fail(f"enlace para vincular, por privado: {said} / {link}")
+        authorize = re.search(r"http://\S+", link[0]["message"])[0]
+        assert "code_challenge_method=S256" in authorize and FakeT3.TOKEN not in str(wa.sent)
+
+        class Stay(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args):
+                return None
+        try:
+            urllib.request.build_opener(Stay).open(authorize, timeout=20)
+            back = ""
+        except urllib.error.HTTPError as exc:
+            back = exc.headers["Location"]
+        assert back.startswith(f"{PUBLIC}/agent/callback?"), back
+        mark = len(wa.sent)
+        with urllib.request.urlopen(back.replace(PUBLIC, f"http://127.0.0.1:{w.port}"), timeout=20) as resp:
+            assert resp.status == 200 and "volver a WhatsApp" in resp.read().decode()
+        linked = wa.wait_for(lambda b: b.sent_to(MARTA, mark), 30)
+        assert linked and "quedó vinculado" in linked[0]["message"], fail(f"confirmación por privado: {linked}")
+        stale = _http("GET", f"http://127.0.0.1:{w.port}/agent/callback?{urlsplit(back).query}")
+        assert stale[0] == 400, "un enlace de vincular sirve una vez"
+
+        leo = text_of(say(GROUP, LEO, "@anton lanza un hilo para hacer la página del paseo", "Leo", group=True))
+        assert "Vincula tu agente" in leo and not t3.threads, fail(f"Leo no llega al T3 Code de Marta: {leo}")
+        launched = text_of(say(GROUP, MARTA, "@anton lanza un hilo para hacer la página del paseo", "Marta", group=True))
+        assert "Lancé el hilo" in launched and len(t3.threads) == 1, fail(f"hilo lanzado: {launched}")
+        (thread, state), = t3.threads.items()
+        brief = state["items"][0]["text"]
+        launch = next(a for n, a in t3.calls if n == "t3_thread_launch")
+        assert "viernes 18" in brief and "resumen corto en español" in brief and launch["projectId"] == "p-paseo", launch
+
+        mark = len(wa.sent)
+        t3.ask(thread, "¿De qué color la quieres?")
+        asked = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 30)
+        assert asked and "te pregunta" in asked[0]["message"] and "Azul / Verde" in asked[0]["message"], \
+            fail(f"la pregunta del hilo llega al grupo: {asked}")
+        time.sleep(3)
+        assert len(wa.sent_to(GROUP, mark)) == 1, "la pregunta llega una sola vez"
+        say(GROUP, MARTA, "@anton dile al hilo que azul", "Marta", group=True)
+        assert ("t3_thread_send", {"threadId": thread, "message": "Azul"}) in t3.calls, t3.calls
+        mark = len(wa.sent)
+        t3.finish(thread, "Listo: la página del paseo está en https://paseo.example.test, en azul.")
+        done = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 30)
+        assert done and "Marta, tu hilo" in done[0]["message"] and "https://paseo.example.test" in done[0]["message"], \
+            fail(f"el resultado vuelve al grupo: {done}")
+        time.sleep(3)
+        assert len(wa.sent_to(GROUP, mark)) == 1, "el resultado llega una sola vez"
+
+        unlinked = text_of(say(GROUP, MARTA, "@anton desvincula mi agente", "Marta", group=True))
+        with sqlite3.connect(w.db) as conn:
+            left = conn.execute("SELECT COUNT(*) FROM agents").fetchone()[0]
+        assert "Desvinculado" in unlinked and t3.revoked == [FakeT3.TOKEN] and not left, fail(f"desvincular: {unlinked}")
+        assert FakeT3.TOKEN not in w.log.read_text(errors="replace")
 
         assert _http("GET", f"http://127.0.0.1:{w.port}/admin/status")[0] == 404
         status, state = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)

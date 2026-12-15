@@ -8,7 +8,7 @@ import logging
 import re
 from datetime import datetime, timedelta
 
-from . import bridge, settings
+from . import agent, bridge, settings
 from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, clean_sections, config_page,
                     describe, line, mine, open_box, page_url, send_poll)
 from .store import admins, aliases, connect, groups_of, human, is_admin, iso, jid, load, name_of, note_sent, plain, save
@@ -255,12 +255,26 @@ def my_groups(args: dict, t: Turn) -> dict:
     return mine(t.ids, t.now)
 
 
-def program_feature(args: dict, t: Turn) -> dict:
-    captain = settings.captain()
-    if not captain or t.chat.endswith("@g.us") or not set(aliases(t.ids)) & set(aliases([captain])):
-        raise GroupError("solo el capitán puede pedirme programar algo, y por su chat privado.")
-    from . import builder
-    return builder.start(str(args.get("request") or ""), t.now)
+def agent_link(args: dict, t: Turn) -> dict:
+    if args.get("action") == "unlink":
+        return {"message": "Desvinculado: le quité el acceso a su T3 Code. Dilo en una línea." if agent.unlink(t.ids)
+                else "No tenía un T3 Code vinculado. Dilo en una línea."}
+    url = agent.start_link(t.ids, t.chat, str(args.get("address") or ""))
+    person = jid(min(aliases(t.ids), key=len))
+    text = ("Para que lance hilos en tu T3 Code, apruébame aquí: T3 te pide entrar con tu cuenta (o un código de "
+            "Settings → Sharing & access). Elige «Full access» si quieres que tus hilos no se queden esperando "
+            "aprobaciones.")
+    try:
+        bridge.page(person, text, "🔗 Vincular T3 Code", url)
+    except bridge.BridgeError as exc:
+        raise GroupError(f"WhatsApp no aceptó el mensaje ({exc}).") from None
+    note_sent(person, text, t.now)
+    return {"message": "Le mandé por privado el enlace para aprobar a Anton en su T3 Code. Dilo en una línea."}
+
+
+def agent_thread(args: dict, t: Turn) -> dict:
+    return agent.thread(t.ids, t.chat, t.name, str(args.get("request") or ""), str(args.get("project") or ""),
+                        bool(args.get("follow_up")))
 
 
 TEXT = {"type": "string"}
@@ -307,10 +321,16 @@ TOOLS = [
     (my_groups, "Lo de esta persona en todos los grupos donde está con Anton: qué es cada grupo, tus cargos, metas, "
      "encuestas abiertas, recordatorios, lo último que se dijo y lo que le escribiste por privado. Úsalo en su chat "
      "privado cuando pregunte por sus grupos o «qué tengo».", {}, []),
-    (program_feature, "Solo el capitán, en su chat privado: «agreguemos esta funcionalidad…». Programa el cambio en el "
-     "repositorio de Anton en segundo plano (clona, escribe el código y sus pruebas, abre un PR, espera las pruebas) y "
-     "le manda el PR con una encuesta para subirlo a main. «request»: lo que pidió, completo.",
-     {"request": TEXT}, ["request"]),
+    (agent_link, "Vincula el T3 Code de quien te escribe (su agente de programación: Claude Code o Codex en su "
+     "computadora) para lanzarle hilos. «address»: la dirección de su T3 Code (https://….t3coderelay.com); le llega por "
+     "privado un enlace para aprobarte. action unlink lo desvincula.",
+     {"address": TEXT, "action": {"type": "string", "enum": ["link", "unlink"]}}, []),
+    (agent_thread, "Lanza un hilo en el T3 Code de quien te escribe, con lo que pide: un prototipo, una página, un "
+     "cambio a un repo, cualquier cosa que se le pide a Claude Code o Codex. «request»: el encargo completo, con lo del "
+     "grupo que el agente necesita saber (él no ve el chat). «project»: el nombre de un proyecto de su T3 Code si lo "
+     "nombra; sin él, el hilo trabaja en una carpeta nueva. follow_up true manda «request» a su último hilo (una "
+     "respuesta a lo que preguntó, o algo más que hacer). Cuando el hilo termina, su resultado llega solo a este chat.",
+     {"request": TEXT, "project": TEXT, "follow_up": {"type": "boolean"}}, ["request"]),
 ]
 
 

@@ -635,6 +635,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.model) return api("/api/model", { model: t.dataset.model });
   if (t.dataset.page) {
     const u = new URL(t.dataset.page);
+    if (!t.dataset.page.startsWith(S.state.public)) return window.open(t.dataset.page, "_blank");
     $("#phoneframe").src = S.state.anton + u.pathname + u.search + u.hash;
     $("#phonetitle").textContent = t.dataset.title || "Página";
     $("#phone").classList.add("on");

@@ -1,7 +1,6 @@
 """`python3 -m anton.setup`: makes $HERMES_HOME Anton's, on every container start (deploy/cont-init.sh) and in the
 E2E. It installs the plugin, the personality and the skill, writes the keys of config.yaml and .env that Anton owns
-(leaving the rest as Hermes keeps it), puts the bridge patch next to Hermes' bridge.js, and sets up the builder's
-separate Hermes home (anton/builder-home), which programs Anton when the captain asks.
+(leaving the rest as Hermes keeps it) and puts the bridge patch next to Hermes' bridge.js.
 
 A home that served something else before (Vinci's volume, with the same WhatsApp number already linked) is adopted
 once: everything in it but WhatsApp's session and Hermes' own runtime moves untouched to legacy-<date>/, so nothing
@@ -25,7 +24,6 @@ from . import settings
 
 TOOLSETS = ["anton", "web", "skills", "delegation", "cronjob", "vision"]
 BLOCKED = ["terminal", "file", "code_execution", "memory", "session_search", "browser", "clarify"]
-BUILDER_TOOLSETS = ["terminal", "file", "web", "code_execution", "todo"]
 MENTION = r"(?<![\w@])@?anton\b"
 BRIDGE_FILES = ("anton-bridge.js", "url_button.js", "groups.js", "profile.js")
 # What adopting a home leaves in place: Anton's own folder, WhatsApp's linked session, the bridge Hermes runs, and
@@ -146,14 +144,6 @@ def main() -> int:
            # Without a home channel Hermes tells whoever writes first to run /sethome: nobody in a group should read that.
            "WHATSAPP_HOME_CHANNEL": settings.captain() or "none"}
     write_env(home / ".env", env, drop=("WHATSAPP_ENABLED",))
-
-    # Outside profiles/: the root gateway multiplexes every profile there, and the builder must never be reachable.
-    builder = settings.builder_home()
-    builder.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(settings.PACKAGE / "soul" / "BUILDER.md", builder / "SOUL.md")
-    write_config(builder / "config.yaml", {"model": _model(), "timezone": str(settings.tz()),
-                                            "platform_toolsets": {"cli": BUILDER_TOOLSETS},
-                                            "onboarding": {"profile_build": "off"}})
     print(f"[anton] listo en {home} (WhatsApp {'vinculado' if whatsapp['enabled'] else 'sin vincular'})")
     return 0
 

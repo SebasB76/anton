@@ -4,11 +4,6 @@ FROM nousresearch/hermes-agent:latest@sha256:9774f4f39a9bb8c2f68ce728ed5e99ddbad
 
 USER root
 
-# git for the changes the captain asks Anton to program (anton/builder.py).
-RUN apt-get -o Acquire::Retries=3 update && \
-    apt-get -o Acquire::Retries=3 install -y --no-install-recommends git && \
-    rm -rf /var/lib/apt/lists/*
-
 # The WhatsApp bridge's Node deps: the image ships bridge.js without them.
 RUN cd /opt/hermes/scripts/whatsapp-bridge && \
     npm ci --no-audit --omit=dev --fetch-retries=5 && \
