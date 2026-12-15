@@ -303,8 +303,10 @@ def _check(row) -> None:
         return
     items = [i for i in read.get("items") or [] if i.get("type") == "assistant_message" and i.get("text")]
     items.sort(key=lambda i: i.get("position") or 0)
-    last = next((i["text"] for i in reversed(items) if i.get("runId") == run), items[-1]["text"] if items else "")
-    if info.get("status") == "failed" and not last:
+    last = next((i["text"] for i in reversed(items) if i.get("runId") == run), "")
+    if not last and info.get("status") != "failed":
+        return
+    if not last:
         text = f"{who}, tu hilo «{row['title']}» falló sin decir nada. Míralo en tu T3 Code."
     else:
         text = f"{who}, tu hilo «{row['title']}» terminó:\n\n{last.strip() or '(no dejó mensaje)'}"
