@@ -12,6 +12,7 @@ import { getUrlFromDirectPath, hkdf, normalizeMessageContent, proto } from '@whi
 import { createDecipheriv, createHash, createHmac } from 'crypto';
 import { mkdirSync, writeFileSync } from 'fs';
 import path from 'path';
+import protobuf from 'protobufjs/minimal.js';
 import { inflateSync } from 'zlib';
 
 const encodeProps = proto.DeviceProps.encode.bind(proto.DeviceProps);
@@ -20,26 +21,22 @@ proto.DeviceProps.encode = (props, writer) => {
   return encodeProps(props, writer);
 };
 
-const KEY_NAMES = ['History', 'Document', 'Message History', 'App State', 'Image', 'Video', 'Audio'];
 const sha256 = (data) => createHash('sha256').update(data).digest();
 
 async function downloadBundle(bundle) {
   const res = await fetch(getUrlFromDirectPath(bundle.directPath), { headers: { Origin: 'https://web.whatsapp.com' } });
   if (!res.ok) throw new Error(`download answered ${res.status}`);
   const file = Buffer.from(await res.arrayBuffer());
-  const body = file.subarray(0, -10);
-  const mac = file.subarray(-10);
-  const mediaKey = typeof bundle.mediaKey === 'string' ? Buffer.from(bundle.mediaKey, 'base64') : Buffer.from(bundle.mediaKey);
-  for (const name of KEY_NAMES) {
-    const keys = Buffer.from(hkdf(mediaKey, 112, { info: `WhatsApp ${name} Keys` }));
-    const iv = keys.subarray(0, 16);
-    const signed = createHmac('sha256', keys.subarray(48, 80)).update(Buffer.concat([iv, body])).digest().subarray(0, 10);
-    if (!signed.equals(mac)) continue;
-    const decipher = createDecipheriv('aes-256-cbc', keys.subarray(16, 48), iv);
-    return { plain: Buffer.concat([decipher.update(body), decipher.final()]), keys: name };
+  if (bundle.fileEncSha256?.length && !sha256(file).equals(Buffer.from(bundle.fileEncSha256))) {
+    throw new Error(`the download (${file.length} bytes) does not match the bundle`);
   }
-  const intact = bundle.fileEncSha256 ? sha256(file).equals(Buffer.from(bundle.fileEncSha256)) : 'unknown';
-  throw new Error(`no media key fits (${file.length} bytes, download intact: ${intact})`);
+  const body = file.subarray(0, -10);
+  const keys = Buffer.from(hkdf(Buffer.from(bundle.mediaKey), 112, { info: 'Group History' }));
+  const iv = keys.subarray(0, 16);
+  const signed = createHmac('sha256', keys.subarray(48, 80)).update(Buffer.concat([iv, body])).digest().subarray(0, 10);
+  if (!signed.equals(file.subarray(-10))) throw new Error(`its MAC does not match (${file.length} bytes)`);
+  const decipher = createDecipheriv('aes-256-cbc', keys.subarray(16, 48), iv);
+  return Buffer.concat([decipher.update(body), decipher.final()]);
 }
 
 const bareId = (jid) => String(jid || '').replace(/[:@].*$/, '');
@@ -54,34 +51,29 @@ function textOf(message) {
     || (m.pollCreationMessageV3 && `[encuesta] ${m.pollCreationMessageV3.name || ''}`) || '';
 }
 
-// The bundle's plaintext, decompressed when it is: a HistorySync like the one a linked device gets at pairing, or a
-// bare list of messages. Whatever does not decode is kept raw next to it, to read by hand.
+// The bundle's plaintext is a deflated list: fields 1, 3, 4 and 5 are messages, field 2 holds more of them in its own
+// field 1.
 function decodeBundle(buffer) {
-  let plain = buffer;
-  try { plain = inflateSync(buffer); } catch {}
-  const items = [];
-  const push = (info) => {
-    const w = info?.message ? info : info?.message?.message ? info.message : null;
-    if (!w) return;
-    const text = textOf(w.message);
-    if (!text) return;
-    items.push({
-      ts: Number(w.messageTimestamp?.low ?? w.messageTimestamp ?? 0),
-      sender: w.key?.participant || w.participant || '',
-      name: w.pushName || '',
-      text,
-    });
+  const plain = inflateSync(buffer);
+  const infos = [];
+  const read = (bytes, fields) => {
+    const reader = protobuf.Reader.create(bytes);
+    while (reader.pos < reader.len) {
+      const tag = reader.uint32();
+      const field = tag >>> 3;
+      if ((tag & 7) !== 2) reader.skipType(tag & 7);
+      else if (fields.has(field)) infos.push(proto.WebMessageInfo.decode(reader.bytes()));
+      else if (field === 2 && fields.size > 1) read(reader.bytes(), new Set([1]));
+      else reader.skip(reader.uint32());
+    }
   };
-  try {
-    const sync = proto.HistorySync.decode(plain);
-    for (const conv of sync.conversations || []) for (const m of conv.messages || []) push(m.message || m);
-  } catch {}
-  if (!items.length) {
-    try {
-      const conv = proto.Conversation.decode(plain);
-      for (const m of conv.messages || []) push(m.message || m);
-    } catch {}
-  }
+  read(plain, new Set([1, 3, 4, 5]));
+  const items = infos.map((w) => ({
+    ts: Number(w.messageTimestamp?.low ?? w.messageTimestamp ?? 0),
+    sender: w.key?.participant || w.participant || '',
+    name: w.pushName || '',
+    text: textOf(normalizeMessageContent(w.message)),
+  })).filter((item) => item.text);
   return { items, plain };
 }
 
@@ -113,14 +105,13 @@ export function registerGroups(app, { getSock, messageQueue, maxQueue, sessionDi
       + JSON.stringify(bundle.messageHistoryMetadata || {}));
     if (!chatId) return;
     try {
-      const downloaded = await downloadBundle(bundle);
-      const { items, plain } = decodeBundle(downloaded.plain);
+      const { items, plain } = decodeBundle(await downloadBundle(bundle));
       mkdirSync(outDir, { recursive: true });
       const file = path.join(outDir, `${bareId(chatId)}-${Date.now()}.json`);
       writeFileSync(file, JSON.stringify(items));
       if (!items.length) writeFileSync(`${file}.raw`, plain);
       console.log(`[anton] group history bundle for ${bareId(chatId)}: ${items.length} messages `
-        + `(${downloaded.keys} keys, ${plain.length} bytes)`);
+        + `(${plain.length} bytes)`);
       enqueue({ chatId, senderId: msg.key.participant || msg.key.remoteJid || '', mediaType: 'anton_history',
                 body: `[anton history] ${file}` });
     } catch (err) {
