@@ -163,6 +163,9 @@ async def _sort(event, source, gateway):
         # Hermes' own commands (/new, /model, /yolo…) change Anton for everyone: only the captain, only in private
         return None if _captain(ids) and not chat.endswith("@g.us") else _skip("comando")
     if not chat.endswith("@g.us"):
+        if kind in EVENTS:
+            log.warning("evento %s fuera de un grupo: %s", kind, chat)
+            return _skip("evento fuera de un grupo")
         if kind == "document" and (exported := _exported_group(event)):
             return await _private_export(event, chat, ids, exported, who)
         _remember(gateway, source, chat)
