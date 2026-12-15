@@ -105,7 +105,10 @@ export function registerGroups(app, { getSock, messageQueue, maxQueue, sessionDi
       + JSON.stringify(bundle.messageHistoryMetadata || {}));
     if (!chatId) return;
     try {
-      const { items, plain } = decodeBundle(await downloadBundle(bundle));
+      const decoded = decodeBundle(await downloadBundle(bundle));
+      const mine = ownIds(sock);
+      const items = decoded.items.filter((item) => !mine.has(bareId(item.sender)));
+      const { plain } = decoded;
       mkdirSync(outDir, { recursive: true });
       const file = path.join(outDir, `${bareId(chatId)}-${Date.now()}.json`);
       writeFileSync(file, JSON.stringify(items));

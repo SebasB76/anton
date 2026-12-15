@@ -283,6 +283,18 @@ def name_of(conn: sqlite3.Connection, chat: str, ids) -> str:
     return ""
 
 
+MENTION = re.compile(r"@(\d{6,})\b")
+
+
+def named(conn: sqlite3.Connection, chat: str, text: str, own: set[str]) -> str:
+    def name(m):
+        if m[1] in own:
+            return "@Anton"
+        who = name_of(conn, chat, [m[1]])
+        return f"@{who}" if who else m[0]
+    return MENTION.sub(name, text)
+
+
 def groups_of(conn: sqlite3.Connection, ids) -> list[str]:
     """Every group Anton is in with this person: they wrote there, they are a participant, or they added it."""
     ids = aliases(ids)

@@ -141,6 +141,12 @@ class Script:
             if not called:
                 return _call("my_groups")
             return {"content": "En tus grupos: " + ", ".join(g["grupo"] for g in _json(results[-1])["grupos"])}
+        if "ya mátate" in said:
+            return {"content": "[SILENT]"}
+        if "qué opina" in said:
+            return {"content": "Leí: " + said.split("\n", 1)[-1]}
+        if "quién organiza" in said:
+            return {"content": f"Organiza @{MARTA.split('@')[0]}"}
         return {"content": "Aquí estoy 👋"}
 
 
@@ -352,6 +358,12 @@ def test_anton(tmp_path):
         private = wa.sent_to(MATEO, mark)
         assert "por privado" in said and private and "8/10" in private[0]["message"] and "8/10" not in said, \
             fail(f"la nota va por privado: {said} / {private}")
+
+        heard = text_of(say(GROUP, LEO, f"@anton qué opina @{MARTA.split('@')[0]}?", "Leo", group=True))
+        assert "@Marta" in heard and MARTA.split("@")[0] not in heard, fail(f"una mención llega con nombre: {heard}")
+        told = text_of(say(GROUP, LEO, "@anton quién organiza?", "Leo", group=True))
+        assert told == "Organiza @Marta", fail(f"Anton nombra a la gente, no números: {told}")
+        say(GROUP, LEO, "@anton ya mátate", "Leo", group=True, expect=0)
 
         mine = text_of(say(LEO, LEO, "qué tengo?", "Leo"))
         assert "Curso de prueba" in mine, fail(f"su chat privado junta sus grupos: {mine}")
