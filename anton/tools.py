@@ -79,7 +79,7 @@ def group_history(args: dict, t: Turn) -> dict:
     silent = sum(1 for p in data.get("participants") or [] if not set(p["ids"]) & wrote)
     return {"mensajes_total": total["n"], "desde": total["a"], "hasta": total["b"],
             "personas_en_el_grupo": len(data.get("participants") or []) or None,
-            "nunca_escribieron_desde_que_estoy": silent if data.get("participants") else None,
+            "never_wrote": silent if data.get("participants") else None,
             "quien_escribe": [{"persona": p["who"], "mensajes": p["n"], "ultimo": (p["last"] or "")[:10]} for p in people],
             "ultimos": [line(r) for r in reversed(rows)]}
 
@@ -176,21 +176,45 @@ def group_page(args: dict, t: Turn) -> dict:
                         "La página ya está en el grupo como un botón. No repitas su contenido; di en una línea qué trae.")}
 
 
+def _shared_member(conn, ids: list[str], who: str) -> tuple[str, str, str]:
+    chats = groups_of(conn, ids)
+    number, want = re.sub(r"\D", "", who), plain(who)
+    marks = ",".join("?" * len(chats))
+    rows = conn.execute(f"SELECT id, name, chat FROM people WHERE chat IN ({marks}) ORDER BY last_at DESC",
+                        chats).fetchall() if chats else []
+    hit = {}
+    for r in rows:
+        if (len(number) >= 8 and r["id"] == number) or (len(number) < 8 and want and want in plain(r["name"])):
+            hit.setdefault(r["id"], r)
+    if not hit:
+        raise GroupError(f"no encuentro a «{who}» en un grupo donde estemos tú y yo.")
+    if len(hit) > 1:
+        raise GroupError(f"hay varios «{who}»: " + ", ".join(sorted({r['name'] for r in hit.values()})) + ". ¿Cuál?")
+    found = next(iter(hit.values()))
+    return found["id"], found["name"], found["chat"]
+
+
 def group_dm(args: dict, t: Turn) -> dict:
-    chat = t.group()
     text = str(args.get("text") or "").strip()
     if not text:
         raise GroupError("falta «text».")
+    who = str(args.get("person") or "")
     with connect() as conn:
-        person, name = _person(conn, chat, str(args.get("person") or ""))
+        if t.chat.endswith("@g.us"):
+            person, name = _person(conn, t.chat, who)
+            chat = t.chat
+        else:
+            person, name, chat = _shared_member(conn, t.ids, who)
         group_name = load(conn, chat).get("name") or "el grupo"
-    message = f"(Desde «{group_name}») {text}"
+    from_group = chat == t.chat
+    message = f"(Desde «{group_name}») {text}" if from_group else f"(De {t.name or 'alguien'}, de «{group_name}») {text}"
     try:
         bridge.send(jid(person), message)
     except bridge.BridgeError as exc:
         raise GroupError(f"WhatsApp no aceptó el mensaje ({exc}).") from None
     note_sent(jid(person), message, t.now)
-    return {"message": f"Le escribí por privado a {name}. En el grupo di solo que le escribiste, sin el contenido."}
+    return {"message": f"Le escribí por privado a {name}. En el grupo di solo que le escribiste, sin el contenido."
+            if from_group else f"Le escribí por privado a {name} de tu parte. Confírmalo en una línea."}
 
 
 def group_relay(args: dict, t: Turn) -> dict:
@@ -298,7 +322,9 @@ TOOLS = [
      {"kind": {"type": "string", "enum": ["config", "page"]}, "title": TEXT, "intro": TEXT, "text": TEXT,
       "button": TEXT, "to": TEXT, "sections": {"type": "array", "items": {"type": "object"}}}, ["kind"]),
     (group_dm, "Escríbele por privado a alguien del grupo (lo delicado nunca va al grupo: notas, deudas, salud, algo "
-     "personal). «person»: su nombre como aparece en el grupo, o su número.", {"person": TEXT, "text": TEXT},
+     "personal). Desde un chat privado, a alguien de un grupo donde estás con quien te escribe, de su parte. "
+     "«person»: su nombre como aparece en el grupo, o su número. «text»: solo el mensaje; de qué grupo y de parte de "
+     "quién viene lo pongo yo.", {"person": TEXT, "text": TEXT},
      ["person", "text"]),
     (group_relay, "Pasa un aviso a otro grupo donde también estás y donde también está quien te lo pide. «target»: el "
      "nombre de ese grupo.", {"target": TEXT, "text": TEXT}, ["target", "text"]),

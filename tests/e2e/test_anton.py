@@ -148,6 +148,13 @@ class Script:
             return {"content": "En tus grupos: " + ", ".join(g["grupo"] for g in _json(results[-1])["grupos"])}
         if "ya mátate" in said:
             return {"content": "[SILENT]"}
+        if "pásale a" in said:
+            if not called:
+                person = next((n for n in ("Camila", "Marta") if n in said), "593999999999")
+                return _call("group_dm", person=person,
+                             text="Leo no va al paseo: tiene cita médica.")
+            done = _json(results[-1])
+            return {"content": done.get("message") or done.get("error")}
         if "cuota del paseo" in said:
             return {"content": "Te oí: lo de la cuota del paseo."}
         if "qué opina" in said:
@@ -392,6 +399,16 @@ def test_anton(tmp_path):
         mine = text_of(say(LEO, LEO, "qué tengo?", "Leo"))
         assert "Curso de prueba" in mine, fail(f"su chat privado junta sus grupos: {mine}")
 
+        mark = len(wa.sent)
+        passed = text_of(say(LEO, LEO, "pásale a Marta que no voy al paseo, tengo cita médica", "Leo"))
+        to_marta = wa.sent_to(MARTA, mark)
+        assert "Marta" in passed and to_marta and to_marta[0]["message"].startswith("(De Leo, de «Curso de prueba»)") \
+            and "cita médica" in to_marta[0]["message"] and not wa.sent_to(GROUP, mark), \
+            fail(f"un recado por privado llega por privado: {passed} / {to_marta}")
+        refused = text_of(say(LEO, LEO, "pásale a este número que no voy", "Leo"))
+        assert "no encuentro" in refused and not wa.sent_to("593999999999@s.whatsapp.net", mark), \
+            fail(f"un recado solo va a alguien de sus grupos: {refused}")
+
         forwarded = w.home / "cache" / "documents" / f"doc_{uuid.uuid4().hex[:12]}_WhatsApp_Chat_-_Curso_de_prueba.zip"
         with zipfile.ZipFile(forwarded, "w") as zf:
             zf.writestr("_chat.txt", EXPORTED_CHAT)
@@ -422,6 +439,11 @@ def test_anton(tmp_path):
         wa.event(PASEO, CAMILA, "anton_history", f"[anton history] {shared}")
         read = wa.wait_for(lambda b: [m for m in b.sent_to(PASEO, mark) if "Esto entendí" in m["message"]], 180)
         assert read, fail("el historial que comparte un admin se lee en su grupo")
+        mark = len(wa.sent)
+        told = text_of(say(PASEO, MARTA, "@anton pásale a Camila que no voy", "Marta", group=True))
+        to_camila = wa.sent_to(CAMILA, mark)
+        assert "Camila" in told and to_camila and to_camila[0]["message"].startswith("(Desde «Paseo de fin de año»)"), \
+            fail(f"quien solo escribió en el historial también recibe por privado: {told} / {to_camila}")
         mark = len(wa.sent)
         say(GROUP, MARTA, "@anton avísale al grupo del paseo que la reunión es el viernes", "Marta", group=True)
         relayed = wa.sent_to(PASEO, mark)
