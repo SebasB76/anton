@@ -51,17 +51,19 @@ def queue_turn(chat: str, text: str) -> None:
 # -- joining and leaving ---------------------------------------------------------------------------------------
 
 INTRO = ("Hola 👋 Soy Anton, un bot. Desde hoy soy un miembro más de «{name}».\n\n"
-         "No les voy a hacer preguntas: si alguien me pasa el historial del grupo (en la info del grupo → Exportar "
-         "chat → Sin archivos, y me lo envían aquí), lo leo, les cuento qué entendí y llego con algo ya hecho.\n\n"
+         "Para entender el grupo leo su historial. Si al agregarme no compartieron los mensajes anteriores, "
+         "mándenme el chat exportado (en la info del grupo → Exportar chat → Sin archivos) y llego con algo ya "
+         "hecho.\n\n"
          "Me hablan con @Anton o respondiendo a uno de mis mensajes.")
 
 HISTORY_TURN = ("[Sistema: {who} te pasó el historial del grupo. Ya quedó guardado: {messages} mensajes de "
                 "{people} personas, del {start} al {end}. Léelo con group_history (empieza por las estadísticas y "
                 "luego busca lo que se repite), guarda lo que entendiste con group_update «brain», propone tus cargos "
                 "con group_update role_propose y mándale a cada admin la página para elegirlos (group_page con "
-                "kind=config). Después escribe en el grupo, en un solo mensaje: qué es el grupo, quién es quién, qué "
-                "se repite, qué quedó sin resolver y quién nunca escribe. Si con lo que leíste puedes dejar algo hecho "
-                "(un calendario, una lista), hazlo con group_page y entrégalo en ese mismo turno.]")
+                "kind=config). Después escribe en el grupo un solo mensaje corto, de unas 10 líneas: qué es el "
+                "grupo, quién es quién, lo principal que quedó sin resolver y tus cargos; el detalle (lo que se "
+                "repite, cada pendiente, quién nunca escribe) va en una página. Si con lo que leíste puedes dejar "
+                "algo hecho (un calendario, una lista), hazlo con group_page y entrégalo en ese mismo turno.]")
 
 
 def added(chat: str, by: list[str], now: datetime) -> str:
