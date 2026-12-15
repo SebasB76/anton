@@ -207,7 +207,8 @@ def status() -> dict:
     files["bridge.log"] = settings.whatsapp_session().parent / "bridge.log"
     for name, file in files.items():
         if file.exists():
-            logs[name] = file.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
+            lines = file.read_text(encoding="utf-8", errors="replace").splitlines()
+            logs[name] = [line for line in lines if re.match(r"20\d\d-|\{", line)][-80:]
     home = settings.home() / "anton" / "home.json"
     return {"paired": paired(), "whatsapp": whatsapp(), "public_url": settings.public_url(), "groups": groups,
             "pending_turns": turns, "home": json.loads(home.read_text()) if home.exists() else None, "logs": logs}
