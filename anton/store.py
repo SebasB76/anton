@@ -135,10 +135,11 @@ def add_message(conn: sqlite3.Connection, chat: str, at: datetime, text: str, *,
     key = key or hashlib.sha1("\x1f".join((iso(at), sender or name, text)).encode()).hexdigest()[:20]
     cur = conn.execute("INSERT OR IGNORE INTO messages(chat, at, sender, name, text, kind, key, source) "
                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (chat, iso(at), sender, name, text, kind, key, source))
-    if cur.rowcount and sender and source == "live":
+    if cur.rowcount and sender and source != "anton":
         conn.execute("INSERT INTO people(chat, id, name, last_at) VALUES (?, ?, ?, ?) ON CONFLICT(chat, id) DO UPDATE "
-                     "SET name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE people.name END, "
-                     "last_at = excluded.last_at", (chat, sender, name, iso(at)))
+                     "SET name = CASE WHEN excluded.name <> '' AND excluded.last_at >= people.last_at "
+                     "THEN excluded.name ELSE people.name END, last_at = MAX(people.last_at, excluded.last_at)",
+                     (chat, sender, name, iso(at)))
     return bool(cur.rowcount)
 
 
