@@ -128,6 +128,10 @@ class Script:
             if not called:
                 return _call("group_relay", target="paseo", text="La reunión es el viernes.")
             return {"content": "Listo, avisé en el grupo del paseo."}
+        if "recuérdame" in said:
+            if not called:
+                return _call("group_remind", text="Leo, ¿ya pagaste la cuota?", at=[self.next_minute])
+            return {"content": _json(results[-1]).get("message") or _json(results[-1]).get("error")}
         if "recuérdanos" in said:
             if not called:
                 return _call("group_remind", text="Traer la cuota del paseo", at=[self.next_minute])
@@ -403,13 +407,17 @@ def test_anton(tmp_path):
         relayed = wa.sent_to(PASEO, mark)
         assert relayed and "Aviso desde «Curso de prueba»" in relayed[0]["message"], fail(f"aviso entre grupos: {relayed}")
 
-        due = (datetime.now(TZ) + timedelta(minutes=1)).replace(second=0, microsecond=0)
+        due = (datetime.now(TZ) + timedelta(minutes=2)).replace(second=0, microsecond=0)
         llm.script.next_minute = due.strftime("%Y-%m-%d %H:%M")
         confirm = text_of(say(GROUP, MARTA, "@anton recuérdanos traer la cuota", "Marta", group=True))
         assert "Programado" in confirm, fail(f"recordatorio: {confirm}")
+        promised = text_of(say(LEO, LEO, "recuérdame lo de la cuota", "Leo"))
+        assert "Programado" in promised, fail(f"recordatorio por privado: {promised}")
         mark = len(wa.sent)
-        ring = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if m["message"].startswith("⏰")], 150)
+        ring = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if m["message"].startswith("⏰")], 200)
         assert ring and "cuota" in ring[0]["message"], fail(f"el recordatorio sale a su hora: {ring}")
+        mine_ring = wa.wait_for(lambda b: [m for m in b.sent_to(LEO, mark) if m["message"].startswith("⏰")], 30)
+        assert mine_ring and "ya pagaste" in mine_ring[0]["message"], fail(f"el recordatorio privado: {mine_ring}")
 
         mark = len(wa.sent)
         wa.say(GROUP, LEO, "alguien sabe qué había de tarea hoy?", name="Leo", group=True)

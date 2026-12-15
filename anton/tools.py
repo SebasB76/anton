@@ -218,7 +218,9 @@ def group_relay(args: dict, t: Turn) -> dict:
 
 
 def group_remind(args: dict, t: Turn) -> dict:
-    chat = t.group()
+    chat = t.chat
+    if not chat:
+        raise GroupError("no sé en qué chat estoy.")
     tz = settings.tz()
     with connect() as conn:
         if args.get("action") == "remove":
@@ -300,7 +302,8 @@ TOOLS = [
      ["person", "text"]),
     (group_relay, "Pasa un aviso a otro grupo donde también estás y donde también está quien te lo pide. «target»: el "
      "nombre de ese grupo.", {"target": TEXT, "text": TEXT}, ["target", "text"]),
-    (group_remind, "Un aviso a una hora exacta en este grupo, sin el modelo: «at» es una lista de fechas y horas locales "
+    (group_remind, "Un aviso a una hora exacta en este chat (un grupo o un chat privado), sin el modelo: «at» es una "
+     "lista de fechas y horas locales "
      "YYYY-MM-DD HH:MM y «text» lo que dirá. action remove con «reminder_id» lo borra.",
      {"action": {"type": "string", "enum": ["add", "remove"]}, "text": TEXT, "at": {"type": "array", "items": TEXT},
       "reminder_id": {"type": "integer"}}, []),
