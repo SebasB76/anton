@@ -113,7 +113,7 @@ def main() -> int:
 
     # Unpaired, the gateway would wait on a bridge forever. Only an explicit `enabled` here turns WhatsApp off:
     # WHATSAPP_ENABLED=false in .env loses to Hermes' plugin pass, which enables it again from the keys below.
-    whatsapp = {"enabled": (settings.whatsapp_session() / "creds.json").exists(), "reply_prefix": "",
+    whatsapp = {"enabled": settings.whatsapp_linked(), "reply_prefix": "",
                 "unauthorized_dm_behavior": "ignore", "mention_patterns": [MENTION],
                 "bridge_port": int(os.environ.get("ANTON_BRIDGE_PORT") or 3000)}
     script = bridge(home)

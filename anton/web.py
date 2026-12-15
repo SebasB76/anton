@@ -16,6 +16,7 @@ import logging
 import mimetypes
 import os
 import re
+import shutil
 import subprocess
 import threading
 from datetime import datetime
@@ -121,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def paired() -> bool:
-    return (settings.whatsapp_session() / "creds.json").exists()
+    return settings.whatsapp_linked()
 
 
 def whatsapp() -> str:
@@ -151,17 +152,20 @@ def pair(number: str, force: bool = False) -> dict:
         threading.Timer(1.0, os.kill, (os.getpid(), 15)).start()
         return {"paired": False, "whatsapp": state, "restarting": True,
                 "next": "en un minuto vuelve a llamar con «number» para recibir el código"}
+    if not number:
+        return {"error": "falta «number»: el número de Anton con su código de país, sin «+»."}
     running = _PAIRING.get("proc")
-    if running is None or running.poll() is not None:
-        if not number:
-            return {"error": "falta «number»: el número de Anton con su código de país, sin «+»."}
-        session = settings.whatsapp_session()
-        session.mkdir(parents=True, exist_ok=True)
-        proc = subprocess.Popen(["node", str(settings.PACKAGE / "bridge" / "pair.mjs"), str(session), number],
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                env={**os.environ, "BAILEYS_DIR": os.environ.get("ANTON_BAILEYS_DIR", "")})
-        _PAIRING.update(proc=proc, code="", lines=[])
-        threading.Thread(target=_watch, args=(proc,), daemon=True).start()
+    if running is not None and running.poll() is None:
+        running.terminate()
+        running.wait(timeout=10)
+    session = settings.whatsapp_session()
+    shutil.rmtree(session, ignore_errors=True)
+    session.mkdir(parents=True)
+    proc = subprocess.Popen(["node", str(settings.PACKAGE / "bridge" / "pair.mjs"), str(session), number],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            env={**os.environ, "BAILEYS_DIR": os.environ.get("ANTON_BAILEYS_DIR", "")})
+    _PAIRING.update(proc=proc, code="", lines=[])
+    threading.Thread(target=_watch, args=(proc,), daemon=True).start()
     for _ in range(60):
         if _PAIRING.get("code") or _PAIRING["proc"].poll() is not None:
             break
@@ -171,6 +175,8 @@ def pair(number: str, force: bool = False) -> dict:
 
 def _watch(proc) -> None:
     for raw in proc.stdout:
+        if _PAIRING.get("proc") is not proc:
+            return
         text = raw.strip()
         _PAIRING["lines"].append(text)
         if m := re.search(r"\b([0-9A-Z]{4}-[0-9A-Z]{4})\b", text):
