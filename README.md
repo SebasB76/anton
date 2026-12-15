@@ -81,6 +81,10 @@ One Hermes home serves everything (no profiles), with one conversation per group
 4. Name and photo: `POST /admin/profile` sets the number's WhatsApp name to Anton (or `{"name": "..."}`) and its
    photo to `anton/avatar.jpg`.
 
+5. The captain's agent: `POST /admin/agent {"address": "<T3 Connect address>"}` returns the T3 page where the captain
+   approves Anton once; after that «@anton lanza un hilo para…» runs in that T3 Code. Anyone else links theirs from
+   WhatsApp («@anton vincula mi agente <address>»).
+
 ### On a volume another bot used
 
 Anton can take over an existing Hermes volume to keep its linked number (e.g. the old Vinci/Comadre app). On the

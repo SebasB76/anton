@@ -136,6 +136,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/admin/pair" and self._admin():
             body = self._body()
             return self._json(200, pair(re.sub(r"\D", "", str(body.get("number") or "")), bool(body.get("force"))))
+        if path == "/admin/agent" and self._admin():
+            captain = store.jid(settings.captain())
+            try:
+                url = agent.start_link([captain], captain, str(self._body().get("address") or ""))
+            except agent.AgentError as exc:
+                return self._json(400, {"error": str(exc)})
+            return self._json(200, {"url": url})
         if path == "/admin/profile" and self._admin():
             name = str(self._body().get("name") or "Anton")
             try:

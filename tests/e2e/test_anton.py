@@ -450,6 +450,11 @@ def test_anton(tmp_path):
         stale = _http("GET", f"http://127.0.0.1:{w.port}/agent/callback?{urlsplit(back).query}")
         assert stale[0] == 400, "un enlace de vincular sirve una vez"
 
+        admin = f"http://127.0.0.1:{w.port}/admin/agent"
+        assert _http("POST", admin, {"address": t3.base})[0] == 404
+        captain = _http("POST", admin, {"address": t3.base}, key=ADMIN_KEY)[1]
+        assert "/oauth/mcp/authorize?" in captain.get("url", "") and "code_challenge" in captain["url"], captain
+
         leo = text_of(say(GROUP, LEO, "@anton lanza un hilo para hacer la página del paseo", "Leo", group=True))
         assert "Vincula tu agente" in leo and not t3.threads, fail(f"Leo no llega al T3 Code de Marta: {leo}")
         launched = text_of(say(GROUP, MARTA, "@anton lanza un hilo para hacer la página del paseo", "Marta", group=True))
@@ -478,7 +483,7 @@ def test_anton(tmp_path):
 
         unlinked = text_of(say(GROUP, MARTA, "@anton desvincula mi agente", "Marta", group=True))
         with sqlite3.connect(w.db) as conn:
-            left = conn.execute("SELECT COUNT(*) FROM agents").fetchone()[0]
+            left = conn.execute("SELECT COUNT(*) FROM agents WHERE token <> ''").fetchone()[0]
         assert "Desvinculado" in unlinked and t3.revoked == [FakeT3.TOKEN] and not left, fail(f"desvincular: {unlinked}")
         assert FakeT3.TOKEN not in w.log.read_text(errors="replace")
 
