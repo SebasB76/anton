@@ -8,7 +8,7 @@
 //   [{ts, sender, name, text}] and handed over as a anton_history event whose body ends with that file's path.
 //   WhatsApp sends the bundle only to devices that declared supportGroupHistory when they were linked, so the
 //   companion props are patched before pairing (only a device linked with this bridge running gets them).
-import { downloadContentFromMessage, proto } from '@whiskeysockets/baileys';
+import { downloadContentFromMessage, normalizeMessageContent, proto } from '@whiskeysockets/baileys';
 import { mkdirSync, writeFileSync } from 'fs';
 import path from 'path';
 import { inflateSync } from 'zlib';
@@ -76,8 +76,19 @@ export function registerGroups(app, { getSock, messageQueue, maxQueue, sessionDi
   };
   const ownIds = (sock) => new Set([bareId(sock.user?.id), bareId(sock.user?.lid)].filter(Boolean));
 
+  const notices = [];
+  const groupOf = (msg, bundle) => {
+    const direct = [msg.key.remoteJid, bundle.contextInfo?.remoteJid].find((jid) => String(jid || '').endsWith('@g.us'));
+    if (direct) return direct;
+    const since = Date.now() - 15 * 60 * 1000;
+    return notices.filter((n) => n.at > since).pop()?.chatId || '';
+  };
+
   async function onBundle(sock, msg, bundle) {
-    const chatId = msg.key.remoteJid;
+    const chatId = groupOf(msg, bundle);
+    console.log(`[anton] group history bundle from ${msg.key.remoteJid} for ${chatId || 'no group'}: `
+      + JSON.stringify(bundle.messageHistoryMetadata || {}));
+    if (!chatId) return;
     try {
       const stream = await downloadContentFromMessage(bundle, 'md-msg-hist');
       const chunks = [];
@@ -88,7 +99,7 @@ export function registerGroups(app, { getSock, messageQueue, maxQueue, sessionDi
       writeFileSync(file, JSON.stringify(items));
       if (!items.length) writeFileSync(`${file}.raw`, plain);
       console.log(`[anton] group history bundle for ${bareId(chatId)}: ${items.length} messages`);
-      enqueue({ chatId, senderId: msg.key.participant || '', mediaType: 'anton_history',
+      enqueue({ chatId, senderId: msg.key.participant || msg.key.remoteJid || '', mediaType: 'anton_history',
                 body: `[anton history] ${file}` });
     } catch (err) {
       console.warn(`[anton] could not read a group history bundle: ${err.message}`);
@@ -112,11 +123,17 @@ export function registerGroups(app, { getSock, messageQueue, maxQueue, sessionDi
     });
     sock.ev.on('messages.upsert', ({ messages }) => {
       for (const msg of messages || []) {
-        const m = msg.message || {};
-        if (m.messageHistoryBundle) onBundle(sock, msg, m.messageHistoryBundle);
+        const m = normalizeMessageContent(msg.message) || {};
         if (m.messageHistoryNotice) {
-          console.log(`[anton] group history notice in ${bareId(msg.key.remoteJid)}: `
+          const chatId = msg.key.remoteJid;
+          if (String(chatId).endsWith('@g.us')) notices.push({ chatId, at: Date.now() });
+          console.log(`[anton] group history notice in ${chatId}: `
             + JSON.stringify(m.messageHistoryNotice.messageHistoryMetadata || {}));
+        }
+        if (m.messageHistoryBundle) onBundle(sock, msg, m.messageHistoryBundle);
+        if (msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT) {
+          console.warn(`[anton] could not decrypt a message in ${msg.key.remoteJid} from `
+            + `${msg.key.participant || msg.key.remoteJid}: ${(msg.messageStubParameters || []).join(' ')}`);
         }
       }
     });

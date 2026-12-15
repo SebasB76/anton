@@ -374,6 +374,18 @@ def test_anton(tmp_path):
         assert refused and "no estoy en ese grupo" in refused[0]["message"], fail(f"chat de otro grupo: {refused}")
 
         say(PASEO, MARTA, "@anton hola", "Marta", group=True)
+        shared = w.home / "platforms" / "whatsapp" / "anton-history" / "paseo.json"
+        shared.parent.mkdir(parents=True, exist_ok=True)
+        shared.write_text(json.dumps([{"ts": 1764000000 + i * 60, "sender": CAMILA, "name": "Camila",
+                                       "text": f"¿y la tarea {i}?"} for i in range(5)]))
+        before, mark = len(llm.requests), len(wa.sent)
+        wa.event(CAMILA, CAMILA, "anton_history", f"[anton history] {shared}")
+        time.sleep(4)
+        assert len(llm.requests) == before and not wa.sent_to(CAMILA, mark), "un historial fuera de un grupo no va al modelo"
+        mark = len(wa.sent)
+        wa.event(PASEO, CAMILA, "anton_history", f"[anton history] {shared}")
+        read = wa.wait_for(lambda b: [m for m in b.sent_to(PASEO, mark) if "Esto entendí" in m["message"]], 180)
+        assert read, fail("el historial que comparte un admin se lee en su grupo")
         mark = len(wa.sent)
         say(GROUP, MARTA, "@anton avísale al grupo del paseo que la reunión es el viernes", "Marta", group=True)
         relayed = wa.sent_to(PASEO, mark)
