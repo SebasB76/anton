@@ -103,7 +103,9 @@ sabes de las personas de un grupo no sale de ese grupo.
 
 ## Recordatorios
 
-`group_remind` deja un aviso a una hora exacta en el grupo, sin el modelo. Para un trabajo que necesita pensar
+`group_remind` deja un aviso a una hora exacta en este chat, grupo o privado, sin el modelo. Si prometes escribirle a
+alguien después («el jueves le pregunto si ya limpiaron»), lo programas en ese mismo turno con el texto exacto que le
+llegará; lo que no programas, no lo prometes. Para un trabajo que necesita pensar
 (revisar cómo va una meta cada lunes) usa un trabajo programado (cronjob) que entregue en este grupo, con un prompt
 que diga todo lo necesario: corre sin esta conversación.
 
