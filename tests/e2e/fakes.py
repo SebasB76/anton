@@ -99,6 +99,11 @@ class FakeWhatsApp(_Server):
                           mime=mimetypes.guess_type(path.name)[0] or "application/octet-stream",
                           fileName=path.name.split("_", 2)[-1], nativeType="documentMessage", mediaUrls=[str(path)])
 
+    def voice(self, chat: str, sender: str, path: Path, *, name: str = "", group: bool = False) -> str:
+        """A voice note as bridge.js reports it: already in Hermes' audio cache, with the bridge's placeholder body."""
+        return self._push(chat, sender, group, senderName=name, hasMedia=True, mediaType="ptt", mime="audio/wav",
+                          body="[ptt received]", nativeType="audioMessage", mediaUrls=[str(path)])
+
     def event(self, chat: str, sender: str, kind: str, body: str) -> None:
         """What anton/bridge/groups.js puts on the queue: anton_added, anton_removed or anton_history."""
         self._push(chat, sender, True, messageId=f"anton:{kind}:{next(self._ids)}", body=body, mediaType=kind,

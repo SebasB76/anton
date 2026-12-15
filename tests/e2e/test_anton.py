@@ -19,6 +19,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import wave
 import zipfile
 import zlib
 from datetime import datetime, timedelta
@@ -147,6 +148,8 @@ class Script:
             return {"content": "En tus grupos: " + ", ".join(g["grupo"] for g in _json(results[-1])["grupos"])}
         if "ya mátate" in said:
             return {"content": "[SILENT]"}
+        if "cuota del paseo" in said:
+            return {"content": "Te oí: lo de la cuota del paseo."}
         if "qué opina" in said:
             return {"content": "Leí: " + said.split("\n", 1)[-1]}
         if "quién organiza" in said:
@@ -216,7 +219,8 @@ def world(tmp_path: Path, linked: bool = True):
                     "ANTON_ROUND_QUIET": "3", "ANTON_ROUND_EVERY": "1", "ANTON_PROVIDER": "fakellm",
                     "ANTON_MODEL": "fake", "GITHUB_TOKEN": "",
                     "ANTON_BAILEYS_DIR": str(REPO / "tests" / "e2e" / "fake_baileys"),
-                    "HERMES_STATE_DB_GUARD_BYPASS": "1"})
+                    "HERMES_STATE_DB_GUARD_BYPASS": "1",
+                    "HERMES_LOCAL_STT_COMMAND": f"{sys.executable} {REPO / 'tests' / 'e2e' / 'fake_stt.py'} {{output_dir}}"})
         if locales := bundled_locales(hermes):
             env["HERMES_BUNDLED_LOCALES"] = locales  # Hermes refuses a home under a pytest ancestor
         setup = subprocess.run([sys.executable, "-m", "anton.setup"], env=env, capture_output=True, text=True,
@@ -229,7 +233,8 @@ def world(tmp_path: Path, linked: bool = True):
         config["providers"] = {"fakellm": {"api": f"{llm.base}/v1", "api_key": "e2e", "discover_models": False,
                                            "models": ["fake"]}}
         config["model"]["context_length"] = 256_000
-        config["stt"] = {"enabled": False}
+        assert config["stt"]["echo_transcripts"] is False
+        config["stt"]["provider"] = "local_command"
         config_file.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
         log = (tmp_path / "gateway.log").open("w")
         proc = subprocess.Popen([hermes, "gateway", "run"], env=env, cwd=home, stdin=subprocess.DEVNULL, stdout=log,
@@ -368,6 +373,21 @@ def test_anton(tmp_path):
         told = text_of(say(GROUP, LEO, "@anton quién organiza?", "Leo", group=True))
         assert told == "Organiza @Marta", fail(f"Anton nombra a la gente, no números: {told}")
         say(GROUP, LEO, "@anton ya mátate", "Leo", group=True, expect=0)
+
+        note = w.home / "cache" / "audio" / f"audio_{uuid.uuid4().hex[:12]}.wav"
+        note.parent.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(note), "wb") as audio:
+            audio.setnchannels(1)
+            audio.setsampwidth(2)
+            audio.setframerate(16000)
+            audio.writeframes(b"\0\0" * 1600)
+        mark = len(wa.sent)
+        wa.voice(LEO, LEO, note, name="Leo")
+        wa.wait_for(lambda b: b.sent_to(LEO, mark), 60)
+        time.sleep(3)
+        listened = wa.sent_to(LEO, mark)
+        assert listened and "cuota del paseo" in text_of(listened) and \
+            not any(m["message"].startswith("🎙") for m in listened), fail(f"una nota de voz se entiende sin eco: {listened}")
 
         mine = text_of(say(LEO, LEO, "qué tengo?", "Leo"))
         assert "Curso de prueba" in mine, fail(f"su chat privado junta sus grupos: {mine}")
