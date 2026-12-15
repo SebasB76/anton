@@ -50,7 +50,8 @@ def wire(_native, adapter) -> None:
         try:
             with store.connect() as conn:
                 at = datetime.fromtimestamp(int(data.get("timestamp") or 0) or settings.now().timestamp(), timezone.utc)
-                store.add_message(conn, chat, at, f"[{placeholder[1]}]" if placeholder else body,
+                store.add_message(conn, chat, at, f"[{placeholder[1]}]" if placeholder else
+                                  store.named(conn, chat, body, _own_ids()),
                                   sender=bare(data.get("senderId")), name=str(data.get("senderName") or ""),
                                   kind=kind or "text", key=str(data.get("messageId") or "") or None)
         except Exception:
@@ -60,6 +61,12 @@ def wire(_native, adapter) -> None:
         return should(data)
 
     async def send_and_note(chat_id, content, reply_to=None, metadata=None, **kwargs):
+        if isinstance(content, str):
+            if content.strip() == _silence_notice():
+                content = ""
+            elif store.MENTION.search(content):
+                with store.connect() as conn:
+                    content = store.named(conn, str(chat_id), content, _own_ids())
         result = await send(chat_id, content, reply_to=reply_to, metadata=metadata, **kwargs)
         if isinstance(content, str) and content.strip():
             store.note_sent(str(chat_id), content)
@@ -198,6 +205,8 @@ async def _sort(event, source, gateway):
             return _skip("audio que no llama a Anton")
         text = f'"{heard}"' if heard else text
     _remember(gateway, source, chat)
+    with store.connect() as conn:
+        text = store.named(conn, chat, text, _own_ids())
     return {"action": "rewrite", "text": f"{HEADER.format(name=who or 'Alguien')}\n{text}"}
 
 
@@ -227,6 +236,14 @@ async def _private_export(event, chat: str, ids: list[str], exported: str, who: 
     await asyncio.to_thread(group.notify, chat, f"Recibido el chat de «{names[target]}». Lo leo y en el grupo cuento "
                             "lo que entendí.")
     return _skip("historial por privado")
+
+
+def _silence_notice() -> str:
+    try:
+        from gateway.run_turn import _unexpected_silence_reply
+        return _unexpected_silence_reply().strip()
+    except Exception:
+        return ""
 
 
 def _own_ids() -> set[str]:
