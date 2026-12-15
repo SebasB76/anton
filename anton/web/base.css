@@ -1,5 +1,6 @@
-/* Anton's page design system, dark: Google Sans Flex for titles and text, Google Sans Code for small captions, dates
-   and figures. Pages need `font-src 'self'` in their CSP: the fonts live here so no page calls a third party. */
+/* Anton's page design system, dark: Google Sans Flex for everything, numbers in tabular figures, labels in sentence
+   case; Google Sans Code only for real codes. Muted colors on soft panels. Pages need `font-src 'self'` in their
+   CSP: the fonts live here so no page calls a third party. */
 
 @font-face {
   font-family: "Google Sans Flex";
@@ -20,29 +21,29 @@
   --panel: #1c1c1c;
   --card: #111111;
   --strip: #1a1a1a;
-  --line: #2b2b2b;
-  --line-soft: #1e1e1e;
+  --line: #292929;
+  --line-soft: #191919;
   --ink: #f5f5f5;
-  --ink-2: #c9c9c9;
-  --ink-3: #9a9a9a;
-  --ink-4: #6b6b6b;
+  --ink-2: #ababab;
+  --ink-3: #818181;
+  --ink-4: #5c5c5c;
   --accent: #346BF1;
   --accent-2: #2A5BD7;
   --on-accent: #FFFFFF;
-  --late: #ff8a75;
-  --late-bg: #3a1a14;
-  --done: #7be3a0;
-  --done-bg: #12301f;
-  --c0: #16273a;
-  --c1: #241f3d;
-  --c2: #3a2417;
-  --c3: #322a17;
-  --c4: #3a1c29;
-  --k0: #7fb2e6;
-  --k1: #a796ff;
-  --k2: #ff9f6b;
-  --k3: #e0bd6a;
-  --k4: #f08cb6;
+  --late: #d99a8e;
+  --late-bg: #271c1a;
+  --done: #9cbfa6;
+  --done-bg: #1c221e;
+  --c0: #1d2025;
+  --c1: #211e27;
+  --c2: #261d19;
+  --c3: #252119;
+  --c4: #241c1f;
+  --k0: #9fb4cc;
+  --k1: #b5a8d6;
+  --k2: #d4a28c;
+  --k3: #cdb98a;
+  --k4: #c99aae;
   --today: #0f1a33;
   --deep: #8DB0FF;
   --shadow: none;
@@ -64,7 +65,8 @@ html, body {
   margin: 0;
   background: var(--paper);
   color: var(--ink);
-  font: 400 16px/1.45 var(--sans);
+  font: 400 16px/1.55 var(--sans);
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
@@ -249,16 +251,16 @@ svg.i {
 
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
-/* A small caption in mono: dates, counts, «semana 7 de 17». */
-.mono { font: 400 11.5px var(--mono); letter-spacing: .02em; color: var(--ink-3); }
+/* A small caption: dates, counts, «semana 7 de 17». */
+.small { font: 400 13px var(--sans); color: var(--ink-3); }
 
-/* The white sheet that sums a page up, lifted off the paper by a soft shadow. */
-.v-sheet { background: var(--card); border-radius: 24px; padding: 20px; box-shadow: var(--shadow); }
-.v-eyebrow { display: flex; justify-content: space-between; gap: 12px; font: 400 11.5px var(--mono); letter-spacing: .03em; color: var(--ink-3); }
+/* The soft panel that sums a page up, barely lighter than the paper. */
+.v-sheet { background: var(--card); border-radius: var(--r-md); padding: 20px; box-shadow: var(--shadow); }
+.v-eyebrow { display: flex; justify-content: space-between; gap: 12px; font: 400 13px var(--sans); color: var(--ink-3); }
 
 /* A section's title over its card, with a count on the right. */
 .v-cap { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 0 6px 8px; }
-.v-cap h2 { margin: 0; font: 500 17px/1.2 var(--display); letter-spacing: -0.01em; }
+.v-cap h2 { margin: 0; font: 500 17px/1.2 var(--display); letter-spacing: -0.02em; }
 
 /* A segmented control: the white pill slides under the chosen segment (JS sets --seg-n and --seg-at on .v-seg). */
 .v-seg { position: relative; display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; padding: 4px; border-radius: 999px; background: var(--panel); }
@@ -270,7 +272,7 @@ svg.i {
   transition: color 150ms var(--ease-out), transform 140ms var(--ease-out); }
 .v-seg button:active { transform: scale(0.97); }
 .v-seg button[aria-selected="true"] { color: var(--ink); }
-.v-seg .badge { min-width: 18px; padding: 1px 6px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font: 500 11px var(--mono); }
+.v-seg .badge { min-width: 18px; padding: 1px 6px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font: 500 11px var(--sans); }
 
 /* The round tick: its mark draws itself (pathLength="1" on the path) and the circle fills with the accent. */
 .v-tick { position: relative; flex: none; width: 28px; height: 28px; padding: 0; border-radius: 50%; display: grid; place-items: center;

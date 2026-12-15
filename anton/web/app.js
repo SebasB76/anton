@@ -4,7 +4,7 @@
 // this same server, and Anton tells the group. k "page": a page Anton built for the group (calendar, list, checklist,
 // quiz, table, text, people).
 
-const COLORS = ["#346BF1", "#FFD84D", "#FF9F7A", "#FF8FB8", "#B79CFF", "#7FC4FF", "#9BE38A", "#D9D3CA"];
+const COLORS = ["#346BF1", "#CDB98A", "#D4A28C", "#C99AAE", "#B5A8D6", "#9FB4CC", "#9CBFA6", "#D9D3CA"];
 const app = document.getElementById("app");
 
 async function decode(payload) {
@@ -20,6 +20,7 @@ function el(tag, attrs = {}, ...kids) {
     if (k === "class") node.className = v;
     else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
     else if (k === "bg") node.style.background = v;  // CSSOM: the CSP blocks style attributes
+    else if (k === "w") node.style.width = v;
     else if (v !== false && v != null) node.setAttribute(k, v === true ? "" : v);
   }
   for (const kid of kids.flat()) if (kid != null && kid !== false) node.append(kid.nodeType ? kid : String(kid));
@@ -83,13 +84,19 @@ function section(s) {
   if (s.type === "calendar") body = calendar(items);
   else if (s.type === "quiz") body = quiz(items);
   else if (s.type === "checklist") {
-    body = el("ul", { class: "rows" }, items.map((it) => el("li", {},
+    const done = items.filter((it) => it.done).length;
+    const tally = items.length ? el("div", { class: "tally" },
+      el("div", { class: "bar" }, el("i", { w: `${(100 * done) / items.length}%` })), el("span", {}, `${done} de ${items.length}`)) : null;
+    body = [tally, el("ul", { class: "rows" }, items.map((it) => el("li", {},
       el("span", { class: `dot${it.done ? " on" : ""}`, "aria-hidden": "true" }),
-      el("div", { class: "x" }, el("div", {}, it.text || ""), it.who ? el("div", { class: "d" }, it.who) : null))));
+      el("div", { class: "x" }, el("div", {}, it.text || ""), it.who ? el("div", { class: "d" }, it.who) : null))))];
   } else if (s.type === "table") {
     const cols = s.columns || [], rows = s.rows || [];
-    body = el("div", { class: "tbl" }, el("table", {}, el("thead", {}, el("tr", {}, cols.map((c) => el("th", {}, c)))),
-      el("tbody", {}, rows.map((r) => el("tr", {}, (r || []).map((c) => el("td", {}, c)))))));
+    const numeric = cols.map((_, i) => rows.some((r) => String(r?.[i] ?? "").trim())
+      && rows.every((r) => /^[\s$€%+\-.,:\d]*$/.test(String(r?.[i] ?? ""))));
+    const cell = (tag, c, i) => el(tag, numeric[i] ? { class: "n" } : {}, c);
+    body = el("div", { class: "tbl" }, el("table", {}, el("thead", {}, el("tr", {}, cols.map((c, i) => cell("th", c, i)))),
+      el("tbody", {}, rows.map((r) => el("tr", {}, (r || []).map((c, i) => cell("td", c, i)))))));
   } else if (s.type === "text") {
     body = el("p", { class: "intro" }, s.text || "");
   } else {
