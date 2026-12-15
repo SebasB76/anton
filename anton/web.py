@@ -203,8 +203,9 @@ def status() -> dict:
                            "history": data.get("history"), "left": bool(data.get("left_at"))})
         turns = conn.execute("SELECT COUNT(*) n FROM turns").fetchone()["n"]
     logs = {}
-    for name in ("errors.log", "agent.log"):
-        file = settings.home() / "logs" / name
+    files = {name: settings.home() / "logs" / name for name in ("errors.log", "agent.log")}
+    files["bridge.log"] = settings.whatsapp_session().parent / "bridge.log"
+    for name, file in files.items():
         if file.exists():
             logs[name] = file.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
     home = settings.home() / "anton" / "home.json"

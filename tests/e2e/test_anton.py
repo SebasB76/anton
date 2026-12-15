@@ -356,6 +356,23 @@ def test_anton(tmp_path):
         mine = text_of(say(LEO, LEO, "qué tengo?", "Leo"))
         assert "Curso de prueba" in mine, fail(f"su chat privado junta sus grupos: {mine}")
 
+        forwarded = w.home / "cache" / "documents" / f"doc_{uuid.uuid4().hex[:12]}_WhatsApp_Chat_-_Curso_de_prueba.zip"
+        with zipfile.ZipFile(forwarded, "w") as zf:
+            zf.writestr("_chat.txt", EXPORTED_CHAT)
+        mark = len(wa.sent)
+        wa.document(LEO, LEO, forwarded, name="Leo")
+        thanks = wa.wait_for(lambda b: b.sent_to(LEO, mark), 30)
+        assert thanks and "«Curso de prueba»" in thanks[0]["message"], fail(f"el chat exportado por privado: {thanks}")
+        read = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Esto entendí" in m["message"]], 180)
+        assert read, fail("el chat exportado por privado se lee en su grupo")
+
+        stranger = w.home / "cache" / "documents" / f"doc_{uuid.uuid4().hex[:12]}_Chat de WhatsApp con Fútbol.zip"
+        stranger.write_bytes(forwarded.read_bytes())
+        mark = len(wa.sent)
+        wa.document(LEO, LEO, stranger, name="Leo")
+        refused = wa.wait_for(lambda b: b.sent_to(LEO, mark), 30)
+        assert refused and "no estoy en ese grupo" in refused[0]["message"], fail(f"chat de otro grupo: {refused}")
+
         say(PASEO, MARTA, "@anton hola", "Marta", group=True)
         mark = len(wa.sent)
         say(GROUP, MARTA, "@anton avísale al grupo del paseo que la reunión es el viernes", "Marta", group=True)
