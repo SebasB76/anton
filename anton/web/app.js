@@ -37,6 +37,10 @@ function accent(hex) {
   root.setProperty("--on-accent", lum > 0.55 ? "#000" : "#fff");
 }
 
+function show(...kids) {
+  app.replaceChildren(...kids.filter(Boolean));
+}
+
 function head(title, group, icon) {
   return el("header", { class: "head" },
     el("div", { class: "isq", "aria-hidden": "true" }, icon),
@@ -109,7 +113,7 @@ function section(s) {
 
 function page(d) {
   document.title = d.t || "Anton";
-  app.replaceChildren(head(d.t || "", d.g, "✦"),
+  show(head(d.t || "", d.g, "✦"),
     d.i ? el("section", { class: "card" }, el("p", { class: "intro" }, d.i)) : null,
     ...(d.s || []).map(section));
 }
@@ -159,7 +163,7 @@ function config(d) {
       save.disabled = false; err.textContent = "No se pudo guardar. Revisa tu conexión e inténtalo otra vez."; err.hidden = false;
     }
   } }, "Guardar");
-  app.replaceChildren(head("Mis cargos", d.g, "⚙"),
+  show(head("Mis cargos", d.g, "⚙"),
     d.brain ? el("section", { class: "card sec" }, el("h2", {}, "Lo que entendí del grupo"), el("p", { class: "brain" }, d.brain)) : null,
     el("section", { class: "card sec" }, el("h2", {}, "De qué me encargo"), list,
       el("div", { class: "add" }, input, el("button", { class: "btn btn-quiet", type: "button", onclick: addRole }, "Agregar"))),
