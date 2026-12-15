@@ -1,7 +1,7 @@
 /* A group's pages (anton/web.py): its config page and the pages Anton builds for it, in the group's own color. */
 .chip { display: inline-block; padding: 3px 9px; border-radius: 999px; background: var(--strip); color: var(--ink-2);
-  font: 500 12px var(--mono); }
-.sec h2 { margin: 0 0 12px; font: 500 20px/1.1 var(--display); letter-spacing: -0.03em; }
+  font: 500 12px var(--sans); }
+.sec h2 { margin: 0 0 12px; font: 500 20px/1.1 var(--display); letter-spacing: -0.025em; }
 .sec .intro, .brain { white-space: pre-wrap; color: var(--ink-2); font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
 .rows { list-style: none; margin: 0; padding: 0; }
 .rows li { padding: 11px 0; display: flex; gap: 12px; align-items: flex-start; overflow-wrap: anywhere; }
@@ -10,7 +10,7 @@
 .rows .d { margin-top: 2px; font-size: 14px; color: var(--ink-3); white-space: pre-wrap; }
 .date { flex: none; width: 52px; text-align: center; border-radius: var(--r-sm); background: var(--strip); padding: 6px 0; }
 .date b { display: block; font: 500 20px/1 var(--display); }
-.date span { font: 500 11px var(--mono); color: var(--ink-3); text-transform: uppercase; }
+.date span { font: 500 12px var(--sans); color: var(--ink-3); }
 .date.past { opacity: .5; }
 .date.today { background: var(--accent); color: var(--on-accent); }
 .date.today span { color: inherit; }
@@ -19,7 +19,12 @@
 .tbl { width: 100%; overflow-x: auto; }
 .tbl table { border-collapse: collapse; font-size: 14px; min-width: 100%; }
 .tbl th, .tbl td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
-.tbl th { font: 500 12px var(--mono); color: var(--ink-3); text-transform: uppercase; }
+.tbl th { font: 500 13px var(--sans); color: var(--ink-3); }
+.tbl .n { text-align: right; white-space: nowrap; }
+.tally { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.tally .bar { flex: 1; height: 10px; border-radius: 999px; background: var(--strip); overflow: hidden; }
+.tally .bar i { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.tally span { font-size: 14px; color: var(--ink-2); white-space: nowrap; }
 .q + .q { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line-soft); }
 .q p { font-weight: 500; margin-bottom: 10px; overflow-wrap: anywhere; }
 .opt { display: block; width: 100%; text-align: left; margin-top: 8px; padding: 12px 14px; border: 0; border-radius: var(--r-sm);
