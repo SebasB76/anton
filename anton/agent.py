@@ -19,8 +19,10 @@ log = logging.getLogger("anton")
 
 SCOPE = "orchestration:read orchestration:operate"
 ACTIVE = {"queued", "preparing", "starting", "running", "waiting"}
-CLOSING = ("\n\nCuando termines, cierra con un resumen corto en español, para leerlo en WhatsApp, con los enlaces a lo "
-           "que hiciste (página, PR, repositorio o archivo).")
+CLOSING = ("\n\nQuien pidió esto solo ve WhatsApp, nunca esta máquina: entrega todo en enlaces públicos que se abran "
+           "desde el teléfono. Una página o un MVP, publícalo (por ejemplo con here.now); código o un repositorio, "
+           "súbelo a GitHub y da el enlace del PR o del repositorio. Nunca entregues una ruta local. Cuando termines, "
+           "cierra con un resumen corto en español, para leerlo en WhatsApp, con esos enlaces.")
 
 
 class AgentError(group.GroupError):
