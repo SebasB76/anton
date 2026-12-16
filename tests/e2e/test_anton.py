@@ -524,7 +524,7 @@ def test_anton(tmp_path):
         (thread, state), = t3.threads.items()
         brief = state["items"][0]["text"]
         launch = next(a for n, a in t3.calls if n == "t3_thread_launch")
-        assert "viernes 18" in brief and "resumen corto en español" in brief and launch["projectId"] == "p-paseo", launch
+        assert "viernes 18" in brief and "resumen corto en español" in brief and "Nunca entregues una ruta local" in brief and launch["projectId"] == "p-paseo", launch
 
         mark = len(wa.sent)
         t3.ask(thread, "¿De qué color la quieres?")
