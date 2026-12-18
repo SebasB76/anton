@@ -89,6 +89,10 @@ One Hermes home serves everything (no profiles), with one conversation per group
    approves Anton once; after that «@anton lanza un hilo para…» runs in that T3 Code. Anyone else links theirs from
    WhatsApp («@anton vincula mi agente <address>»).
 
+6. Watches set by the captain without a WhatsApp message: `POST /admin/watch {"chat": "<group name>" or "captain",
+   "account": "@thsottiaux", "about": "cuando anuncie un reset de los límites de Codex"}` with the admin key. The
+   notices go to that group or to the captain's private chat.
+
 ### On a volume another bot used
 
 Anton can take over an existing Hermes volume to keep its linked number (e.g. the old Vinci/Comadre app). On the

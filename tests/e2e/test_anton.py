@@ -604,6 +604,23 @@ def test_anton(tmp_path):
             left = conn.execute("SELECT COUNT(*) FROM watches").fetchone()[0]
         assert "Dejé de vigilar" in stopped and not left, fail(f"dejar de vigilar: {stopped}")
 
+        admin_watch = f"http://127.0.0.1:{w.port}/admin/watch"
+        reset = {"account": "@codexlead", "about": "cuando anuncie un reset de los límites de Codex"}
+        assert _http("POST", admin_watch, {"chat": "captain", **reset})[0] == 404
+        status, nobody = _http("POST", admin_watch, {"chat": "Curso de Prueba", **reset}, key=ADMIN_KEY)
+        assert status == 400 and "Curso de prueba" in nobody["error"], nobody
+        status, early = _http("POST", admin_watch, {"chat": "captain", **reset}, key=ADMIN_KEY)
+        assert status == 400 and "por privado" in early["error"], early
+        say(CAPTAIN, CAPTAIN, "hola", "Capi")
+        for chat, target in (("captain", CAPTAIN), ("Curso de prueba", GROUP)):
+            status, added = _http("POST", admin_watch, {"chat": chat, **reset}, key=ADMIN_KEY)
+            assert status == 200 and added["chat"] == target and added["x_responde"], added
+        mark = len(wa.sent)
+        x.post("codexlead", 2004, "Global reset tomorrow around 4pm PST")
+        for target in (CAPTAIN, GROUP):
+            ring = wa.wait_for(lambda b: [m for m in b.sent_to(target, mark) if "reset" in m["message"]], 60)
+            assert ring and "status/2004" in ring[0]["message"], fail(f"aviso puesto por el admin en {target}: {ring}")
+
         assert _http("GET", f"http://127.0.0.1:{w.port}/admin/status")[0] == 404
         status, state = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)
         assert status == 200 and state["paired"] and any(g["name"] == "Curso de prueba" for g in state["groups"]), state
