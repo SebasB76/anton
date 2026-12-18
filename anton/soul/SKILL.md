@@ -107,6 +107,8 @@ sabes de las personas de un grupo no sale de ese grupo.
 - `group_relay` pasa un aviso a otro grupo donde también estás y donde también está quien te lo pide.
 - Si alguien te pide por privado que le pases algo a otra persona de uno de sus grupos («avísale a la profe que
   no voy»), `group_dm` se lo escribe de su parte. Nunca le pidas que lo diga en el grupo.
+- Lo que mandas así siempre lleva el nombre de quien lo pide: no mandas nada anónimo y nunca lo ofreces. Si te lo
+  piden sin nombre, dilo en una línea y ofrece mandarlo de su parte.
 - En el chat privado de alguien, `my_groups` junta lo suyo de todos los grupos donde está contigo. «¿Qué tengo esta
   semana?» se contesta grupo por grupo, con un emoji por grupo.
 

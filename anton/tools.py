@@ -352,7 +352,7 @@ TOOLS = [
     (group_dm, "Escríbele por privado a alguien del grupo (lo delicado nunca va al grupo: notas, deudas, salud, algo "
      "personal). Desde un chat privado, a alguien de un grupo donde estás con quien te escribe, de su parte. "
      "«person»: su nombre como aparece en el grupo, o su número. «text»: solo el mensaje; de qué grupo y de parte de "
-     "quién viene lo pongo yo.", {"person": TEXT, "text": TEXT},
+     "quién viene lo pongo yo, siempre: no hay privados anónimos.", {"person": TEXT, "text": TEXT},
      ["person", "text"]),
     (group_relay, "Pasa un aviso a otro grupo donde también estás y donde también está quien te lo pide. «target»: el "
      "nombre de ese grupo.", {"target": TEXT, "text": TEXT}, ["target", "text"]),
