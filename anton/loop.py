@@ -8,7 +8,7 @@ import logging
 import threading
 import time
 
-from . import agent, bridge, group, settings, store
+from . import agent, bridge, group, settings, store, watch
 
 log = logging.getLogger("anton")
 TICK = 2
@@ -18,6 +18,7 @@ ROUNDS_EVERY = 30
 def start(ctx) -> None:
     threading.Thread(target=_run, args=(ctx,), name="anton-loop", daemon=True).start()
     agent.start()
+    watch.start()
 
 
 def _run(ctx) -> None:

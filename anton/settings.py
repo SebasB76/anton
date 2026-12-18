@@ -65,6 +65,10 @@ def agent_callback() -> str:
     return os.environ.get("ANTON_AGENT_CALLBACK") or f"{public_url()}/agent/callback"
 
 
+def x_api(default: str) -> str:
+    return (os.environ.get("ANTON_X_API") or default).rstrip("/")
+
+
 def seconds(name: str, default: float) -> timedelta:
     # Only the E2E shortens these: a round after 10 quiet minutes cannot wait in a test.
     return timedelta(seconds=float(os.environ.get(name) or default))

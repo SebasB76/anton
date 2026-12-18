@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 import pytest
 import yaml
 
-from tests.e2e.fakes import FakeT3, FakeWhatsApp, ScriptedLLM
+from tests.e2e.fakes import FakeT3, FakeWhatsApp, FakeX, ScriptedLLM
 from tests.e2e.hermes_harness import bundled_locales, find_hermes
 
 REPO = Path(__file__).resolve().parents[2]
@@ -138,6 +138,20 @@ class Script:
             if not called:
                 return _call("group_remind", text="Traer la cuota del paseo", at=[self.next_minute])
             return {"content": _json(results[-1]).get("message") or _json(results[-1]).get("error")}
+        if "[Sistema: @codexlead publicó en X" in said:
+            posts = said.split("\n\nEn este chat")[0]
+            hit = next((line for line in posts.splitlines() if "reset" in line.lower()), "")
+            return {"content": f"🔔 Reset de Codex: {hit}" if hit else "[SILENT]"}
+        if "avísame cuando" in said or "qué cuentas vigilas" in said or "deja de vigilar" in said:
+            if not called:
+                if "qué cuentas" in said:
+                    return _call("x_watch", action="list")
+                if "deja de vigilar" in said:
+                    return _call("x_watch", action="remove", watch_id=1)
+                return _call("x_watch", account="https://x.com/codexlead",
+                             about="cuando anuncie un reset de los límites de Codex")
+            done = _json(results[-1])
+            return {"content": done.get("error") or done.get("message") or json.dumps(done, ensure_ascii=False)}
         if "desvincula mi agente" in said:
             if not called:
                 return _call("agent_link", action="unlink")
@@ -234,14 +248,15 @@ def world(tmp_path: Path, linked: bool = True):
     else:
         (session / "creds.json").write_text(json.dumps({"registered": False}))
     port = _free_port()
-    with FakeWhatsApp(stand_in / "bridge.js") as wa, ScriptedLLM(Script()) as llm, FakeT3() as t3:
+    with FakeWhatsApp(stand_in / "bridge.js") as wa, ScriptedLLM(Script()) as llm, FakeT3() as t3, FakeX() as x:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HERMES_", "ANTON_", "XDG_", "PYTEST_"))}
         env.update({"HOME": str(home), "HERMES_HOME": str(hermes_home), "PYTHONPATH": str(REPO),
                     "ANTON_CAPTAIN": CAPTAIN.split("@")[0], "ANTON_PUBLIC_URL": PUBLIC, "ANTON_PORT": str(port),
                     "ANTON_BRIDGE": wa.base, "ANTON_BRIDGE_PORT": wa.base.rsplit(":", 1)[1],
                     "ANTON_BRIDGE_SCRIPT": str(stand_in / "bridge.js"), "ANTON_ADMIN_KEY_SHA256": hashlib.sha256(ADMIN_KEY.encode()).hexdigest(),
                     "ANTON_ROUND_QUIET": "3", "ANTON_ROUND_EVERY": "1", "ANTON_PROVIDER": "fakellm",
-                    "ANTON_MODEL": "fake", "ANTON_AGENT_POLL": "1",
+                    "ANTON_MODEL": "fake", "ANTON_AGENT_POLL": "1", "ANTON_X_API": x.base, "ANTON_X_POLL": "1",
+                    "ANTON_X_DOWN": "3",
                     "ANTON_BAILEYS_DIR": str(REPO / "tests" / "e2e" / "fake_baileys"),
                     "HERMES_STATE_DB_GUARD_BYPASS": "1",
                     "HERMES_LOCAL_STT_COMMAND": f"{sys.executable} {REPO / 'tests' / 'e2e' / 'fake_stt.py'} {{output_dir}}"})
@@ -268,7 +283,7 @@ def world(tmp_path: Path, linked: bool = True):
             pass
         w = W()
         w.wa, w.llm, w.home, w.port, w.db = wa, llm, hermes_home, port, hermes_home / "anton" / "anton.db"
-        w.t3 = t3
+        w.t3, w.x = t3, x
         w.log = tmp_path / "gateway.log"
 
         def fail(message: str) -> str:
@@ -548,6 +563,46 @@ def test_anton(tmp_path):
             left = conn.execute("SELECT COUNT(*) FROM agents WHERE token <> ''").fetchone()[0]
         assert "Desvinculado" in unlinked and t3.revoked == [FakeT3.TOKEN] and not left, fail(f"desvincular: {unlinked}")
         assert FakeT3.TOKEN not in w.log.read_text(errors="replace")
+
+        x = w.x
+        x.post("codexlead", 2000, "Global reset tomorrow around 4pm PST. We're so back")
+        watching = text_of(say(LEO, LEO, "avísame cuando https://x.com/codexlead anuncie un reset de Codex", "Leo"))
+        assert "Vigilando" in watching, fail(f"vigilar una cuenta de X: {watching}")
+        mark, reads = len(wa.sent), len(x.reads)
+        assert wa.wait_for(lambda _: len(x.reads) >= reads + 2, 30), fail("Anton no lee la cuenta")
+        time.sleep(3)
+        assert not wa.sent_to(LEO, mark), f"un post de antes de vigilar no avisa: {wa.sent_to(LEO, mark)}"
+        asked = len(llm.requests)
+        x.post("codexlead", 2001, "So many tokens, such little time")
+        x.post("codexlead", 2002, "@someone reset? no idea", reply_to="someone")
+        assert wa.wait_for(lambda _: any("So many tokens" in json.dumps(r, ensure_ascii=False)
+                                         for r in llm.requests[asked:]), 60), fail("el post nuevo llega al modelo")
+        time.sleep(4)
+        assert not wa.sent_to(LEO, mark), f"un post que no es un reset no avisa: {wa.sent_to(LEO, mark)}"
+        assert not any("no idea" in json.dumps(r, ensure_ascii=False) for r in llm.requests[asked:]), \
+            "una respuesta a otra cuenta no llega al modelo"
+        x.down = {"fx"}
+        reads = len(x.reads)
+        x.post("codexlead", 2003, "Reset lands by 8pm PST. Enjoy.")
+        ring = wa.wait_for(lambda b: b.sent_to(LEO, mark), 60)
+        assert ring and "Reset lands by 8pm PST" in ring[0]["message"] and "x.com/codexlead/status/2003" in \
+            ring[0]["message"] and "Global reset" not in ring[0]["message"], fail(f"el aviso del reset: {ring}")
+        assert "vx" in x.reads[reads:], "con FxTwitter caído lee vxTwitter"
+        time.sleep(3)
+        assert len(wa.sent_to(LEO, mark)) == 1, "el aviso llega una sola vez"
+        mark = len(wa.sent)
+        x.down = {"fx", "vx"}
+        down = wa.wait_for(lambda b: b.sent_to(LEO, mark), 30)
+        assert down and "No puedo leer a @codexlead" in down[0]["message"], fail(f"X caído: {down}")
+        x.down = set()
+        back = wa.wait_for(lambda b: [m for m in b.sent_to(LEO, mark) if "Volví a leer" in m["message"]], 30)
+        assert back and len(wa.sent_to(LEO, mark)) == 2, fail(f"X de vuelta, un aviso por caída: {wa.sent_to(LEO, mark)}")
+        listed = text_of(say(LEO, LEO, "qué cuentas vigilas?", "Leo"))
+        assert "@codexlead" in listed and "reset" in listed, fail(f"lista de cuentas: {listed}")
+        stopped = text_of(say(LEO, LEO, "deja de vigilar a codexlead", "Leo"))
+        with sqlite3.connect(w.db) as conn:
+            left = conn.execute("SELECT COUNT(*) FROM watches").fetchone()[0]
+        assert "Dejé de vigilar" in stopped and not left, fail(f"dejar de vigilar: {stopped}")
 
         assert _http("GET", f"http://127.0.0.1:{w.port}/admin/status")[0] == 404
         status, state = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)
