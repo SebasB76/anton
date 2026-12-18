@@ -5,7 +5,8 @@
 - /agent/callback: where a person's T3 Code sends them back after they approve Anton (agent.py).
 - /health for Docker.
 - /admin/* for the captain's agent, with the admin key as a Bearer token (ANTON_ADMIN_KEY_SHA256 holds its hash): pairing the WhatsApp number with a code
-  typed on the phone, the number's WhatsApp name and photo (anton/avatar.jpg), and Anton's state with the end of its logs.
+  typed on the phone, the number's WhatsApp name and photo (anton/avatar.jpg), the X accounts a group or the captain
+  has watched, and Anton's state with the end of its logs.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html import escape
 from urllib.parse import parse_qs, urlsplit
 
-from . import agent, bridge, group, settings, store
+from . import agent, bridge, group, settings, store, watch
 from .setup import write_config, write_env
 
 log = logging.getLogger("anton")
@@ -143,6 +144,15 @@ class Handler(BaseHTTPRequestHandler):
             except agent.AgentError as exc:
                 return self._json(400, {"error": str(exc)})
             return self._json(200, {"url": url})
+        if path == "/admin/watch" and self._admin():
+            body = self._body()
+            try:
+                chat = admin_chat(str(body.get("chat") or ""))
+                done = watch.add(chat, "el capitán", str(body.get("account") or ""), str(body.get("about") or ""),
+                                 settings.now())
+            except group.GroupError as exc:
+                return self._json(400, {"error": str(exc)})
+            return self._json(200, {"chat": chat, **done})
         if path == "/admin/profile" and self._admin():
             name = str(self._body().get("name") or "Anton")
             try:
@@ -151,6 +161,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(502, {"error": str(exc)})
             return self._json(200, {"ok": True, "name": name})
         return self._json(404, {"error": "no existe"})
+
+
+def admin_chat(name: str) -> str:
+    with store.connect() as conn:
+        if name == "captain":
+            own = set(store.aliases([settings.captain()]))
+            chats = [r["chat"] for r in conn.execute("SELECT chat FROM sessions") if not r["chat"].endswith("@g.us")
+                     and store.bare(r["chat"]) in own]
+            if not chats:
+                raise group.GroupError("el capitán todavía no le ha escrito a Anton por privado.")
+            return chats[0]
+        rows = [(r["chat"], json.loads(r["data"])) for r in conn.execute("SELECT chat, data FROM groups")]
+    found = [chat for chat, data in rows if data.get("name") == name and not data.get("left_at")]
+    if len(found) != 1:
+        names = sorted({str(d.get("name")) for _, d in rows if not d.get("left_at")})
+        raise group.GroupError(f"{'varios grupos' if found else 'ningún grupo'} se llama «{name}». «chat» es "
+                               f"«captain» o uno de: {', '.join(names)}.")
+    return found[0]
 
 
 def paired() -> bool:
