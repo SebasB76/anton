@@ -22,6 +22,9 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   answered, or stays silent.
 - **Across groups.** «@anton avísale al grupo del paseo…» passes a notice on. A private chat with Anton gathers
   everything from your groups.
+- **Watches X accounts.** «@anton avísame cuando @thsottiaux anuncie un reset de Codex» makes Anton read that
+  account's posts every minute (FxTwitter's public API, or vxTwitter's when FxTwitter is down: free, no X login) and
+  post in that chat only the ones about what was asked, with the time moved to local time.
 - **Learns.** What it can't do yet, it builds in the background while it keeps answering. Skills are shared across
   groups; facts about people stay in their group.
 - **Launches threads in your own coding agent.** Anyone links their T3 Code («@anton vincula mi agente
@@ -47,6 +50,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Turns back into a conversation, rounds, reminders | `anton/loop.py` |
 | Pages (`/g/`), their saves, the T3 Code sign-in callback, `/health`, admin API (`/admin/*`) | `anton/web.py`, `anton/web/` |
 | Each person's T3 Code: OAuth link, MCP calls, threads watched until they finish | `anton/agent.py` |
+| X accounts a chat watches: their new posts (FxTwitter, else vxTwitter) come back as a turn | `anton/watch.py` |
 | Bridge patch: url buttons, group events, shared history, group metadata, pairing | `anton/bridge/` |
 | Personality and skill (Spanish, what users read) | `anton/soul/` |
 | Hermes home setup, on every boot | `anton/setup.py`, `deploy/` |

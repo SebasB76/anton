@@ -8,7 +8,7 @@ import logging
 import re
 from datetime import datetime, timedelta
 
-from . import agent, bridge, settings
+from . import agent, bridge, settings, watch
 from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, clean_sections, config_page,
                     describe, line, mine, open_box, page_url, send_poll)
 from .store import admins, aliases, connect, groups_of, human, is_admin, iso, jid, load, name_of, note_sent, plain, save
@@ -303,6 +303,20 @@ def agent_thread(args: dict, t: Turn) -> dict:
                         bool(args.get("follow_up")))
 
 
+def x_watch(args: dict, t: Turn) -> dict:
+    if not t.chat:
+        raise GroupError("no sé en qué chat estoy.")
+    if args.get("action") == "remove":
+        done = watch.remove(t.chat, int(args.get("watch_id") or 0))
+        return {**done, "message": "Dejé de vigilar esa cuenta. Dilo en una línea."}
+    if args.get("action") == "list":
+        return watch.listed(t.chat)
+    done = watch.add(t.chat, t.name, str(args.get("account") or ""), str(args.get("about") or ""), t.now)
+    return {**done, "message": "Vigilando: reviso sus posts cada minuto y aviso aquí cuando publique eso. Dilo en una "
+                               "línea." if done["x_responde"] else "Quedó guardado, pero X no responde ahora mismo: "
+                               "empiezo a vigilar apenas responda. Dilo en una línea."}
+
+
 TEXT = {"type": "string"}
 TOOLS = [
     (group_history, "Lee el historial de este grupo (el chat exportado o compartido, y todo lo que se dijo desde que "
@@ -360,6 +374,12 @@ TOOLS = [
      "nombra; sin él, el hilo trabaja en una carpeta nueva. follow_up true manda «request» a su último hilo (una "
      "respuesta a lo que preguntó, o algo más que hacer). Cuando el hilo termina, su resultado llega solo a este chat.",
      {"request": TEXT, "project": TEXT, "follow_up": {"type": "boolean"}}, ["request"]),
+    (x_watch, "Vigila una cuenta de X (Twitter) y avisa en este chat cuando publique algo sobre lo que te pidieron: "
+     "cada post nuevo te llega como un turno y tú decides si es eso. «account»: su @ o el enlace de su perfil. "
+     "«about»: de qué avisar, con las palabras de quien lo pide (por ejemplo «cuando anuncie un reset de los límites "
+     "de Codex»). action list muestra lo que vigilas aquí; remove con «watch_id» deja de vigilar.",
+     {"action": {"type": "string", "enum": ["add", "list", "remove"]}, "account": TEXT, "about": TEXT,
+      "watch_id": {"type": "integer"}}, []),
 ]
 
 

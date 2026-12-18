@@ -9,6 +9,9 @@ ScriptedLLM stands in for the model's OpenAI-compatible API: a script reads each
 tool calls, streamed or not, as the request asks.
 
 FakeT3 stands in for a person's T3 Code reached over T3 Connect (OAuth and its MCP endpoint).
+
+FakeX stands in for the two free readers of X: FxTwitter (GET /2/profile/<handle>/statuses) and vxTwitter
+(GET /<handle>?with_tweets=true, any letter case). `down` holds the ones that fail.
 """
 
 from __future__ import annotations
@@ -362,3 +365,37 @@ class _T3Handler(_Quiet):
 
 
 _T3_IDS = itertools.count(1)
+
+
+class FakeX(_Server):
+    def __init__(self):
+        super().__init__(_XHandler)
+        self.accounts: dict[str, list[dict]] = {}
+        self.down: set[str] = set()
+        self.reads: list[str] = []
+
+    def post(self, handle: str, post_id: int, text: str, reply_to: str = "") -> None:
+        self.accounts.setdefault(handle, []).insert(0, {"id": str(post_id), "text": text, "at": int(time.time()),
+                                                        "reply_to": reply_to})
+
+
+class _XHandler(_Quiet):
+    def do_GET(self):
+        x: FakeX = self.server.owner
+        url = urlsplit(self.path)
+        parts = url.path.strip("/").split("/")
+        source = "fx" if parts[0] == "2" else "vx"
+        x.reads.append(source)
+        handle = (parts[2] if source == "fx" and len(parts) == 4 else parts[0]).lower()
+        if source in x.down or handle not in x.accounts:
+            return self._json(404, {"code": 404, "message": "User not found"})
+        found = x.accounts[handle][:20]
+        if source == "fx":
+            return self._json(200, {"code": 200, "cursor": {}, "results": [
+                {"id": p["id"], "text": p["text"], "url": f"https://x.com/{handle}/status/{p['id']}",
+                 "created_timestamp": p["at"], "author": {"screen_name": handle}, "quote": None,
+                 "replying_to": {"screen_name": p["reply_to"]} if p["reply_to"] else None} for p in found]})
+        return self._json(200, {"screen_name": handle, "latest_tweets": [
+            {"tweetID": p["id"], "text": p["text"], "tweetURL": f"https://twitter.com/{handle}/status/{p['id']}",
+             "date_epoch": p["at"], "user_screen_name": handle, "retweetURL": None,
+             "replyingTo": p["reply_to"] or None} for p in found]})
