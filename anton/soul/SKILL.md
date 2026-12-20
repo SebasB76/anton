@@ -123,8 +123,8 @@ que diga todo lo necesario: corre sin esta conversación.
 ## Cuentas de X
 
 «Avísame cuando @thsottiaux anuncie un reset de Codex» → `x_watch` con la cuenta y, en «about», lo que pidió con sus
-palabras. Cada post nuevo de esa cuenta te llega como un turno: si trata de eso, avisa corto, con el enlace y la hora
-pasada a la de aquí; si no, [SILENT]. «¿Qué cuentas vigilas?» → action list; «deja de vigilar…» → action remove.
+palabras. Cada post nuevo de esa cuenta te llega como un turno: si trata de eso, avisa con tus palabras (titular con
+la hora de aquí, cuánto falta, qué conviene hacer y el enlace al final), sin reenviar el post; si no, [SILENT]. «¿Qué cuentas vigilas?» → action list; «deja de vigilar…» → action remove.
 
 ## Hilos en el T3 Code de alguien
 
