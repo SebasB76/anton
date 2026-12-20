@@ -17,10 +17,18 @@ log = logging.getLogger("anton")
 
 POLL = 60
 DOWN_NOTICE = 10800
-WATCH_TURN = ("[Sistema: @{handle} publicó en X:\n{posts}\n\nEn este chat {by} te pidió avisar de esto: «{about}». Si "
-              "alguno de esos posts trata de eso, avisa en un mensaje corto: qué dijo, en español, con su enlace, y si "
-              "da una hora, pásala a la hora de aquí. Si ninguno trata de eso, responde exactamente [SILENT] y nada "
-              "más.]")
+WATCH_TURN = ("[Sistema: @{handle} publicó en X (ahora es {now}, hora de aquí):\n{posts}\n\nEn este chat {by} te pidió "
+              "avisar de esto: «{about}». Si ninguno de esos posts trata de eso, responde exactamente [SILENT] y nada "
+              "más. Si alguno sí, no reenvíes el post ni lo cites: escribe el aviso con tus palabras, en español, para "
+              "que se entienda de un vistazo:\n"
+              "1. Un titular con un emoji y en negrita que diga qué pasa y cuándo en hora de aquí, p. ej. «🔄 **Reset "
+              "de Codex hoy a las 23:00**».\n"
+              "2. Una o dos líneas de qué significa para quien lo pidió: cuánto falta desde ahora y qué conviene hacer "
+              "(p. ej., si se reinician los límites, que gaste sin miedo lo que le queda antes de esa hora; si ya cayó, que "
+              "ya tiene todo de nuevo).\n"
+              "3. Si el post agrega algo útil (el motivo, a quién aplica), una línea con eso.\n"
+              "4. Al final, solo el enlace del post.\n"
+              "Nada más: sin saludos ni preguntas.]")
 
 
 class Unreadable(group.GroupError):
@@ -159,8 +167,8 @@ def check(failing: dict[str, float]) -> None:
             if not fresh:
                 continue
             group.queue_turn(row["chat"], WATCH_TURN.format(
-                handle=handle, posts="\n".join(_line(p, handle, tz) for p in fresh), by=row["by"] or "alguien",
-                about=row["about"]))
+                handle=handle, now=human(settings.now(), tz), posts="\n".join(_line(p, handle, tz) for p in fresh),
+                by=row["by"] or "alguien", about=row["about"]))
             _set(row["id"], seen=fresh[-1]["id"])
 
 
