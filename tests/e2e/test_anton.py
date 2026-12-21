@@ -142,6 +142,8 @@ class Script:
             posts = said.split("\n\nEn este chat")[0]
             hit = next((line for line in posts.splitlines() if "reset" in line.lower()), "")
             return {"content": f"🔔 Reset de Codex: {hit}" if hit else "[SILENT]"}
+        if "Se acerca el reinicio semanal" in said:
+            return {"content": "⏳ **Aviso de límites**\n" + said.split(":\n", 1)[1].split("\n\nEscríbele")[0]}
         if "avísame cuando" in said or "qué cuentas vigilas" in said or "deja de vigilar" in said:
             if not called:
                 if "qué cuentas" in said:
@@ -256,7 +258,7 @@ def world(tmp_path: Path, linked: bool = True):
                     "ANTON_BRIDGE_SCRIPT": str(stand_in / "bridge.js"), "ANTON_ADMIN_KEY_SHA256": hashlib.sha256(ADMIN_KEY.encode()).hexdigest(),
                     "ANTON_ROUND_QUIET": "3", "ANTON_ROUND_EVERY": "1", "ANTON_PROVIDER": "fakellm",
                     "ANTON_MODEL": "fake", "ANTON_AGENT_POLL": "1", "ANTON_X_API": x.base, "ANTON_X_POLL": "1",
-                    "ANTON_X_DOWN": "3",
+                    "ANTON_X_DOWN": "3", "ANTON_QUOTA_EVERY": "1",
                     "ANTON_BAILEYS_DIR": str(REPO / "tests" / "e2e" / "fake_baileys"),
                     "HERMES_STATE_DB_GUARD_BYPASS": "1",
                     "HERMES_LOCAL_STT_COMMAND": f"{sys.executable} {REPO / 'tests' / 'e2e' / 'fake_stt.py'} {{output_dir}}"})
@@ -332,7 +334,9 @@ def test_anton(tmp_path):
     its minute; a round answers what nobody answered; a member links their own T3 Code (OAuth with PKCE, approved on a
     page Anton sends privately), launches a thread from the group, sees its question and its result come back to the
     group and answers it, while another member never reaches that T3 Code, and unlinking revokes it; Hermes' slash
-    commands are closed to the group; the admin API answers only its key."""
+    commands are closed to the group; the captain's laptops send his agents' weekly limits and he hears privately,
+    once per limit and day, what is left three days before a reset when it is at least half, and two days and one
+    day before always; the admin API answers only its key."""
     with world(tmp_path) as w:
         wa, say, fail, llm = w.wa, w.say, w.fail, w.llm
         wa.admins[GROUP] = {MARTA}
@@ -621,9 +625,47 @@ def test_anton(tmp_path):
             ring = wa.wait_for(lambda b: [m for m in b.sent_to(target, mark) if "reset" in m["message"]], 60)
             assert ring and "status/2004" in ring[0]["message"], fail(f"aviso puesto por el admin en {target}: {ring}")
 
+        usage, now = f"http://127.0.0.1:{w.port}/admin/usage", datetime.now(TZ)
+
+        def limit(agent: str, name: str, used: float, hours: float, read: float = 0) -> dict:
+            return {"agent": agent, "name": name, "used": used, "resets_at": (now + timedelta(hours=hours)).isoformat(),
+                    "read_at": (now - timedelta(hours=read)).isoformat()}
+        week = [limit("Claude", "Weekly", 0.23, 60), limit("Claude", "Fable Weekly", 0.05, 60),
+                limit("Codex", "Weekly", 0.9, 66), limit("Antigravity", "Weekly", 0.5, 150)]
+        assert _http("POST", usage, {"limits": week})[0] == 404
+        status, bad = _http("POST", usage, {"limits": [{"agent": "Claude", "used": 2}]}, key=ADMIN_KEY)
+        assert status == 400 and "límite incompleto" in bad["error"], bad
+        mark = len(wa.sent)
+        status, saved = _http("POST", usage, {"limits": week}, key=ADMIN_KEY)
+        assert status == 200 and len(saved["limites"]) == 4, saved
+        ring = wa.wait_for(lambda b: b.sent_to(CAPTAIN, mark), 30)
+        assert ring and "Claude, Weekly: le queda 77%" in ring[0]["message"] and "Fable Weekly: le queda 95%" in \
+            ring[0]["message"] and "Codex" not in ring[0]["message"] and "Antigravity" not in ring[0]["message"], \
+            fail(f"a 3 días solo avisa lo que tiene de sobra: {ring}")
+        older = _http("POST", usage, {"limits": [limit("Claude", "Weekly", 0.6, 60, read=1)]}, key=ADMIN_KEY)[1]
+        assert next(q for q in older["limites"] if q["name"] == "Weekly" and q["agent"] == "Claude")["left"] == 0.77, \
+            f"un dato más viejo no pisa al nuevo: {older}"
+        time.sleep(3)
+        assert len(wa.sent_to(CAPTAIN, mark)) == 1, "un aviso por límite y por día"
+        shift = w.home / "anton" / "clock-shift"
+        for hours, says, quiet in ((13, ["Claude, Weekly"], ["Codex"]), (43, ["Claude, Weekly", "Codex, Weekly: le "
+                                                                              "queda 10%"], ["Antigravity"])):
+            mark = len(wa.sent)
+            shift.write_text(str(hours * 3600))
+            ring = wa.wait_for(lambda b: b.sent_to(CAPTAIN, mark), 30)
+            assert ring and all(s in ring[0]["message"] for s in says) and not any(
+                q in ring[0]["message"] for q in quiet), fail(f"aviso con el reloj {hours} h adelante: {ring}")
+            time.sleep(3)
+            assert len(wa.sent_to(CAPTAIN, mark)) == 1, f"un solo aviso con el reloj {hours} h adelante"
+        shift.unlink()
+        fresh = _http("POST", usage, {"limits": [limit("Claude", "Weekly", 0.0, 7 * 24)]}, key=ADMIN_KEY)[1]
+        assert next(q for q in fresh["limites"] if q["name"] == "Weekly" and q["agent"] == "Claude")[
+            "warned_days_before"] is None, f"una semana nueva empieza sin avisos: {fresh}"
+
         assert _http("GET", f"http://127.0.0.1:{w.port}/admin/status")[0] == 404
         status, state = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)
         assert status == 200 and state["paired"] and any(g["name"] == "Curso de prueba" for g in state["groups"]), state
+        assert len(state["quotas"]) == 4, state["quotas"]
 
         wa.event(GROUP, MARTA, "anton_removed", "[anton removed]")
         assert wa.wait_for(lambda b: json.loads(sqlite3.connect(w.db).execute(

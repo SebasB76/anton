@@ -27,6 +27,10 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   post in that chat only the ones about what was asked, with the time moved to local time.
 - **Learns.** What it can't do yet, it builds in the background while it keeps answering. Skills are shared across
   groups; facts about people stay in their group.
+- **Tells the captain what is left of his coding agents' week.** His laptops send the weekly limits of Claude,
+  Codex and Gemini (`POST /admin/usage`). Before a limit resets, Anton tells him privately how much he still has, when
+  it resets in local time, and how to spend it so nothing goes unused: three days before when half or more is left,
+  and two days and one day before always.
 - **Launches threads in your own coding agent.** Anyone links their T3 Code («@anton vincula mi agente
   https://….t3coderelay.com»): Anton registers itself there with OAuth and sends that person, privately, a button to
   approve it. Then «@anton lanza un hilo para…» from any group or in private starts a T3 thread (Claude Code or Codex)
@@ -51,6 +55,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Pages (`/g/`), their saves, the T3 Code sign-in callback, `/health`, admin API (`/admin/*`) | `anton/web.py`, `anton/web/` |
 | Each person's T3 Code: OAuth link, MCP calls, threads watched until they finish | `anton/agent.py` |
 | X accounts a chat watches: their new posts (FxTwitter, else vxTwitter) come back as a turn | `anton/watch.py` |
+| The captain's agent limits: what his laptops send, and the notice before each weekly reset | `anton/quota.py` |
 | Bridge patch: url buttons, group events, shared history, group metadata, pairing | `anton/bridge/` |
 | Personality and skill (Spanish, what users read) | `anton/soul/` |
 | Hermes home setup, on every boot | `anton/setup.py`, `deploy/` |
@@ -92,6 +97,10 @@ One Hermes home serves everything (no profiles), with one conversation per group
 6. Watches set by the captain without a WhatsApp message: `POST /admin/watch {"chat": "<group name>" or "captain",
    "account": "@thsottiaux", "about": "cuando anuncie un reset de los límites de Codex"}` with the admin key. The
    notices go to that group or to the captain's private chat.
+
+7. The captain's agent limits: his laptops `POST /admin/usage {"limits": [{"agent": "Claude", "name": "Weekly",
+   "used": 0.23, "resets_at": "<ISO 8601>", "read_at": "<ISO 8601>"}]}` with the admin key (`used` from 0 to 1). The
+   newest reading of each limit wins; `GET /admin/status` shows them under `quotas`.
 
 ### On a volume another bot used
 
