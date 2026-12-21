@@ -6,7 +6,8 @@
 - /health for Docker.
 - /admin/* for the captain's agent, with the admin key as a Bearer token (ANTON_ADMIN_KEY_SHA256 holds its hash): pairing the WhatsApp number with a code
   typed on the phone, the number's WhatsApp name and photo (anton/avatar.jpg), the X accounts a group or the captain
-  has watched, and Anton's state with the end of its logs.
+  has watched, the weekly limits of the captain's coding agents his laptops send, and Anton's state with the end of
+  its logs.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html import escape
 from urllib.parse import parse_qs, urlsplit
 
-from . import agent, bridge, group, settings, store, watch
+from . import agent, bridge, group, quota, settings, store, watch
 from .setup import write_config, write_env
 
 log = logging.getLogger("anton")
@@ -153,6 +154,11 @@ class Handler(BaseHTTPRequestHandler):
             except group.GroupError as exc:
                 return self._json(400, {"error": str(exc)})
             return self._json(200, {"chat": chat, **done})
+        if path == "/admin/usage" and self._admin():
+            try:
+                return self._json(200, quota.save(self._body().get("limits"), settings.now()))
+            except group.GroupError as exc:
+                return self._json(400, {"error": str(exc)})
         if path == "/admin/profile" and self._admin():
             name = str(self._body().get("name") or "Anton")
             try:
@@ -164,14 +170,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def admin_chat(name: str) -> str:
+    if name == "captain":
+        return group.captain_chat()
     with store.connect() as conn:
-        if name == "captain":
-            own = set(store.aliases([settings.captain()]))
-            chats = [r["chat"] for r in conn.execute("SELECT chat FROM sessions") if not r["chat"].endswith("@g.us")
-                     and store.bare(r["chat"]) in own]
-            if not chats:
-                raise group.GroupError("el capitán todavía no le ha escrito a Anton por privado.")
-            return chats[0]
         rows = [(r["chat"], json.loads(r["data"])) for r in conn.execute("SELECT chat, data FROM groups")]
     found = [chat for chat, data in rows if data.get("name") == name and not data.get("left_at")]
     if len(found) != 1:
@@ -271,4 +272,4 @@ def status() -> dict:
             logs[name] = [line for line in lines if re.match(r"20\d\d-|\{", line)][-80:]
     home = settings.home() / "anton" / "home.json"
     return {"paired": paired(), "whatsapp": whatsapp(), "public_url": settings.public_url(), "groups": groups,
-            "pending_turns": turns, "home": json.loads(home.read_text()) if home.exists() else None, "logs": logs}
+            "pending_turns": turns, "quotas": quota.listed(), "home": json.loads(home.read_text()) if home.exists() else None, "logs": logs}

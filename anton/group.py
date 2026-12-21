@@ -18,7 +18,7 @@ import zlib
 from datetime import datetime, timedelta
 
 from . import bridge, settings
-from .store import (DEFAULT_COLOR, aliases, connect, groups_of, human, is_admin, iso, jid, known, load, name_of,
+from .store import (DEFAULT_COLOR, aliases, bare, connect, groups_of, human, is_admin, iso, jid, known, load, name_of,
                     note_sent, parse, plain, save, add_message, admins)
 
 log = logging.getLogger("anton")
@@ -432,6 +432,16 @@ def rounds(now: datetime) -> list[str]:
                                                 "hiciste." if mode == "yolo" else
                                            "propónlo en una línea y, si hace falta un sí, pregunta con group_ask."))
     return [c for c, _ in started]
+
+
+def captain_chat() -> str:
+    own = set(aliases([settings.captain()]))
+    with connect() as conn:
+        chats = [r["chat"] for r in conn.execute("SELECT chat FROM sessions") if not r["chat"].endswith("@g.us")
+                 and bare(r["chat"]) in own]
+    if not chats:
+        raise GroupError("el capitán todavía no le ha escrito a Anton por privado.")
+    return chats[0]
 
 
 def notify(chat: str, text: str) -> None:
