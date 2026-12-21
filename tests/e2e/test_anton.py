@@ -725,7 +725,9 @@ def test_computers(tmp_path):
         assert "Lancé el hilo en hp" in guest and len(spare.threads) == 2, fail(f"{guest}")
         for thread in list(spare.threads):
             spare.finish(thread, "Listo en la otra.")
-        assert wa.wait_for(lambda b: [m for m in b.sent_to(CAPTAIN, mark) if "Listo en la otra" in m["message"]], 30)
+        for chat in (CAPTAIN, GROUP):
+            assert wa.wait_for(lambda b: [m for m in b.sent_to(chat, mark) if "Listo en la otra" in m["message"]], 30), \
+                fail(f"cada quien recibe el resultado de su hilo: {chat}")
         t3.down = False
         assert _http("POST", people, {"people": []}, key=ADMIN_KEY)[1] == {"people": []}
         assert "Pásame la dirección" in order(MATEO, "Mateo", GROUP), fail("sin permiso otra vez")
