@@ -158,6 +158,11 @@ class Script:
             if not called:
                 return _call("agent_link", action="unlink")
             return {"content": _json(results[-1]).get("message")}
+        if self.t3 and self.t3 in said and "vincula" not in said:
+            if not called:
+                return _call("agent_link", address=self.t3)
+            done = _json(results[-1])
+            return {"content": done.get("error") or "Te mandé el enlace por privado."}
         if "vincula mi agente" in said:
             if not called:
                 return _call("agent_link", address=self.t3)
@@ -168,8 +173,10 @@ class Script:
                 return _call("agent_thread", request="Una página para el paseo de fin de año: el viernes 18, cuota $10.",
                              project="paseo")
             done = _json(results[-1])
-            return {"content": done.get("error") or ("Vincula tu agente primero: «@anton vincula mi agente …»"
-                                                     if done.get("sin_agente") else "Lancé el hilo, aviso al terminar.")}
+            if done.get("sin_agente"):
+                return {"content": "Pásame la dirección de tu T3 Code y lo lanzo." if "dirección" in done["message"]
+                        else "Te mandé el botón para aprobarme; al aprobarlo lo lanzo."}
+            return {"content": done.get("error") or "Lancé el hilo, aviso al terminar."}
         if "dile al hilo" in said:
             if not called:
                 return _call("agent_thread", request="Azul", follow_up=True)
@@ -517,17 +524,22 @@ def test_anton(tmp_path):
         class Stay(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, *args):
                 return None
-        try:
-            urllib.request.build_opener(Stay).open(authorize, timeout=20)
-            back = ""
-        except urllib.error.HTTPError as exc:
-            back = exc.headers["Location"]
-        assert back.startswith(f"{PUBLIC}/agent/callback?"), back
+
+        def approve(button: dict) -> str:
+            try:
+                urllib.request.build_opener(Stay).open(re.search(r"http://\S+", button["message"])[0], timeout=20)
+                back = ""
+            except urllib.error.HTTPError as exc:
+                back = exc.headers["Location"]
+            assert back.startswith(f"{PUBLIC}/agent/callback?"), back
+            with urllib.request.urlopen(back.replace(PUBLIC, f"http://127.0.0.1:{w.port}"), timeout=20) as resp:
+                assert resp.status == 200 and "volver a WhatsApp" in resp.read().decode()
+            return back
         mark = len(wa.sent)
-        with urllib.request.urlopen(back.replace(PUBLIC, f"http://127.0.0.1:{w.port}"), timeout=20) as resp:
-            assert resp.status == 200 and "volver a WhatsApp" in resp.read().decode()
+        back = approve(link[0])
         linked = wa.wait_for(lambda b: b.sent_to(MARTA, mark), 30)
-        assert linked and "quedó vinculado" in linked[0]["message"], fail(f"confirmación por privado: {linked}")
+        assert linked and "quedó vinculado" in linked[0]["message"] and "Ya puedes pedirme hilos" in \
+            linked[0]["message"], fail(f"confirmación por privado: {linked}")
         stale = _http("GET", f"http://127.0.0.1:{w.port}/agent/callback?{urlsplit(back).query}")
         assert stale[0] == 400, "un enlace de vincular sirve una vez"
 
@@ -537,7 +549,8 @@ def test_anton(tmp_path):
         assert "/oauth/mcp/authorize?" in captain.get("url", "") and "code_challenge" in captain["url"], captain
 
         leo = text_of(say(GROUP, LEO, "@anton lanza un hilo para hacer la página del paseo", "Leo", group=True))
-        assert "Vincula tu agente" in leo and not t3.threads, fail(f"Leo no llega al T3 Code de Marta: {leo}")
+        assert "Pásame la dirección" in leo and "@anton" not in leo and not t3.threads, \
+            fail(f"Leo no llega al T3 Code de Marta y no le piden fórmulas: {leo}")
         launched = text_of(say(GROUP, MARTA, "@anton lanza un hilo para hacer la página del paseo", "Marta", group=True))
         assert "Lancé el hilo" in launched and len(t3.threads) == 1, fail(f"hilo lanzado: {launched}")
         (thread, state), = t3.threads.items()
@@ -548,7 +561,8 @@ def test_anton(tmp_path):
         mark = len(wa.sent)
         t3.ask(thread, "¿De qué color la quieres?")
         asked = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 30)
-        assert asked and "te pregunta" in asked[0]["message"] and "Azul / Verde" in asked[0]["message"], \
+        assert asked and "te pregunta" in asked[0]["message"] and "Azul / Verde" in asked[0]["message"] and \
+            "«@anton" not in asked[0]["message"], \
             fail(f"la pregunta del hilo llega al grupo: {asked}")
         time.sleep(3)
         assert len(wa.sent_to(GROUP, mark)) == 1, "la pregunta llega una sola vez"
@@ -562,9 +576,39 @@ def test_anton(tmp_path):
         time.sleep(3)
         assert len(wa.sent_to(GROUP, mark)) == 1, "el resultado llega una sola vez"
 
+        t3.revoked.append(FakeT3.TOKEN)
+        mark = len(wa.sent)
+        again = text_of(say(GROUP, MARTA, "@anton lanza un hilo para hacer la página del paseo", "Marta", group=True))
+        button = wa.wait_for(lambda b: [m for m in b.sent_to(MARTA, mark) if "/oauth/mcp/authorize?" in m["message"]],
+                             30)
+        assert "botón" in again and button and len(t3.threads) == 1, \
+            fail(f"acceso revocado: Anton manda solo el botón para aprobarlo de nuevo: {again} / {button}")
+        t3.revoked.clear()
+        mark = len(wa.sent)
+        approve(button[0])
+        relinked = wa.wait_for(lambda b: b.sent_to(MARTA, mark), 30)
+        assert relinked and "Ahora lanzo lo que me pediste" in relinked[0]["message"], fail(f"{relinked}")
+        relaunched = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "ya lancé tu hilo" in m["message"]],
+                                 30)
+        assert relaunched and relaunched[0]["message"].startswith("Marta") and len(t3.threads) == 2, \
+            fail(f"lo pedido antes de aprobar se lanza solo: {relaunched}")
+        t3.finish(list(t3.threads)[-1], "Listo otra vez.")
+
+        mark = len(wa.sent)
+        said = text_of(say(LEO, LEO, f"mi t3 es {t3.base}", "Leo"))
+        button = wa.wait_for(lambda b: [m for m in b.sent_to(LEO, mark) if "/oauth/mcp/authorize?" in m["message"]], 30)
+        assert button, fail(f"la dirección escrita como sea vincula: {said}")
+        approve(button[0])
+        launched = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Leo, ya lancé tu hilo" in m["message"]],
+                               30)
+        assert launched and len(t3.threads) == 3, fail(f"el encargo de Leo se lanza al aprobar: {launched}")
+        t3.finish(list(t3.threads)[-1], "Listo, Leo.")
+        assert wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Leo, tu hilo" in m["message"]], 30)
+
         unlinked = text_of(say(GROUP, MARTA, "@anton desvincula mi agente", "Marta", group=True))
         with sqlite3.connect(w.db) as conn:
-            left = conn.execute("SELECT COUNT(*) FROM agents WHERE token <> ''").fetchone()[0]
+            left = conn.execute("SELECT COUNT(*) FROM agents WHERE token <> '' AND person = ?",
+                                (MARTA.split("@")[0],)).fetchone()[0]
         assert "Desvinculado" in unlinked and t3.revoked == [FakeT3.TOKEN] and not left, fail(f"desvincular: {unlinked}")
         assert FakeT3.TOKEN not in w.log.read_text(errors="replace")
 
@@ -661,11 +705,12 @@ def test_anton(tmp_path):
         fresh = _http("POST", usage, {"limits": [limit("Claude", "Weekly", 0.0, 7 * 24)]}, key=ADMIN_KEY)[1]
         assert next(q for q in fresh["limites"] if q["name"] == "Weekly" and q["agent"] == "Claude")[
             "warned_days_before"] is None, f"una semana nueva empieza sin avisos: {fresh}"
+        assert not any(q["name"] == "Fable Weekly" for q in fresh["limites"]), f"lo que ya no llega se borra: {fresh}"
 
         assert _http("GET", f"http://127.0.0.1:{w.port}/admin/status")[0] == 404
         status, state = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)
         assert status == 200 and state["paired"] and any(g["name"] == "Curso de prueba" for g in state["groups"]), state
-        assert len(state["quotas"]) == 4, state["quotas"]
+        assert len(state["quotas"]) == 3 and state["agents"], state
 
         wa.event(GROUP, MARTA, "anton_removed", "[anton removed]")
         assert wa.wait_for(lambda b: json.loads(sqlite3.connect(w.db).execute(

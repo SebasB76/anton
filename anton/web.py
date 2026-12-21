@@ -111,13 +111,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if query.get("error"):
                 raise agent.AgentError("no se aprobó el acceso. Si fue un error, pídele a Anton otro enlace.")
-            person = agent.finish_link(query.get("state", ""), query.get("code", ""))
+            person, waiting = agent.finish_link(query.get("state", ""), query.get("code", ""))
         except agent.AgentError as exc:
             return self._send(400, AGENT_PAGE.format(title="No quedó vinculado", text=escape(str(exc))).encode(),
                               "text/html; charset=utf-8")
         try:
-            group.notify(store.jid(person), "Listo ✅ Tu T3 Code quedó vinculado. Pídeme «@anton lanza un hilo para…» "
-                                            "en cualquier grupo o aquí.")
+            group.notify(store.jid(person), "Listo ✅ Tu T3 Code quedó vinculado. " + (
+                "Ahora lanzo lo que me pediste." if waiting else
+                "Ya puedes pedirme hilos aquí o en cualquier grupo."))
         except bridge.BridgeError as exc:
             log.warning("vinculado sin aviso por WhatsApp: %s", exc)
         return self._send(200, AGENT_PAGE.format(title="Listo ✅", text="Tu T3 Code quedó vinculado a Anton. Ya "
@@ -263,6 +264,10 @@ def status() -> dict:
                            "roles": [f"{r['title']} ({r['state']})" for r in data.get("roles") or []],
                            "history": data.get("history"), "left": bool(data.get("left_at"))})
         turns = conn.execute("SELECT COUNT(*) n FROM turns").fetchone()["n"]
+        agents = [{"t3": urlsplit(r["base"]).netloc, "linked": bool(r["token"]), "waiting_approval": bool(r["state"]),
+                   "asked": bool(r["asked"])} for r in conn.execute(
+            "SELECT a.base, a.token, a.state, k.person IS NOT NULL asked FROM agents a LEFT JOIN agent_asks k "
+            "ON k.person = a.person")]
     logs = {}
     files = {name: settings.home() / "logs" / name for name in ("errors.log", "agent.log")}
     files["bridge.log"] = settings.whatsapp_session().parent / "bridge.log"
@@ -272,4 +277,4 @@ def status() -> dict:
             logs[name] = [line for line in lines if re.match(r"20\d\d-|\{", line)][-80:]
     home = settings.home() / "anton" / "home.json"
     return {"paired": paired(), "whatsapp": whatsapp(), "public_url": settings.public_url(), "groups": groups,
-            "pending_turns": turns, "quotas": quota.listed(), "home": json.loads(home.read_text()) if home.exists() else None, "logs": logs}
+            "pending_turns": turns, "quotas": quota.listed(), "agents": agents, "home": json.loads(home.read_text()) if home.exists() else None, "logs": logs}

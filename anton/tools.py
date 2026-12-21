@@ -285,17 +285,9 @@ def agent_link(args: dict, t: Turn) -> dict:
     if args.get("action") == "unlink":
         return {"message": "Desvinculado: le quité el acceso a su T3 Code. Dilo en una línea." if agent.unlink(t.ids)
                 else "No tenía un T3 Code vinculado. Dilo en una línea."}
-    url = agent.start_link(t.ids, t.chat, str(args.get("address") or ""))
-    person = jid(min(aliases(t.ids), key=len))
-    text = ("Para que lance hilos en tu T3 Code, apruébame aquí: T3 te pide entrar con tu cuenta (o un código de "
-            "Settings → Sharing & access). Elige «Full access» si quieres que tus hilos no se queden esperando "
-            "aprobaciones.")
-    try:
-        bridge.page(person, text, "🔗 Vincular T3 Code", url)
-    except bridge.BridgeError as exc:
-        raise GroupError(f"WhatsApp no aceptó el mensaje ({exc}).") from None
-    note_sent(person, text, t.now)
-    return {"message": "Le mandé por privado el enlace para aprobar a Anton en su T3 Code. Dilo en una línea."}
+    agent.link(t.ids, t.chat, str(args.get("address") or ""))
+    return {"message": "Le mandé por privado el enlace para aprobar a Anton en su T3 Code. Dilo en una línea." + (
+        " Apenas lo apruebe, se lanza solo lo que te pidió." if agent.asked(agent.person_of(t.ids)) else "")}
 
 
 def agent_thread(args: dict, t: Turn) -> dict:
@@ -365,14 +357,16 @@ TOOLS = [
      "encuestas abiertas, recordatorios, lo último que se dijo y lo que le escribiste por privado. Úsalo en su chat "
      "privado cuando pregunte por sus grupos o «qué tengo».", {}, []),
     (agent_link, "Vincula el T3 Code de quien te escribe (su agente de programación: Claude Code o Codex en su "
-     "computadora) para lanzarle hilos. «address»: la dirección de su T3 Code (https://….t3coderelay.com); le llega por "
-     "privado un enlace para aprobarte. action unlink lo desvincula.",
+     "computadora) para lanzarle hilos. «address»: la dirección de su T3 Code (https://….t3coderelay.com), escrita como "
+     "sea; sin ella usa la que ya conoces de esa persona. Le llega por privado un enlace para aprobarte, y al aprobarlo "
+     "se lanza solo lo que te haya pedido. action unlink lo desvincula.",
      {"address": TEXT, "action": {"type": "string", "enum": ["link", "unlink"]}}, []),
     (agent_thread, "Lanza un hilo en el T3 Code de quien te escribe, con lo que pide: un prototipo, una página, un "
      "cambio a un repo, cualquier cosa que se le pide a Claude Code o Codex. «request»: el encargo completo, con lo del "
      "grupo que el agente necesita saber (él no ve el chat). «project»: el nombre de un proyecto de su T3 Code si lo "
      "nombra; sin él, el hilo trabaja en una carpeta nueva. follow_up true manda «request» a su último hilo (una "
-     "respuesta a lo que preguntó, o algo más que hacer). Cuando el hilo termina, su resultado llega solo a este chat.",
+     "respuesta a lo que preguntó, o algo más que hacer). Cuando el hilo termina, su resultado llega solo a este chat. Si "
+     "su T3 Code no está vinculado o no responde, el encargo queda guardado y se lanza solo cuando se pueda.",
      {"request": TEXT, "project": TEXT, "follow_up": {"type": "boolean"}}, ["request"]),
     (x_watch, "Vigila una cuenta de X (Twitter) y avisa en este chat cuando publique algo sobre lo que te pidieron: "
      "cada post nuevo te llega como un turno y tú decides si es eso. «account»: su @ o el enlace de su perfil. "
