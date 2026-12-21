@@ -361,12 +361,13 @@ TOOLS = [
      "sea; sin ella usa la que ya conoces de esa persona. Le llega por privado un enlace para aprobarte, y al aprobarlo "
      "se lanza solo lo que te haya pedido. action unlink lo desvincula.",
      {"address": TEXT, "action": {"type": "string", "enum": ["link", "unlink"]}}, []),
-    (agent_thread, "Lanza un hilo en el T3 Code de quien te escribe, con lo que pide: un prototipo, una página, un "
+    (agent_thread, "Lanza un hilo en el T3 Code de quien te escribe (o en el del capitán, si él le dio permiso; la "
+     "herramienta ya lo sabe), con lo que pide: un prototipo, una página, un "
      "cambio a un repo, cualquier cosa que se le pide a Claude Code o Codex. «request»: el encargo completo, con lo del "
      "grupo que el agente necesita saber (él no ve el chat). «project»: el nombre de un proyecto de su T3 Code si lo "
      "nombra; sin él, el hilo trabaja en una carpeta nueva. follow_up true manda «request» a su último hilo (una "
-     "respuesta a lo que preguntó, o algo más que hacer). Cuando el hilo termina, su resultado llega solo a este chat. Si "
-     "su T3 Code no está vinculado o no responde, el encargo queda guardado y se lanza solo cuando se pueda.",
+     "respuesta a lo que preguntó, o algo más que hacer). Cuando el hilo termina, su resultado llega solo a este chat. Con "
+     "varias compus vinculadas usa la preferida y, si no responde, la siguiente. Si ninguna está vinculada o responde, el encargo queda guardado y se lanza solo cuando se pueda.",
      {"request": TEXT, "project": TEXT, "follow_up": {"type": "boolean"}}, ["request"]),
     (x_watch, "Vigila una cuenta de X (Twitter) y avisa en este chat cuando publique algo sobre lo que te pidieron: "
      "cada post nuevo te llega como un turno y tú decides si es eso. «account»: su @ o el enlace de su perfil. "

@@ -26,6 +26,7 @@ WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "do
 MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
           "noviembre", "diciembre")
 
+VERSION = 1
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS groups (chat TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS messages (
@@ -46,11 +47,13 @@ CREATE TABLE IF NOT EXISTS reminders (id INTEGER PRIMARY KEY, chat TEXT NOT NULL
   by TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS boxes (id TEXT PRIMARY KEY, chat TEXT NOT NULL, person TEXT NOT NULL, name TEXT NOT NULL,
   expires TEXT NOT NULL, used TEXT);
-CREATE TABLE IF NOT EXISTS agents (person TEXT PRIMARY KEY, base TEXT NOT NULL, client TEXT NOT NULL,
-  token TEXT NOT NULL DEFAULT '', revoke TEXT NOT NULL DEFAULT '', token_url TEXT NOT NULL, state TEXT,
-  verifier TEXT, chat TEXT NOT NULL, at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS agent_threads (id TEXT PRIMARY KEY, person TEXT NOT NULL, chat TEXT NOT NULL,
-  name TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, done TEXT NOT NULL DEFAULT '', asked TEXT NOT NULL DEFAULT '',
+CREATE TABLE IF NOT EXISTS agents (person TEXT NOT NULL, base TEXT NOT NULL, rank INTEGER NOT NULL,
+  label TEXT NOT NULL DEFAULT '', client TEXT NOT NULL DEFAULT '', token TEXT NOT NULL DEFAULT '',
+  revoke TEXT NOT NULL DEFAULT '', token_url TEXT NOT NULL DEFAULT '', state TEXT, verifier TEXT, chat TEXT NOT NULL,
+  at TEXT NOT NULL, PRIMARY KEY(person, base));
+CREATE TABLE IF NOT EXISTS agent_guests (person TEXT PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_threads (id TEXT PRIMARY KEY, person TEXT NOT NULL, base TEXT NOT NULL,
+  asker TEXT NOT NULL, chat TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, done TEXT NOT NULL DEFAULT '', asked TEXT NOT NULL DEFAULT '',
   open INTEGER NOT NULL DEFAULT 1, down INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_asks (person TEXT PRIMARY KEY, chat TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
   request TEXT NOT NULL, project TEXT NOT NULL DEFAULT '', follow_up INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL);
@@ -62,11 +65,23 @@ CREATE TABLE IF NOT EXISTS quotas (agent TEXT NOT NULL, name TEXT NOT NULL, used
 """
 
 
+def _upgrade(conn: sqlite3.Connection) -> None:
+    if conn.execute("PRAGMA user_version").fetchone()[0] >= VERSION:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    if conn.execute("PRAGMA user_version").fetchone()[0] < VERSION:
+        conn.execute("DROP TABLE IF EXISTS agents")
+        conn.execute("DROP TABLE IF EXISTS agent_threads")
+        conn.execute(f"PRAGMA user_version = {VERSION}")
+    conn.commit()
+
+
 @contextmanager
 def connect():
     conn = sqlite3.connect(settings.data() / "anton.db", timeout=30)
     conn.row_factory = sqlite3.Row
     try:
+        _upgrade(conn)
         conn.executescript(SCHEMA)
         yield conn
         conn.commit()

@@ -13,7 +13,7 @@ import uuid
 from urllib.parse import urlencode, urlsplit
 
 from . import bridge, group, settings
-from .store import aliases, connect, iso, jid, note_sent, plain
+from .store import aliases, connect, iso, jid, name_of, note_sent, plain
 
 log = logging.getLogger("anton")
 
@@ -22,10 +22,13 @@ ACTIVE = {"queued", "preparing", "starting", "running", "waiting"}
 RELAY_WITHOUT_T3 = {502, 503, 521, 522, 523, 530}
 CLOSING = ("\n\nQuien pidió esto solo ve WhatsApp, nunca esta máquina: entrega todo en enlaces públicos que se abran "
            "desde el teléfono. Una página o un MVP, publícalo (por ejemplo con here.now); código o un repositorio, "
-           "súbelo a GitHub y da el enlace del PR o del repositorio. Nunca entregues una ruta local. Cuando termines, "
+           "súbelo a GitHub y da el enlace del PR o del repositorio. En un repositorio, empieza con git fetch y parte de "
+           "la última versión de su rama principal en origin, en una rama nueva, sin tocar cambios sin commit que "
+           "encuentres. Nunca entregues una ruta local. Cuando termines, "
            "cierra con un resumen corto en español, para leerlo en WhatsApp, con esos enlaces.")
 
 
+_launching = threading.Lock()
 LINK_TEXT = ("Para que lance hilos en tu T3 Code, apruébame aquí: T3 te pide entrar con tu cuenta (o un código de "
              "Settings → Sharing & access). Elige «Full access» si quieres que tus hilos no se queden esperando "
              "aprobaciones.")
@@ -71,17 +74,36 @@ def person_of(ids: list[str]) -> str:
     return min(found, key=len)
 
 
-def _link(db, ids: list[str]):
+def _own(db, ids: list[str]) -> list:
     found = aliases(ids)
-    marks = ",".join("?" * len(found))
-    return db.execute(f"SELECT * FROM agents WHERE person IN ({marks}) AND token <> ''", found).fetchone() \
-        if found else None
+    return db.execute(f"SELECT * FROM agents WHERE person IN ({','.join('?' * len(found))}) ORDER BY rank",
+                      found).fetchall()
 
 
-def _known(db, ids: list[str]):
+def _computers(db, ids: list[str]) -> list:
     found = aliases(ids)
-    marks = ",".join("?" * len(found))
-    return db.execute(f"SELECT * FROM agents WHERE person IN ({marks})", found).fetchone() if found else None
+    guest = db.execute(f"SELECT 1 FROM agent_guests WHERE person IN ({','.join('?' * len(found))})", found).fetchone()
+    return _own(db, ids) or (_own(db, [settings.captain()]) if guest else [])
+
+
+def _targets(ids: list[str], ask: dict) -> tuple[list, dict | None]:
+    with connect() as db:
+        rows = _computers(db, ids)
+        if not ask["follow_up"]:
+            return rows, None
+        last = db.execute("SELECT * FROM agent_threads WHERE asker = ? ORDER BY chat = ? DESC, at DESC LIMIT 1",
+                          (ask["person"], ask["chat"])).fetchone()
+    rows = [r for r in rows if last is not None and (r["person"], r["base"]) == (last["person"], last["base"])]
+    if not rows:
+        raise AgentError("no tiene un hilo abierto conmigo: lanza uno nuevo.")
+    return rows, last
+
+
+def _whose(owner: str, asker: str, own: str) -> str:
+    if owner in aliases([asker]):
+        return own
+    with connect() as db:
+        return f"el T3 Code de {name_of(db, '', [owner]) or 'el capitán'}"
 
 
 def send_link(person: str, url: str) -> None:
@@ -97,12 +119,63 @@ def link(ids: list[str], chat: str, address: str) -> None:
     address = str(address or "").strip()
     if not address:
         with connect() as db:
-            known = _known(db, ids)
-        if known is None:
+            rows = _own(db, ids)
+        if not rows:
             raise AgentError("no tengo la dirección de su T3 Code: pídesela con palabras normales (es la de T3 "
                              "Connect, en T3 Code: Settings → Sharing & access).")
-        address = known["base"]
+        address = next((row for row in rows if not row["token"]), rows[0])["base"]
     send_link(person_of(ids), start_link(ids, chat, address))
+
+
+def choose(ids: list[str], chat: str, addresses: list[str]) -> list[dict]:
+    bases = list(dict.fromkeys(_base(a) for a in addresses))
+    if not bases:
+        raise AgentError("falta «addresses»: las direcciones de T3 Connect, la preferida primero.")
+    with connect() as db:
+        rows = {row["base"]: row for row in _own(db, ids)}
+    for base, row in rows.items():
+        if base not in bases:
+            _forget(row)
+    done = []
+    for base in bases:
+        linked, url = base in rows and bool(rows[base]["token"]), None
+        if not linked:
+            try:
+                url = start_link(ids, chat, base)
+            except AgentError as exc:
+                log.info("un T3 Code no responde para vincularlo: %s", exc)
+                with connect() as db:
+                    db.execute("INSERT INTO agents(person, base, rank, chat, at) VALUES (?, ?, 0, ?, ?) ON "
+                               "CONFLICT(person, base) DO UPDATE SET state = NULL, verifier = NULL",
+                               (person_of(ids), base, chat, iso(settings.now())))
+        done.append({"t3": base, "linked": linked, "url": url})
+    with connect() as db:
+        for rank, base in enumerate(bases):
+            db.execute("UPDATE agents SET rank = ? WHERE person = ? AND base = ?", (rank, person_of(ids), base))
+    return done
+
+
+def invite(names: list[str]) -> list[dict]:
+    with connect() as db:
+        seen = db.execute("SELECT p.id, p.name, g.data FROM people p JOIN groups g ON g.chat = p.chat WHERE "
+                          "p.name <> '' ORDER BY p.last_at DESC").fetchall()
+    guests = {}
+    for name in names:
+        hits = {}
+        for row in seen:
+            if plain(name) and plain(name) in plain(row["name"]):
+                hit = hits.setdefault(person_of([row["id"]]), {"name": row["name"], "groups": set()})
+                hit["groups"].add(json.loads(row["data"]).get("name") or "?")
+        if len(hits) != 1:
+            raise AgentError(f"hay varias personas para «{name}»: " + ", ".join(
+                f"{h['name']} ({', '.join(sorted(h['groups']))})" for h in hits.values()) if hits else
+                f"no he visto escribir a «{name}» en ningún grupo.")
+        guests.update(hits)
+    with connect() as db:
+        db.execute("DELETE FROM agent_guests")
+        db.executemany("INSERT INTO agent_guests(person, name) VALUES (?, ?)",
+                       [(person, hit["name"]) for person, hit in guests.items()])
+    return [{"name": hit["name"], "groups": sorted(hit["groups"])} for hit in guests.values()]
 
 
 def relink(row) -> bool:
@@ -111,7 +184,8 @@ def relink(row) -> bool:
     except AgentError as exc:
         log.info("no pude mandar el botón para volver a vincular un T3 Code: %s", exc)
         with connect() as db:
-            db.execute("UPDATE agents SET state = NULL, verifier = NULL WHERE person = ?", (row["person"],))
+            db.execute("UPDATE agents SET state = NULL, verifier = NULL WHERE person = ? AND base = ?",
+                       (row["person"], row["base"]))
         return False
     return True
 
@@ -121,24 +195,29 @@ def asked(person: str) -> bool:
         return db.execute("SELECT 1 FROM agent_asks WHERE person = ?", (person,)).fetchone() is not None
 
 
-def _hold(person: str, ask: dict) -> None:
+def _hold(ask: dict) -> None:
     with connect() as db:
         db.execute("INSERT OR REPLACE INTO agent_asks(person, chat, name, request, project, follow_up, at) VALUES (?, ?, "
-                   "?, ?, ?, ?, ?)", (person, ask["chat"], ask["name"], ask["request"], ask["project"],
+                   "?, ?, ?, ?, ?)", (ask["person"], ask["chat"], ask["name"], ask["request"], ask["project"],
                                       int(ask["follow_up"]), iso(settings.now())))
 
 
-def _drop_token(person: str) -> None:
+def _drop_token(row) -> None:
     with connect() as db:
-        db.execute("UPDATE agents SET token = '', state = NULL, verifier = NULL WHERE person = ?", (person,))
-        db.execute("UPDATE agent_threads SET open = 0 WHERE person = ?", (person,))
+        db.execute("UPDATE agents SET token = '', state = NULL, verifier = NULL WHERE person = ? AND base = ?",
+                   (row["person"], row["base"]))
+        db.execute("UPDATE agent_threads SET open = 0 WHERE person = ? AND base = ?", (row["person"], row["base"]))
 
 
-def start_link(ids: list[str], chat: str, address: str) -> str:
+def _base(address: str) -> str:
     parts = urlsplit(address.strip() if "://" in address else f"https://{address.strip()}")
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise AgentError("esa no parece la dirección de un T3 Code (algo como https://….t3coderelay.com).")
-    base = f"{parts.scheme}://{parts.netloc}"
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def start_link(ids: list[str], chat: str, address: str) -> str:
+    base = _base(address)
     try:
         meta = json.loads(_http(f"{base}/.well-known/oauth-authorization-server", timeout=15)[1])
         endpoints = [meta["registration_endpoint"], meta["authorization_endpoint"], meta["token_endpoint"],
@@ -153,10 +232,14 @@ def start_link(ids: list[str], chat: str, address: str) -> str:
     state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     with connect() as db:
-        db.execute("INSERT OR REPLACE INTO agents(person, base, client, state, verifier, token_url, revoke, chat, at) "
-                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (person_of(ids), base, client, state, verifier,
-                                                         meta["token_endpoint"], meta.get("revocation_endpoint") or "",
-                                                         chat, iso(settings.now())))
+        person = person_of(ids)
+        db.execute("INSERT INTO agents(person, base, rank, client, state, verifier, token_url, revoke, chat, at) VALUES "
+                   "(?, ?, (SELECT COALESCE(MAX(rank) + 1, 0) FROM agents WHERE person = ?), ?, ?, ?, ?, ?, ?, ?) ON "
+                   "CONFLICT(person, base) DO UPDATE SET client = excluded.client, token = '', state = excluded.state, "
+                   "verifier = excluded.verifier, token_url = excluded.token_url, revoke = excluded.revoke, "
+                   "chat = excluded.chat, at = excluded.at",
+                   (person, base, person, client, state, verifier, meta["token_endpoint"],
+                    meta.get("revocation_endpoint") or "", chat, iso(settings.now())))
     return f"{meta['authorization_endpoint']}?" + urlencode({
         "response_type": "code", "client_id": client, "redirect_uri": settings.agent_callback(),
         "code_challenge": challenge, "code_challenge_method": "S256", "scope": SCOPE, "state": state,
@@ -175,26 +258,35 @@ def finish_link(state: str, code: str) -> tuple[str, bool]:
     if not token:
         raise AgentError("T3 Code no entregó el acceso.")
     waiting = asked(row["person"])
+    try:
+        label = str(call({**row, "token": token}, "t3_environment_read", {}).get("label") or "")
+    except AgentError as exc:
+        log.info("un T3 Code no dijo el nombre de su compu: %s", exc)
+        label = ""
     with connect() as db:
-        db.execute("UPDATE agents SET token = ?, state = NULL, verifier = NULL, at = ? WHERE person = ?",
-                   (token, iso(settings.now()), row["person"]))
+        db.execute("UPDATE agents SET token = ?, label = ?, state = NULL, verifier = NULL, at = ? WHERE person = ? AND "
+                   "base = ?", (token, label, iso(settings.now()), row["person"], row["base"]))
     return row["person"], waiting
 
 
 def unlink(ids: list[str]) -> bool:
     with connect() as db:
-        row = _link(db, ids)
-        if row is None:
-            return False
-        db.execute("DELETE FROM agents WHERE person = ?", (row["person"],))
-        db.execute("DELETE FROM agent_threads WHERE person = ?", (row["person"],))
-    if row["revoke"]:
+        rows = _own(db, ids)
+    for row in rows:
+        _forget(row)
+    return any(row["token"] for row in rows)
+
+
+def _forget(row) -> None:
+    with connect() as db:
+        db.execute("DELETE FROM agents WHERE person = ? AND base = ?", (row["person"], row["base"]))
+        db.execute("DELETE FROM agent_threads WHERE person = ? AND base = ?", (row["person"], row["base"]))
+    if row["token"] and row["revoke"]:
         try:
             _http(row["revoke"], {"token": row["token"], "token_type_hint": "access_token", "client_id": row["client"]},
                   form=True, timeout=15)
         except AgentError as exc:
             log.warning("no pude revocar el acceso a un T3 Code: %s", exc)
-    return True
 
 
 def _rpc(row, messages: list[dict], session: str = "") -> tuple[str, dict]:
@@ -218,10 +310,15 @@ def _rpc(row, messages: list[dict], session: str = "") -> tuple[str, dict]:
     return session, answers
 
 
-def call(row, tool: str, args: dict) -> dict:
+def _open(row) -> str:
     session, _ = _rpc(row, [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "anton", "version": "1.0.0"}}}])
     _rpc(row, [{"jsonrpc": "2.0", "method": "notifications/initialized"}], session)
+    return session
+
+
+def call(row, tool: str, args: dict, session: str = "") -> dict:
+    session = session or _open(row)
     answer = _rpc(row, [{"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                          "params": {"name": tool, "arguments": args}}], session)[1].get(2) or {}
     result = answer.get("result") or {}
@@ -242,44 +339,54 @@ def thread(ids: list[str], chat: str, name: str, request: str, project: str, fol
     request = str(request or "").strip()
     if not request:
         raise AgentError("falta «request»: qué tiene que hacer el hilo.")
-    ask = {"chat": chat, "name": name, "request": request, "project": str(project or ""), "follow_up": follow_up}
-    with connect() as db:
-        row, known = _link(db, ids), _known(db, ids)
-    if row is not None:
-        try:
-            return _run(row, ask)
-        except Revoked:
-            _drop_token(row["person"])
-        except Unreachable:
-            _hold(row["person"], ask)
-            return {"guardado": True, "message": "Su T3 Code no responde ahora (¿la compu apagada o T3 cerrado?). "
-                    "Guardé el encargo y se lanza solo apenas responda. Dilo en una línea."}
-    if known is None:
-        _hold(person_of(ids), ask)
+    ask = {"person": person_of(ids), "chat": chat, "name": name, "request": request, "project": str(project or ""),
+           "follow_up": follow_up}
+    with _launching:
+        return _launch_or_hold(ids, ask)
+
+
+def _launch_or_hold(ids: list[str], ask: dict) -> dict:
+    done = _launch(ids, ask)
+    if done is not None:
+        return done
+    _hold(ask)
+    rows, _ = _targets(ids, ask)
+    if not rows:
         return {"sin_agente": True, "message": "Todavía no tengo la dirección de su T3 Code; el encargo quedó "
                 "guardado. Pídesela en una línea, con palabras normales (es la de T3 Connect: en T3 Code, Settings → "
                 "Sharing & access). Cuando te la mande, escrita como sea, llama agent_link con ella: apenas te "
                 "apruebe, el hilo se lanza solo."}
-    _hold(known["person"], ask)
-    if relink(known):
-        return {"sin_agente": True, "message": "Su T3 Code ya no le daba acceso a Anton: le mandé por privado el botón "
-                "para aprobarte de nuevo y, apenas lo apruebe, el hilo se lanza solo. Dilo en una línea."}
-    return {"sin_agente": True, "message": "Su T3 Code no responde ahora (¿la compu apagada o T3 cerrado?) y hay que "
-            "aprobar a Anton de nuevo. Guardé el encargo: apenas responda le mando el botón para aprobarte, y al "
+    where = _whose(rows[0]["person"], ask["person"], "su T3 Code")
+    if any(row["token"] for row in rows):
+        return {"guardado": True, "message": f"Ahora no responde {where} (¿la compu apagada o T3 cerrado?). Guardé el "
+                "encargo y se lanza solo apenas responda. Dilo en una línea."}
+    if any([relink(row) for row in rows]):
+        return {"sin_agente": True, "message": f"Falta que aprueben a Anton en {where}: ya le mandé a su dueño, por "
+                "privado, el botón para aprobarlo y, apenas lo apruebe, el hilo se lanza solo. Dilo en una línea."}
+    return {"sin_agente": True, "message": f"Ahora no responde {where} (¿la compu apagada o T3 cerrado?) y falta que "
+            "aprueben a Anton ahí. Guardé el encargo: apenas responda le mando a su dueño el botón para aprobarlo, y al "
             "aprobarlo el hilo se lanza solo. Dilo en una línea."}
 
 
-def _run(row, ask: dict) -> dict:
+def _launch(ids: list[str], ask: dict) -> dict | None:
+    rows, last = _targets(ids, ask)
+    for row in rows:
+        if not row["token"]:
+            continue
+        try:
+            return _run(row, ask, last)
+        except Revoked:
+            _drop_token(row)
+        except Unreachable:
+            continue
+    return None
+
+
+def _run(row, ask: dict, last) -> dict:
     request, project = ask["request"], ask["project"]
-    last = None
-    if ask["follow_up"]:
-        with connect() as db:
-            last = db.execute("SELECT * FROM agent_threads WHERE person = ? ORDER BY chat = ? DESC, at DESC LIMIT 1",
-                              (row["person"], ask["chat"])).fetchone()
-        if last is None:
-            raise AgentError("no tiene un hilo abierto conmigo: lanza uno nuevo.")
+    session = _open(row)
     if last is not None:
-        call(row, "t3_thread_send", {"threadId": last["id"], "message": request})
+        call(row, "t3_thread_send", {"threadId": last["id"], "message": request}, session)
         with connect() as db:
             db.execute("UPDATE agent_threads SET open = 1, chat = ?, at = ? WHERE id = ?",
                        (ask["chat"], iso(settings.now()), last["id"]))
@@ -287,24 +394,29 @@ def _run(row, ask: dict) -> dict:
                 "respuesta llega aquí sola."}
     where = {"scratch": True}
     if project.strip():
-        projects = call(row, "t3_project_list", {"limit": 200}).get("projects") or []
+        projects = call(row, "t3_project_list", {"limit": 200}, session).get("projects") or []
         want = plain(project)
         hit = [p for p in projects if want and want in plain(p.get("title") or p.get("name") or "")]
         if not hit:
             return {"proyectos": [p.get("title") or p.get("name") for p in projects],
-                    "message": f"No hay un proyecto «{project}» en su T3 Code. Elige uno de la lista o lánzalo "
+                    "message": f"No hay un proyecto «{project}» en ese T3 Code. Elige uno de la lista o lánzalo "
                                "sin proyecto, en una carpeta nueva."}
         where = {"projectId": hit[0].get("projectId") or hit[0].get("id")}
     title = " ".join(request.split())[:60]
-    launched = call(row, "t3_thread_launch", {"title": title, "message": request + CLOSING,
-                                              "clientRequestId": uuid.uuid4().hex, **where})
+    try:
+        launched = call(row, "t3_thread_launch", {"title": title, "message": request + CLOSING,
+                                                  "clientRequestId": uuid.uuid4().hex, **where}, session)
+    except Unreachable:
+        raise AgentError("T3 Code dejó de responder justo al lanzar el hilo y puede que sí lo haya lanzado: revísalo "
+                         "ahí antes de pedirlo de nuevo.") from None
     if not launched.get("threadId"):
         raise AgentError("T3 Code no devolvió el hilo.")
     with connect() as db:
-        db.execute("INSERT OR REPLACE INTO agent_threads(id, person, chat, name, title, at) VALUES (?, ?, ?, ?, ?, ?)",
-                   (launched["threadId"], row["person"], ask["chat"], ask["name"], title, iso(settings.now())))
-    return {"hilo": title, "message": "Hilo lanzado en su T3 Code. Dilo en una línea: cuando termine, su resultado "
-            "llega aquí solo."}
+        db.execute("INSERT OR REPLACE INTO agent_threads(id, person, base, asker, chat, name, title, at) VALUES (?, ?, ?, "
+                   "?, ?, ?, ?, ?)", (launched["threadId"], row["person"], row["base"], ask["person"], ask["chat"],
+                                      ask["name"], title, iso(settings.now())))
+    return {"hilo": title, "compu": row["label"], "message": "Hilo lanzado en la compu que dice «compu». Dilo en una "
+            "línea: cuando termine, su resultado llega aquí solo."}
 
 
 def start() -> None:
@@ -321,26 +433,29 @@ def _watch() -> None:
 
 
 def watch() -> None:
-    _asks()
+    with _launching:
+        with connect() as db:
+            unasked = db.execute("SELECT * FROM agents WHERE token = '' AND state IS NULL").fetchall()
+        for row in unasked:
+            relink(row)
+        _asks()
     with connect() as db:
         rows = db.execute("SELECT t.*, a.base, a.token, a.client FROM agent_threads t JOIN agents a "
-                          "ON a.person = t.person AND a.token <> '' WHERE t.open = 1").fetchall()
+                          "ON a.person = t.person AND a.base = t.base AND a.token <> '' WHERE t.open = 1").fetchall()
     for row in rows:
         try:
             _check(row)
         except Revoked:
-            _drop_token(row["person"])
-            with connect() as db:
-                known = db.execute("SELECT * FROM agents WHERE person = ?", (row["person"],)).fetchone()
-            sent = known is not None and relink(known)
-            _say(row, f"{row['name'] or 'Oye'}, tu T3 Code ya no acepta a Anton (el acceso venció o lo revocaste), "
-                      f"así que dejé de seguir «{row['title']}». " + (
-                          "Te mandé por privado el botón para aprobarme de nuevo." if sent else
-                          "La próxima vez que me pidas un hilo te mando el botón para aprobarme de nuevo."))
+            _drop_token(row)
+            t3 = _whose(row["person"], row["asker"], "tu T3 Code")
+            _say(row, f"{row['name'] or 'Oye'}, {t3} ya no acepta a Anton (el acceso venció o lo revocaron), así que "
+                      f"dejé de seguir «{row['title']}». Le mando a su dueño, por privado, el botón para aprobarme de "
+                      "nuevo.")
         except Unreachable:
             if not row["down"]:
                 _mark(row["id"], down=1)
-                _say(row, f"{row['name'] or 'Oye'}, tu T3 Code no responde (¿la compu apagada?). Sigo pendiente de "
+                t3 = _whose(row["person"], row["asker"], "tu T3 Code")
+                _say(row, f"{row['name'] or 'Oye'}, no responde {t3} (¿la compu apagada?). Sigo pendiente de "
                           f"«{row['title']}» y aviso cuando vuelva.")
         except AgentError as exc:
             log.warning("hilo de un agente: %s", exc)
@@ -348,37 +463,28 @@ def watch() -> None:
 
 def _asks() -> None:
     with connect() as db:
-        asks = db.execute("SELECT k.*, a.token, a.state FROM agent_asks k JOIN agents a ON a.person = k.person "
-                          "ORDER BY k.at").fetchall()
+        asks = db.execute("SELECT * FROM agent_asks ORDER BY at").fetchall()
     for ask in asks:
-        with connect() as db:
-            row = db.execute("SELECT * FROM agents WHERE person = ?", (ask["person"],)).fetchone()
-        if not row["token"]:
-            if not row["state"]:
-                relink(row)
-            continue
         try:
-            done = _run(row, dict(ask))
-        except Unreachable:
-            continue
-        except Revoked:
-            _drop_token(row["person"])
-            continue
+            done = _launch([ask["person"]], dict(ask))
         except AgentError as exc:
             done = {"error": str(exc)}
+        if done is None:
+            continue
         with connect() as db:
             db.execute("DELETE FROM agent_asks WHERE person = ?", (ask["person"],))
         who = ask["name"] or "Oye"
         if done.get("error"):
-            text = f"{who}, no pude lanzar lo que me pediste en tu T3 Code: {done['error']}"
+            text = f"{who}, no pude lanzar el hilo que me pediste: {done['error']}"
         elif done.get("proyectos") is not None:
-            text = (f"{who}, en tu T3 Code no hay un proyecto «{ask['project']}». Tienes: "
+            text = (f"{who}, no encontré un proyecto «{ask['project']}». Hay: "
                     f"{', '.join(map(str, done['proyectos'])) or 'ninguno'}. Dime en cuál lo lanzo.")
         elif ask["follow_up"]:
             text = f"{who}, ya le pasé a tu hilo «{done['hilo']}» lo que me dijiste."
         else:
-            text = f"{who}, ya lancé tu hilo «{done['hilo']}» en tu T3 Code. Te aviso aquí cuando termine."
-        _say({"chat": ask["chat"], "person": ask["person"]}, text)
+            text = (f"{who}, ya lancé tu hilo «{done['hilo']}»" + (f" en {done['compu']}" if done["compu"] else "")
+                    + ". Te aviso aquí cuando termine.")
+        _say({"chat": ask["chat"], "asker": ask["person"]}, text)
 
 
 def _mark(thread_id: str, **values) -> None:
@@ -389,7 +495,7 @@ def _mark(thread_id: str, **values) -> None:
 
 def _say(row, text: str) -> None:
     try:
-        group.notify(row["chat"] if row["chat"].endswith("@g.us") else jid(row["person"]), text[:3800])
+        group.notify(row["chat"] if row["chat"].endswith("@g.us") else jid(row["asker"]), text[:3800])
     except bridge.BridgeError as exc:
         log.warning("aviso de un hilo sin enviar: %s", exc)
 
@@ -415,7 +521,8 @@ def _check(row) -> None:
                 asked.append(f"• {q.get('question') or q.get('header')}" + (f" ({options})" if options else ""))
         text = (f"{who}, tu hilo «{row['title']}» te pregunta:\n" + "\n".join(asked)
                 + "\n\nRespóndeme a este mensaje con lo que le digo.") if asked else (
-            f"{who}, tu hilo «{row['title']}» espera que apruebes algo en tu T3 Code: desde aquí no se puede aprobar.")
+            f"{who}, tu hilo «{row['title']}» espera una aprobación en "
+            f"{_whose(row['person'], row['asker'], 'tu T3 Code')}: desde aquí no se puede aprobar.")
         _say(row, text)
         _mark(row["id"], asked=mark)
         return
@@ -427,7 +534,8 @@ def _check(row) -> None:
     if not last and info.get("status") != "failed":
         return
     if not last:
-        text = f"{who}, tu hilo «{row['title']}» falló sin decir nada. Míralo en tu T3 Code."
+        text = f"{who}, tu hilo «{row['title']}» falló sin decir nada. Míralo en " + _whose(
+            row["person"], row["asker"], "tu T3 Code") + "."
     else:
         text = f"{who}, tu hilo «{row['title']}» terminó:\n\n{last.strip() or '(no dejó mensaje)'}"
     _say(row, text)
