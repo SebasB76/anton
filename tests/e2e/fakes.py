@@ -249,6 +249,7 @@ class FakeT3(_Server):
         self.challenges: dict[str, str] = {}
         self.calls: list[tuple[str, dict]] = []
         self.revoked: list[str] = []
+        self.down = False
         self.threads: dict[str, dict] = {}
         self.sessions: set[str] = set()
         self.lock = threading.Lock()
@@ -272,6 +273,8 @@ class _T3Handler(_Quiet):
     def do_GET(self):
         t3: FakeT3 = self.server.owner
         url = urlsplit(self.path)
+        if t3.down:
+            return self._json(530, {"error": "tunnel"})
         if url.path == "/.well-known/oauth-authorization-server":
             return self._json(200, {"issuer": t3.base, "authorization_endpoint": f"{t3.base}/oauth/mcp/authorize",
                                     "token_endpoint": f"{t3.base}/oauth/mcp/token",
@@ -291,6 +294,9 @@ class _T3Handler(_Quiet):
     def do_POST(self):
         t3: FakeT3 = self.server.owner
         path = urlsplit(self.path).path
+        if t3.down:
+            self._body()
+            return self._json(530, {"error": "tunnel"})
         if path == "/oauth/mcp/register":
             return self._json(201, {"client_id": "client-anton", **json.loads(self._body())})
         if path == "/oauth/mcp/token":

@@ -173,6 +173,8 @@ class Script:
                 return _call("agent_thread", request="Una página para el paseo de fin de año: el viernes 18, cuota $10.",
                              project="paseo")
             done = _json(results[-1])
+            if "no responde ahora" in done.get("message", ""):
+                return {"content": "Tu T3 Code está apagado: guardé el encargo."}
             if done.get("sin_agente"):
                 return {"content": "Pásame la dirección de tu T3 Code y lo lanzo." if "dirección" in done["message"]
                         else "Te mandé el botón para aprobarme; al aprobarlo lo lanzo."}
@@ -604,6 +606,39 @@ def test_anton(tmp_path):
         assert launched and len(t3.threads) == 3, fail(f"el encargo de Leo se lanza al aprobar: {launched}")
         t3.finish(list(t3.threads)[-1], "Listo, Leo.")
         assert wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Leo, tu hilo" in m["message"]], 30)
+
+        order = "@anton lanza un hilo para hacer la página del paseo"
+        t3.down = True
+        mark = len(wa.sent)
+        off = text_of(say(GROUP, MARTA, order, "Marta", group=True))
+        time.sleep(3)
+        assert "guardé el encargo" in off and len(wa.sent_to(GROUP, mark)) == 1 and len(t3.threads) == 3, \
+            fail(f"compu apagada: el encargo queda guardado: {wa.sent_to(GROUP, mark)}")
+        t3.down = False
+        woke = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Marta, ya lancé tu hilo" in m["message"]], 30)
+        assert woke and len(t3.threads) == 4, fail(f"al encender la compu el encargo se lanza solo: {woke}")
+        t3.finish(list(t3.threads)[-1], "Listo al volver.")
+        assert wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Listo al volver" in m["message"]], 30)
+
+        t3.revoked.append(FakeT3.TOKEN)
+        mark = len(wa.sent)
+        say(GROUP, MARTA, order, "Marta", group=True)
+        assert wa.wait_for(lambda b: [m for m in b.sent_to(MARTA, mark) if "/oauth/mcp/authorize?" in m["message"]], 30)
+        t3.down = True
+        mark = len(wa.sent)
+        off = text_of(say(GROUP, MARTA, order, "Marta", group=True))
+        time.sleep(3)
+        assert "guardé el encargo" in off and not wa.sent_to(MARTA, mark), fail(f"sin aprobar y apagada: {off}")
+        t3.revoked.clear()
+        t3.down = False
+        button = wa.wait_for(lambda b: [m for m in b.sent_to(MARTA, mark) if "/oauth/mcp/authorize?" in m["message"]],
+                             30)
+        assert button, fail("al encender la compu llega solo el botón que faltaba aprobar")
+        approve(button[0])
+        woke = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Marta, ya lancé tu hilo" in m["message"]], 30)
+        assert woke and len(t3.threads) == 5, fail(f"al aprobar, el encargo se lanza solo: {woke}")
+        t3.finish(list(t3.threads)[-1], "Listo de nuevo.")
+        assert wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Listo de nuevo" in m["message"]], 30)
 
         unlinked = text_of(say(GROUP, MARTA, "@anton desvincula mi agente", "Marta", group=True))
         with sqlite3.connect(w.db) as conn:

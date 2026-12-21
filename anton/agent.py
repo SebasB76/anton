@@ -19,6 +19,7 @@ log = logging.getLogger("anton")
 
 SCOPE = "orchestration:read orchestration:operate"
 ACTIVE = {"queued", "preparing", "starting", "running", "waiting"}
+RELAY_WITHOUT_T3 = {502, 503, 521, 522, 523, 530}
 CLOSING = ("\n\nQuien pidió esto solo ve WhatsApp, nunca esta máquina: entrega todo en enlaces públicos que se abran "
            "desde el teléfono. Una página o un MVP, publícalo (por ejemplo con here.now); código o un repositorio, "
            "súbelo a GitHub y da el enlace del PR o del repositorio. Nunca entregues una ruta local. Cuando termines, "
@@ -56,6 +57,8 @@ def _http(url: str, data: dict | None = None, *, form: bool = False, headers: di
     except urllib.error.HTTPError as exc:
         if exc.code == 401:
             raise Revoked("tu T3 Code ya no acepta a Anton") from None
+        if exc.code in RELAY_WITHOUT_T3:
+            raise Unreachable("tu T3 Code no responde") from None
         raise AgentError(f"T3 Code respondió {exc.code}") from None
     except (urllib.error.URLError, TimeoutError, OSError):
         raise Unreachable("tu T3 Code no responde") from None
@@ -107,6 +110,8 @@ def relink(row) -> bool:
         send_link(row["person"], start_link([row["person"]], row["chat"], row["base"]))
     except AgentError as exc:
         log.info("no pude mandar el botón para volver a vincular un T3 Code: %s", exc)
+        with connect() as db:
+            db.execute("UPDATE agents SET state = NULL, verifier = NULL WHERE person = ?", (row["person"],))
         return False
     return True
 
