@@ -76,7 +76,7 @@ One Hermes home serves everything (no profiles), with one conversation per group
    | `ANTON_CAPTAIN` | the owner's WhatsApp number (country code, no «+») |
    | `ANTON_PUBLIC_URL` | the app's https domain |
    | `ANTON_ADMIN_KEY_SHA256` | the sha256 hex of a long random key you keep; `/admin/*` takes the key itself as a Bearer token |
-   | `ANTON_PROVIDER`, `ANTON_MODEL` | the Hermes model provider and model, e.g. `deepseek` / `deepseek-chat` |
+   | `ANTON_PROVIDER`, `ANTON_MODEL` | the Hermes model provider and model, e.g. `deepseek` / `deepseek-flash` |
    | the provider's key | e.g. `DEEPSEEK_API_KEY` |
    | `ANTON_TZ` | optional, default `America/Guayaquil` |
 
