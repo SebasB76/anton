@@ -136,6 +136,7 @@ mensaje con la dirección de su T3 Code (https://….t3coderelay.com), escrito c
 Pon en «request» el encargo completo y lo del chat que el agente necesita (él no ve el grupo). Si nombra un proyecto
 («en el repo de anton»), va en «project». Responde en una línea; el resultado llega solo a este chat cuando el hilo
 termina, y si el hilo pregunta algo, también. «@anton dile al hilo que…» o la respuesta a esa pregunta →
-`agent_thread` con follow_up true. Siempre es el T3 Code de quien te escribe, nunca el de otro. Si su T3 Code no está
-vinculado o no responde, `agent_thread` igual guarda el encargo y lo lanza solo cuando se pueda: no le pidas que lo
+`agent_thread` con follow_up true. Es el T3 Code de quien te escribe; solo a quienes el capitán les dio permiso les
+lanza en el del capitán, y eso lo decide la herramienta: nunca lo prometas ni lo concedas tú. Si no está vinculado o no
+responde, `agent_thread` igual guarda el encargo y lo lanza solo cuando se pueda: no le pidas que lo
 repita. Si te falta su dirección, pídesela con palabras normales.

@@ -140,12 +140,20 @@ class Handler(BaseHTTPRequestHandler):
             body = self._body()
             return self._json(200, pair(re.sub(r"\D", "", str(body.get("number") or "")), bool(body.get("force"))))
         if path == "/admin/agent" and self._admin():
-            captain = store.jid(settings.captain())
+            captain, wanted = store.jid(settings.captain()), self._body().get("addresses")
             try:
-                url = agent.start_link([captain], captain, str(self._body().get("address") or ""))
+                done = agent.choose([captain], captain, [str(a) for a in wanted] if isinstance(wanted, list) else [])
             except agent.AgentError as exc:
                 return self._json(400, {"error": str(exc)})
-            return self._json(200, {"url": url})
+            return self._json(200, {"agents": done})
+        if path == "/admin/agent/people" and self._admin():
+            names = self._body().get("people")
+            if not isinstance(names, list):
+                return self._json(400, {"error": "falta «people»: la lista completa de quienes pueden lanzar hilos."})
+            try:
+                return self._json(200, {"people": agent.invite([str(n) for n in names])})
+            except agent.AgentError as exc:
+                return self._json(400, {"error": str(exc)})
         if path == "/admin/watch" and self._admin():
             body = self._body()
             try:
@@ -264,10 +272,11 @@ def status() -> dict:
                            "roles": [f"{r['title']} ({r['state']})" for r in data.get("roles") or []],
                            "history": data.get("history"), "left": bool(data.get("left_at"))})
         turns = conn.execute("SELECT COUNT(*) n FROM turns").fetchone()["n"]
-        agents = [{"t3": urlsplit(r["base"]).netloc, "linked": bool(r["token"]), "waiting_approval": bool(r["state"]),
+        agents = [{"t3": urlsplit(r["base"]).netloc, "computer": r["label"], "linked": bool(r["token"]), "waiting_approval": bool(r["state"]),
                    "asked": bool(r["asked"])} for r in conn.execute(
-            "SELECT a.base, a.token, a.state, k.person IS NOT NULL asked FROM agents a LEFT JOIN agent_asks k "
-            "ON k.person = a.person")]
+            "SELECT a.base, a.label, a.token, a.state, k.person IS NOT NULL asked FROM agents a LEFT JOIN "
+            "agent_asks k ON k.person = a.person ORDER BY a.person, a.rank")]
+        guests = [r["name"] for r in conn.execute("SELECT name FROM agent_guests ORDER BY name")]
     logs = {}
     files = {name: settings.home() / "logs" / name for name in ("errors.log", "agent.log")}
     files["bridge.log"] = settings.whatsapp_session().parent / "bridge.log"
@@ -277,4 +286,4 @@ def status() -> dict:
             logs[name] = [line for line in lines if re.match(r"20\d\d-|\{", line)][-80:]
     home = settings.home() / "anton" / "home.json"
     return {"paired": paired(), "whatsapp": whatsapp(), "public_url": settings.public_url(), "groups": groups,
-            "pending_turns": turns, "quotas": quota.listed(), "agents": agents, "home": json.loads(home.read_text()) if home.exists() else None, "logs": logs}
+            "pending_turns": turns, "quotas": quota.listed(), "agents": agents, "agent_guests": guests, "home": json.loads(home.read_text()) if home.exists() else None, "logs": logs}

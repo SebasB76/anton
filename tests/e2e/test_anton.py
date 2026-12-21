@@ -173,12 +173,12 @@ class Script:
                 return _call("agent_thread", request="Una página para el paseo de fin de año: el viernes 18, cuota $10.",
                              project="paseo")
             done = _json(results[-1])
-            if "no responde ahora" in done.get("message", ""):
+            if "Ahora no responde" in done.get("message", ""):
                 return {"content": "Tu T3 Code está apagado: guardé el encargo."}
             if done.get("sin_agente"):
                 return {"content": "Pásame la dirección de tu T3 Code y lo lanzo." if "dirección" in done["message"]
                         else "Te mandé el botón para aprobarme; al aprobarlo lo lanzo."}
-            return {"content": done.get("error") or "Lancé el hilo, aviso al terminar."}
+            return {"content": done.get("error") or f"Lancé el hilo en {done.get('compu')}, aviso al terminar."}
         if "dile al hilo" in said:
             if not called:
                 return _call("agent_thread", request="Azul", follow_up=True)
@@ -259,7 +259,8 @@ def world(tmp_path: Path, linked: bool = True):
     else:
         (session / "creds.json").write_text(json.dumps({"registered": False}))
     port = _free_port()
-    with FakeWhatsApp(stand_in / "bridge.js") as wa, ScriptedLLM(Script()) as llm, FakeT3() as t3, FakeX() as x:
+    with FakeWhatsApp(stand_in / "bridge.js") as wa, ScriptedLLM(Script()) as llm, FakeT3("lenovo") as t3, \
+            FakeT3("hp") as spare, FakeX() as x:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HERMES_", "ANTON_", "XDG_", "PYTEST_"))}
         env.update({"HOME": str(home), "HERMES_HOME": str(hermes_home), "PYTHONPATH": str(REPO),
                     "ANTON_CAPTAIN": CAPTAIN.split("@")[0], "ANTON_PUBLIC_URL": PUBLIC, "ANTON_PORT": str(port),
@@ -294,7 +295,7 @@ def world(tmp_path: Path, linked: bool = True):
             pass
         w = W()
         w.wa, w.llm, w.home, w.port, w.db = wa, llm, hermes_home, port, hermes_home / "anton" / "anton.db"
-        w.t3, w.x = t3, x
+        w.t3, w.spare, w.x = t3, spare, x
         w.log = tmp_path / "gateway.log"
 
         def fail(message: str) -> str:
@@ -339,13 +340,8 @@ def test_anton(tmp_path):
     each admin the roles page privately; what the admin saves there comes back to Anton's own server once and the
     group hears it; a change a non-admin asks for becomes a poll where only an admin's vote counts, and that vote goes
     back to the group's conversation; a page goes to the group as a button in the group's color; a grade goes
-    privately; a member's private chat gathers their groups; a notice passes to another group; a reminder goes out at
-    its minute; a round answers what nobody answered; a member links their own T3 Code (OAuth with PKCE, approved on a
-    page Anton sends privately), launches a thread from the group, sees its question and its result come back to the
-    group and answers it, while another member never reaches that T3 Code, and unlinking revokes it; Hermes' slash
-    commands are closed to the group; the captain's laptops send his agents' weekly limits and he hears privately,
-    once per limit and day, what is left three days before a reset when it is at least half, and two days and one
-    day before always; the admin API answers only its key."""
+    privately; a member's private chat gathers their groups; a notice passes to another group; a round answers
+    what nobody answered; Hermes' slash commands are closed to the group; the admin API answers only its key."""
     with world(tmp_path) as w:
         wa, say, fail, llm = w.wa, w.say, w.fail, w.llm
         wa.admins[GROUP] = {MARTA}
@@ -497,6 +493,49 @@ def test_anton(tmp_path):
         relayed = wa.sent_to(PASEO, mark)
         assert relayed and "Aviso desde «Curso de prueba»" in relayed[0]["message"], fail(f"aviso entre grupos: {relayed}")
 
+        mark = len(wa.sent)
+        wa.say(GROUP, LEO, "alguien sabe qué había de tarea hoy?", name="Leo", group=True)
+        answered = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 90)
+        assert answered and "Taller 4" in answered[0]["message"], fail(f"la ronda contesta lo que nadie contestó: {answered}")
+
+        assert _http("GET", f"http://127.0.0.1:{w.port}/admin/status")[0] == 404
+        status, state = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)
+        assert status == 200 and state["paired"] and any(g["name"] == "Curso de prueba" for g in state["groups"]), state
+
+        wa.event(GROUP, MARTA, "anton_removed", "[anton removed]")
+        assert wa.wait_for(lambda b: json.loads(sqlite3.connect(w.db).execute(
+            "SELECT data FROM groups WHERE chat = ?", (GROUP,)).fetchone()[0]).get("left_at"), 30), "sacado del grupo"
+
+
+def join(w) -> None:
+    w.wa.admins[GROUP] = {MARTA}
+    w.wa.subjects[GROUP] = "Curso de prueba"
+    w.wa.event(GROUP, MARTA, "anton_added", "[anton added]")
+    assert w.wa.wait_for(lambda b: b.sent_to(GROUP), 60), w.fail("saludo al entrar")
+
+
+class Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def approve(w, button: dict) -> str:
+    try:
+        urllib.request.build_opener(Stay).open(re.search(r"http://\S+", button["message"])[0], timeout=20)
+        back = ""
+    except urllib.error.HTTPError as exc:
+        back = exc.headers["Location"]
+    assert back.startswith(f"{PUBLIC}/agent/callback?"), back
+    with urllib.request.urlopen(back.replace(PUBLIC, f"http://127.0.0.1:{w.port}"), timeout=20) as resp:
+        assert resp.status == 200 and "volver a WhatsApp" in resp.read().decode()
+    return back
+
+
+def test_reminders(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail, llm = w.wa, w.say, w.fail, w.llm
+        join(w)
+
         due = (datetime.now(TZ) + timedelta(minutes=2)).replace(second=0, microsecond=0)
         llm.script.next_minute = due.strftime("%Y-%m-%d %H:%M")
         confirm = text_of(say(GROUP, MARTA, "@anton recuérdanos traer la cuota", "Marta", group=True))
@@ -509,13 +548,14 @@ def test_anton(tmp_path):
         mine_ring = wa.wait_for(lambda b: [m for m in b.sent_to(LEO, mark) if m["message"].startswith("⏰")], 30)
         assert mine_ring and "ya pagaste" in mine_ring[0]["message"], fail(f"el recordatorio privado: {mine_ring}")
 
-        mark = len(wa.sent)
-        wa.say(GROUP, LEO, "alguien sabe qué había de tarea hoy?", name="Leo", group=True)
-        answered = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 90)
-        assert answered and "Taller 4" in answered[0]["message"], fail(f"la ronda contesta lo que nadie contestó: {answered}")
+
+def test_threads(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail = w.wa, w.say, w.fail
+        join(w)
 
         t3 = w.t3
-        llm.script.t3 = t3.base
+        w.llm.script.t3 = t3.base
         mark = len(wa.sent)
         said = text_of(say(GROUP, MARTA, "@anton vincula mi agente", "Marta", group=True))
         link = wa.wait_for(lambda b: [m for m in b.sent_to(MARTA, mark) if "/oauth/mcp/authorize?" in m["message"]], 30)
@@ -523,32 +563,13 @@ def test_anton(tmp_path):
         authorize = re.search(r"http://\S+", link[0]["message"])[0]
         assert "code_challenge_method=S256" in authorize and FakeT3.TOKEN not in str(wa.sent)
 
-        class Stay(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, *args):
-                return None
-
-        def approve(button: dict) -> str:
-            try:
-                urllib.request.build_opener(Stay).open(re.search(r"http://\S+", button["message"])[0], timeout=20)
-                back = ""
-            except urllib.error.HTTPError as exc:
-                back = exc.headers["Location"]
-            assert back.startswith(f"{PUBLIC}/agent/callback?"), back
-            with urllib.request.urlopen(back.replace(PUBLIC, f"http://127.0.0.1:{w.port}"), timeout=20) as resp:
-                assert resp.status == 200 and "volver a WhatsApp" in resp.read().decode()
-            return back
         mark = len(wa.sent)
-        back = approve(link[0])
+        back = approve(w, link[0])
         linked = wa.wait_for(lambda b: b.sent_to(MARTA, mark), 30)
         assert linked and "quedó vinculado" in linked[0]["message"] and "Ya puedes pedirme hilos" in \
             linked[0]["message"], fail(f"confirmación por privado: {linked}")
         stale = _http("GET", f"http://127.0.0.1:{w.port}/agent/callback?{urlsplit(back).query}")
         assert stale[0] == 400, "un enlace de vincular sirve una vez"
-
-        admin = f"http://127.0.0.1:{w.port}/admin/agent"
-        assert _http("POST", admin, {"address": t3.base})[0] == 404
-        captain = _http("POST", admin, {"address": t3.base}, key=ADMIN_KEY)[1]
-        assert "/oauth/mcp/authorize?" in captain.get("url", "") and "code_challenge" in captain["url"], captain
 
         leo = text_of(say(GROUP, LEO, "@anton lanza un hilo para hacer la página del paseo", "Leo", group=True))
         assert "Pásame la dirección" in leo and "@anton" not in leo and not t3.threads, \
@@ -587,7 +608,7 @@ def test_anton(tmp_path):
             fail(f"acceso revocado: Anton manda solo el botón para aprobarlo de nuevo: {again} / {button}")
         t3.revoked.clear()
         mark = len(wa.sent)
-        approve(button[0])
+        approve(w, button[0])
         relinked = wa.wait_for(lambda b: b.sent_to(MARTA, mark), 30)
         assert relinked and "Ahora lanzo lo que me pediste" in relinked[0]["message"], fail(f"{relinked}")
         relaunched = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "ya lancé tu hilo" in m["message"]],
@@ -600,7 +621,7 @@ def test_anton(tmp_path):
         said = text_of(say(LEO, LEO, f"mi t3 es {t3.base}", "Leo"))
         button = wa.wait_for(lambda b: [m for m in b.sent_to(LEO, mark) if "/oauth/mcp/authorize?" in m["message"]], 30)
         assert button, fail(f"la dirección escrita como sea vincula: {said}")
-        approve(button[0])
+        approve(w, button[0])
         launched = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Leo, ya lancé tu hilo" in m["message"]],
                                30)
         assert launched and len(t3.threads) == 3, fail(f"el encargo de Leo se lanza al aprobar: {launched}")
@@ -634,7 +655,7 @@ def test_anton(tmp_path):
         button = wa.wait_for(lambda b: [m for m in b.sent_to(MARTA, mark) if "/oauth/mcp/authorize?" in m["message"]],
                              30)
         assert button, fail("al encender la compu llega solo el botón que faltaba aprobar")
-        approve(button[0])
+        approve(w, button[0])
         woke = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Marta, ya lancé tu hilo" in m["message"]], 30)
         assert woke and len(t3.threads) == 5, fail(f"al aprobar, el encargo se lanza solo: {woke}")
         t3.finish(list(t3.threads)[-1], "Listo de nuevo.")
@@ -646,6 +667,78 @@ def test_anton(tmp_path):
                                 (MARTA.split("@")[0],)).fetchone()[0]
         assert "Desvinculado" in unlinked and t3.revoked == [FakeT3.TOKEN] and not left, fail(f"desvincular: {unlinked}")
         assert FakeT3.TOKEN not in w.log.read_text(errors="replace")
+
+
+def test_computers(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail = w.wa, w.say, w.fail
+        join(w)
+        w.llm.script.t3 = w.t3.base
+        wa.say(GROUP, MARTA, "buenos días a todos", name="Marta", group=True)
+
+        t3, spare, admin = w.t3, w.spare, f"http://127.0.0.1:{w.port}/admin/agent"
+        people = f"{admin}/people"
+
+        def order(sender: str, name: str, chat: str = "") -> str:
+            return text_of(say(chat or sender, sender, "@anton lanza un hilo para hacer la página del paseo", name,
+                               group=bool(chat)))
+        assert _http("POST", admin, {"addresses": [t3.base]})[0] == 404
+        code, empty = _http("POST", admin, {"addresses": []}, key=ADMIN_KEY)
+        assert code == 400 and "addresses" in empty["error"], empty
+        t3.down = True
+        both = _http("POST", admin, {"addresses": [t3.base, spare.base]}, key=ADMIN_KEY)[1]["agents"]
+        assert [a["t3"] for a in both] == [t3.base, spare.base] and not both[0]["url"] and both[1]["url"], both
+        approve(w, {"message": both[1]["url"]})
+        fallback = order(CAPTAIN, "Capi")
+        assert "Lancé el hilo en hp" in fallback and (len(t3.threads), len(spare.threads)) == (0, 1), \
+            fail(f"con la compu preferida apagada, el hilo va a la otra: {fallback}")
+        mark = len(wa.sent)
+        t3.down = False
+        button = wa.wait_for(lambda b: [m for m in b.sent_to(CAPTAIN, mark) if "/oauth/mcp/authorize?" in m["message"]],
+                             30)
+        assert button and t3.base in button[0]["message"], fail("la preferida se vuelve a ofrecer sola al encenderse")
+        approve(w, button[0])
+        assert wa.wait_for(lambda b: [m for m in b.sent_to(CAPTAIN, mark) if "quedó vinculado" in m["message"]], 30)
+        preferred = order(CAPTAIN, "Capi")
+        assert "Lancé el hilo en lenovo" in preferred and (len(t3.threads), len(spare.threads)) == \
+            (1, 1), fail(f"con las dos prendidas, el hilo va a la preferida: {preferred}")
+
+        denied = order(MATEO, "Mateo", GROUP)
+        assert "Pásame la dirección" in denied and len(t3.threads) == 1, fail(f"sin permiso no lanza: {denied}")
+        assert _http("POST", people, {"people": ["Mateo"]})[0] == 404
+        code, nobody = _http("POST", people, {"people": ["Mateo", "Nadie"]}, key=ADMIN_KEY)
+        assert code == 400 and "Nadie" in nobody["error"], nobody
+        code, several = _http("POST", people, {"people": ["ma"]}, key=ADMIN_KEY)
+        assert code == 400 and "Marta" in several["error"] and "Mateo" in several["error"], several
+        mark = len(wa.sent)
+        code, allowed = _http("POST", people, {"people": ["Mateo"]}, key=ADMIN_KEY)
+        assert code == 200 and [p["name"] for p in allowed["people"]] == ["Mateo"], allowed
+        held = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Mateo, ya lancé tu hilo" in m["message"]],
+                           30)
+        assert held and len(t3.threads) == 2, fail(f"con permiso, lo que pidió se lanza solo: {held}")
+        for thread in list(t3.threads):
+            t3.finish(thread, "Listo en la preferida.")
+        assert wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Mateo, tu hilo" in m["message"]], 30), \
+            fail("el resultado le llega a quien lo pidió")
+        t3.down = True
+        guest = order(MATEO, "Mateo", GROUP)
+        assert "Lancé el hilo en hp" in guest and len(spare.threads) == 2, fail(f"{guest}")
+        for thread in list(spare.threads):
+            spare.finish(thread, "Listo en la otra.")
+        assert wa.wait_for(lambda b: [m for m in b.sent_to(CAPTAIN, mark) if "Listo en la otra" in m["message"]], 30)
+        t3.down = False
+        assert _http("POST", people, {"people": []}, key=ADMIN_KEY)[1] == {"people": []}
+        assert "Pásame la dirección" in order(MATEO, "Mateo", GROUP), fail("sin permiso otra vez")
+        shown = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)[1]
+        assert [(a["computer"], a["linked"]) for a in shown["agents"]] == [("lenovo", True), ("hp", True)], shown["agents"]
+
+
+def test_watches(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail = w.wa, w.say, w.fail
+        join(w)
+        llm = w.llm
+        say(GROUP, MARTA, "@anton hola", "Marta", group=True)
 
         x = w.x
         x.post("codexlead", 2000, "Global reset tomorrow around 4pm PST. We're so back")
@@ -704,6 +797,13 @@ def test_anton(tmp_path):
             ring = wa.wait_for(lambda b: [m for m in b.sent_to(target, mark) if "reset" in m["message"]], 60)
             assert ring and "status/2004" in ring[0]["message"], fail(f"aviso puesto por el admin en {target}: {ring}")
 
+
+def test_limits(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail = w.wa, w.say, w.fail
+        join(w)
+        say(CAPTAIN, CAPTAIN, "hola", "Capi")
+
         usage, now = f"http://127.0.0.1:{w.port}/admin/usage", datetime.now(TZ)
 
         def limit(agent: str, name: str, used: float, hours: float, read: float = 0) -> dict:
@@ -741,15 +841,7 @@ def test_anton(tmp_path):
         assert next(q for q in fresh["limites"] if q["name"] == "Weekly" and q["agent"] == "Claude")[
             "warned_days_before"] is None, f"una semana nueva empieza sin avisos: {fresh}"
         assert not any(q["name"] == "Fable Weekly" for q in fresh["limites"]), f"lo que ya no llega se borra: {fresh}"
-
-        assert _http("GET", f"http://127.0.0.1:{w.port}/admin/status")[0] == 404
-        status, state = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)
-        assert status == 200 and state["paired"] and any(g["name"] == "Curso de prueba" for g in state["groups"]), state
-        assert len(state["quotas"]) == 3 and state["agents"], state
-
-        wa.event(GROUP, MARTA, "anton_removed", "[anton removed]")
-        assert wa.wait_for(lambda b: json.loads(sqlite3.connect(w.db).execute(
-            "SELECT data FROM groups WHERE chat = ?", (GROUP,)).fetchone()[0]).get("left_at"), 30), "sacado del grupo"
+        assert len(_http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)[1]["quotas"]) == 3
 
 
 def test_pairing(tmp_path):

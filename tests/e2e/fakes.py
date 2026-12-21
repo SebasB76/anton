@@ -244,8 +244,9 @@ class _LLMHandler(_Quiet):
 class FakeT3(_Server):
     TOKEN = "t3-e2e-token"
 
-    def __init__(self):
+    def __init__(self, label: str):
         super().__init__(_T3Handler)
+        self.label = label
         self.challenges: dict[str, str] = {}
         self.calls: list[tuple[str, dict]] = []
         self.revoked: list[str] = []
@@ -332,6 +333,8 @@ class _T3Handler(_Quiet):
                             stream=name == "t3_thread_read")
 
     def _tool(self, t3: FakeT3, name: str, args: dict) -> dict:
+        if name == "t3_environment_read":
+            return {"environmentId": f"env-{t3.label}", "label": t3.label}
         if name == "t3_project_list":
             return {"projects": [{"projectId": "p-paseo", "title": "paseo-web"}]}
         if name == "t3_thread_launch":
