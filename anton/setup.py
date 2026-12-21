@@ -82,7 +82,7 @@ def write_env(path: Path, values: dict, drop: tuple = ()) -> None:
 
 def _model() -> dict:
     return {"provider": os.environ.get("ANTON_PROVIDER") or "deepseek",
-            "default": os.environ.get("ANTON_MODEL") or "deepseek-chat"}
+            "default": os.environ.get("ANTON_MODEL") or "deepseek-flash"}
 
 
 def bridge(home: Path) -> str | None:
