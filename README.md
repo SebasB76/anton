@@ -27,13 +27,15 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   post in that chat only the ones about what was asked, with the time moved to local time.
 - **Learns.** What it can't do yet, it builds in the background while it keeps answering. Skills are shared across
   groups; facts about people stay in their group.
-- **Tells the captain what is left of his coding agents' week.** His laptops send the weekly limits of Claude,
+- **Tells the captain what is left of his coding agents' week.** His laptops send the main weekly limit of Claude,
   Codex and Gemini (`POST /admin/usage`). Before a limit resets, Anton tells him privately how much he still has, when
   it resets in local time, and how to spend it so nothing goes unused: three days before when half or more is left,
   and two days and one day before always.
-- **Launches threads in your own coding agent.** Anyone links their T3 Code («@anton vincula mi agente
-  https://….t3coderelay.com»): Anton registers itself there with OAuth and sends that person, privately, a button to
-  approve it. Then «@anton lanza un hilo para…» from any group or in private starts a T3 thread (Claude Code or Codex)
+- **Launches threads in your own coding agent.** Anyone links their T3 Code by sending its address, worded any way
+  («mi t3 es https://….t3coderelay.com»): Anton registers itself there with OAuth and sends that person, privately, a
+  button to approve it. A thread asked for before that, while the access is revoked or while the computer is off is
+  kept and launches by itself once it can; a revoked access gets a new approve button without asking for the address
+  again. Then «@anton lanza un hilo para…» from any group or in private starts a T3 thread (Claude Code or Codex)
   on that person's computer, with the request and what the group said that matters. When the thread finishes, its
   summary and links (a page, a PR, a repo) come back to the chat that asked, addressed to that person; a question it
   asks comes back too, and «@anton dile al hilo que…» answers it. A change to Anton itself is one more thread, in the

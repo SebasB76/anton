@@ -29,6 +29,10 @@ def save(limits, now: datetime) -> dict:
         raise group.GroupError("falta «limits»: una lista de {agent, name, used, resets_at, read_at}.")
     rows = [_row(item, now) for item in limits]
     with connect() as conn:
+        for agent in {r["agent"] for r in rows}:
+            names = [r["name"] for r in rows if r["agent"] == agent]
+            conn.execute(f"DELETE FROM quotas WHERE agent = ? AND name NOT IN ({','.join('?' * len(names))})",
+                         (agent, *names))
         for row in rows:
             old = conn.execute("SELECT * FROM quotas WHERE agent = ? AND name = ?", (row["agent"], row["name"])).fetchone()
             if old and (parse(old["read_at"]) or now) > (parse(row["read_at"]) or now):
