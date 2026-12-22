@@ -27,6 +27,16 @@ class Mailbox:
         return self.add(at, "Aviso de retiro", f"Se realizó un retiro de efectivo por USD {amount:.2f} en el cajero CENTRO "
                                                f"el {at:%d/%m/%Y} a las {at:%H:%M}.")
 
+    def other_layouts(self, at: datetime) -> None:
+        when = ("Fecha", f"{at:%Y-%m-%d %H:%M:%S}")
+        self.add(at, "Compra con tarjeta por 11.50 USD", "Gracias por usar tu tarjeta en STEAM GAMES.", "$11.50", "•••• 1234",
+                 "Lugar", "840-5550100, UNITED STATES", *when)
+        self.add(at, "Transferencia a otros bancos enviada exitosa", "Tu transferencia por 20.00 ha sido acreditada "
+                 "exitosamente a la cuenta de BANCO DE PRUEBA.", "$20.00", "Institución Destino", "BANCO DE PRUEBA")
+        self.add(at, "Pago de COMPRA PAQUETE MOVISTAR COMPRA PAQUETE por 5.35 USD", "Pago de servicios", "$5.00",
+                 "Cuenta del débito", "••••1234", "Cargo servicio financiero", "$0.35", "Valor total", "$5.35", *when)
+        self.add(at, "Cada $20 de consumo te acerca a ganar $5,000", "Regístrate y participa con tus compras.")
+
     def income(self, at: datetime, sender: str, amount: float, concept: str) -> str:
         return self.add(at, "Transferencia recibida", "Has recibido una transferencia en tu cuenta.",
                         f"Ordenante: {sender}", f"Monto: $ {amount:.2f}".replace(".", ","), f"Concepto: {concept}",

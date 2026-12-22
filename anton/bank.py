@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from .store import plain
 
-READER = 1
+READER = 2
 
 CATEGORIES = {
     "Supermercado": "supermaxi megamaxi comisariato supermercado mercado despensa viveres fruta huevos tia tuti aki "
@@ -36,6 +36,7 @@ CATEGORIES = {
 }
 
 BRANDS = {
+    "de una banco pichincha": ("Deuna", "Transferencias"),
     "uber eats": ("Uber Eats", "Comida fuera"), "ub eats": ("Uber Eats", "Comida fuera"), "uber": ("Uber", "Transporte"),
     "didi": ("DiDi", "Transporte"), "indrive": ("inDrive", "Transporte"), "indriver": ("inDrive", "Transporte"),
     "primax": ("Primax", "Transporte"), "terpel": ("Terpel", "Transporte"), "atimasa": ("Atimasa", "Transporte"),
@@ -77,12 +78,13 @@ LABELS = {
               "monto retirado|valor pagado|valor de la transferencia|monto de la transferencia|valor de la compra",
     "balance": "saldo|saldo disponible|saldo actual|nuevo saldo|saldo contable|saldo en cuenta|saldo de la cuenta",
     "fee": "comision|costo|tarifa|costo del servicio|costo de la transaccion|iva|impuesto|comision iva|cupo|"
-           "cupo disponible|cupo utilizado",
+           "cupo disponible|cupo utilizado|cargo|cargo por servicio|cargo servicio financiero",
     "date": "fecha|fecha y hora|fecha hora|fecha de transaccion|fecha de la transaccion|fecha transaccion|"
             "fecha del consumo|fecha de consumo|fecha consumo|fecha de la transferencia|fecha y hora de la transaccion",
     "clock": "hora|hora de la transaccion|hora transaccion",
     "merchant": "establecimiento|comercio|nombre del comercio|nombre comercio|nombre del establecimiento|"
-                "nombre establecimiento|local|lugar|lugar de consumo|lugar del consumo|lugar de la transaccion",
+                "nombre establecimiento|local",
+    "spot": "lugar|lugar de consumo|lugar del consumo|lugar de la transaccion",
     "receiver": "beneficiario|nombre del beneficiario|nombre beneficiario|destinatario|nombre del destinatario|contacto|"
                 "nombre|nombres|nombre del titular destino|a favor de|transferido a|enviado a|titular cuenta destino",
     "sender": "ordenante|nombre del ordenante|nombre ordenante|enviada por|enviado por|remitente|nombre del remitente|"
@@ -96,27 +98,35 @@ LABELS = {
            "numero de comprobante|autorizacion|numero de autorizacion|codigo de autorizacion|numero de transaccion|"
            "codigo de transaccion|secuencial|numero de operacion|n de documento",
     "account": "cuenta|numero de cuenta|cuenta origen|cuenta de origen|cuenta destino|cuenta de destino|cuenta debito|"
-               "cuenta debitada|cuenta acreditada|cuenta beneficiario|tarjeta|numero de tarjeta|tarjeta usada|"
+               "cuenta del debito|cuenta ordenante|cuenta debitada|cuenta acreditada|cuenta beneficiario|"
+               "tarjeta|numero de tarjeta|tarjeta usada|"
                "tarjeta terminada en|tarjeta no|cuenta no|cedula|identificacion|cuenta de ahorros|cuenta corriente",
-    "other": "canal|banco|banco destino|banco origen|banco beneficiario|estado|ciudad|pais|moneda|correo|telefono|"
-             "nombre del banco|institucion financiera|tipo de cuenta|cliente|titular",
+    "bank": "institucion destino|banco destino",
+    "other": "canal|banco|banco origen|banco beneficiario|estado|ciudad|pais|moneda|correo|telefono|"
+             "nombre del banco|institucion financiera|institucion origen|"
+             "forma de pago|tipo de cuenta|cliente|titular",
 }
 LABEL_KIND = {name: kind for kind, names in LABELS.items() for name in names.split("|")}
-FILL_ORDER = ("amount", "balance", "fee", "date", "clock", "ref", "account", "merchant", "receiver", "sender", "service",
-              "place", "type", "concept", "other")
+FILL_ORDER = ("amount", "balance", "fee", "date", "clock", "ref", "account", "merchant", "spot", "receiver", "sender",
+              "service", "place", "bank", "type", "concept", "other")
 
 MONEY = re.compile(r"(?:\busd|us\$|\$)\s*\$?\s*(\d[\d.,]*)|\b(\d[\d.,]*)\s*(?:usd|dolares)\b", re.I)
 BARE_MONEY = re.compile(r"^(?:usd|us\$|\$)?\s*\$?\s*(\d[\d.,]*)\s*(?:usd|dolares)?\.?$", re.I)
 ONE_TIME_CODE = re.compile(r"\b(?:codigo|clave|token|pin|otp)\b(?:(?:[^.,;]|\.\d){0,100}?\bes\b\s*:?|[^.,;:]{0,40}:)\s*"
                            r"\d{4,8}\b", re.I)
-NOT_A_SECRET = re.compile(r"codigo\s+(?:de\s+)?(?:autorizacion|transaccion|comercio|referencia|operacion)", re.I)
+CODE_ON_ITS_OWN = re.compile(r"\b(?:codigo|clave|token|pin|otp)\b[^\n.]{0,40}\n\d(?:\s?\d){3,7}(?:\n|$)", re.I)
+CODE_IN_SUBJECT = re.compile(r"\b(?:codigos?|claves?|token|otp|contrasena)\b", re.I)
+NOT_A_SECRET = re.compile(r"codigo\s+(?:de\s+)?(?:autorizacion|transaccion|comercio|referencia|operacion|qr)", re.I)
 FAILED = re.compile(r"(?:transacci?on|transferencia|consumo|compra|pago|retiro|operacion|debito)[^.\n]{0,60}?"
                     r"(?:no se (?:pudo|realizo|proceso|completo|efectuo)|rechazad|negad|declinad|fallid|no fue|sin exito|"
                     r"no exitos)|no se (?:pudo|realizo|proceso|completo) (?:la|el|tu|su)", re.I)
 NOT_YET = re.compile(r"en proceso|pendiente de|se (?:debitara|cobrara|acreditara|realizara)|proximo (?:pago|debito|"
                      r"vencimiento)|\bvence\b|programad[oa] para", re.I)
 NOT_A_MOVEMENT = re.compile(r"estado de cuenta|pago minimo|total a pagar|\bcupos?\b|\blimites?\b|oferta|promocion|"
-                            r"\bgana\b|premio|sorteo|preaprobad|pre aprobad|descuento|beneficios|encuesta|recargaste", re.I)
+                            r"\bgana[rs]?\b|premio|sorteo|preaprobad|pre aprobad|descuento|beneficios|encuesta|recargaste|"
+                            r"oportunidad|participa\b|\btasas?\b|aprovecha|\bcada (?:\$|usd)", re.I)
+PROMOTION = re.compile(r"oportunidades|\bsorte(?:o|os|amos)\b|\bparticipa\b|registrate|aprovecha|"
+                       r"aplican (?:terminos|condiciones|restricciones)", re.I)
 FOOTER = re.compile(r"^(?:si (?:no|usted|tu|tienes|tiene|desconoce)|nunca|jamas|recuerda|recuerde|importante|por seguridad|"
                     r"por tu seguridad|comunicate|comuniquese|llama|para mayor|ante cualquier|no compart|este (?:correo|"
                     r"mensaje|e ?mail)|has recibido est|la informacion contenida|consejos|protege|evita|visita|descarga)",
@@ -131,10 +141,13 @@ KINDS = [(kind, re.compile(rule, re.I)) for kind, rule in (
            r"deposito (?:a|en|recibido|de)\b|te (?:ha )?(?:transfirio|transferido|envio|enviado)|"
            r"acredit(?:acion|amos|aron|ado|ada|o)\b(?!.*cuenta (?:del? )?(?:beneficiari|destin))|"
            r"abono (?:a|en) (?:tu|su) cuenta|nota de credito"),
-    ("service", r"debito automatico|debito por convenio|pago de (?:tu |su )?(?:servicios?|planilla)|recaudacion"),
+    ("service", r"debito automatico|debito por convenio|pago de (?:tu |su )?(?:servicios?|planilla)|recaudacion|"
+                r"^pago de (?!(?:la |tu |su )?(?:tarjeta|consumo)|(?:tu |su |una )?compra (?:en|con|por)\b).{3,80}? por "
+                r"(?:usd |us\$|\$)? ?\d"),
     ("purchase", r"\bconsumos?\b|\bcompras?\b|\bcompraste\b|\bpagaste\b|pago con|transaccion con (?:tu|su) tarjeta|"
                  r"pago en (?:el )?(?:establecimiento|comercio|linea)|codigo qr"),
-    ("out", r"transferencia (?:enviada|realizada|exitosa|ingresada|directa|interbancaria|efectuada)|transferiste|"
+    ("out", r"transferencia (?:a (?:otros? bancos?|terceros) )?(?:enviada|realizada|exitosa|"
+            r"ingresada|directa|interbancaria|efectuada)|transferiste|"
             r"enviaste|(?:realizad[oa]|realizaste|realizo|efectu\w+|hiciste|ejecut\w+) (?:con exito )?(?:una |la |tu |su )?"
             r"transferencia|transferencia (?:se |fue |ha sido )?(?:realiz|efectu|proces)|recibio tus"),
     ("transfer", r"\btransferencia\b"),
@@ -152,7 +165,8 @@ COUNTRY = re.compile(r"\s+(?:ec|ecu|us|usa|nld|irl|lux|gbr|esp|col|per|chl|swe)$
 PROCESSOR = re.compile(r"^(?:dlc|dl|paypal|pp|py|sp|mp|sq|izi|pmt|ebn|dlocal|google|pay)\s*\*\s*", re.I)
 CLIP = re.compile(r"\s+(?:por|el dia|el \d|con|realizad\w*|a las|mediante|fecha|usando|desde|valor|monto|usd|tarjeta|ha|"
                   r"te|hacia|en la cuenta|a (?:tu|su) cuenta|en (?:tu|su))\b|\s*[$;(,:]|\s+us\$|\.(?:\s|$)", re.I)
-NOT_A_NAME = re.compile(r"^(?:tu|su|sus|tus|la|las|los|el|un|una|cuenta|traves|nombre|partir|favor|linea|nuestr\w+|est[ea]|"
+NOT_A_NAME = re.compile(r"^(?:tu|su|sus|tus|otr[oa]s?|la|las|los|el|un|una|cuenta|traves|nombre|partir|favor|linea|nuestr\w+|"
+                        r"est[ea]|"
                         r"credito|debito|efectivo|dinero|forma|acuerdo|fecha|valor|tarjeta|ahorros?|corriente|usd|us|"
                         r"cajero|exito|proceso|manera|parte|banco|caso|transferencia|consumo|compra|pago|retiro|servicios?|"
                         r"exterior|\d.*)\b", re.I)
@@ -324,8 +338,8 @@ def _prose_names(text: str, links: str) -> list[str]:
         rest = text[m.end():]
         cut = CLIP.search(" " + fold(rest))
         name = rest[:max(0, cut.start() - 1)] if cut else rest
-        name = re.sub(r"(?i)^(?:(?:el|la)\s+)?(?:establecimiento|comercio|local|tienda|empresa|servicio|sr\.?a?|señora?)\s+",
-                      "", name.strip()).strip(" .\"«»'")
+        name = re.sub(r"(?i)^(?:(?:el|la)\s+)?(?:establecimiento|comercio|local|tienda|empresa|servicio|"
+                      r"compra paquetes?|recarga|planilla(?: de)?|sr\.?a?|señora?)\s+", "", name.strip()).strip(" .\"«»'")
         if name and len(name) <= 60 and _is_name(name) and not NOT_A_NAME.match(fold(name)):
             found.append(name)
     return found
@@ -412,20 +426,24 @@ def _amount(subject: str, fields: dict[str, str], prose: list[str]) -> float | N
 def read(subject: str, markup: str, sent: datetime, tz: ZoneInfo) -> tuple[str, dict]:
     lines = lines_of(markup)
     whole = fold("\n".join([subject, *lines]))
-    if ONE_TIME_CODE.search(NOT_A_SECRET.sub(" ", " ".join(whole.split()))):
+    if (CODE_IN_SUBJECT.search(NOT_A_SECRET.sub(" ", fold(subject))) or CODE_ON_ITS_OWN.search(NOT_A_SECRET.sub(" ", whole))
+            or ONE_TIME_CODE.search(NOT_A_SECRET.sub(" ", " ".join(whole.split())))):
         return "code", {}
     fields, prose = fields_of(lines)
     prose = [line for line in prose if not FOOTER.match(fold(line))]
     told = fold("\n".join([subject, *prose]))
     if FAILED.search(told) or NOT_YET.search(told) or NOT_A_MOVEMENT.search(fold(subject)):
         return "ignored", {}
+    if PROMOTION.search(told) and not {"date", "account"} & fields.keys():
+        return "ignored", {}
     amount = _amount(subject, fields, prose)
     kind = _kind_of([subject, fields.get("type", ""), *prose])
     if not amount:
         return "ignored", {}
     if kind in ("", "transfer"):
-        kind = ("in" if "sender" in fields else "out" if "receiver" in fields else "purchase" if "merchant" in fields
-                else "cash" if "place" in fields and "cajero" in told.lower() else kind)
+        kind = ("in" if "sender" in fields else "out" if "receiver" in fields else
+                "purchase" if {"merchant", "spot"} & fields.keys() else
+                "cash" if "place" in fields and "cajero" in told.lower() else kind)
     if kind in ("", "transfer"):
         return ("unread", {"shape": shape_of(subject, lines)}) if MOVEMENT.search(told) else ("ignored", {})
     move = _move(kind, amount, subject, fields, prose, lines)
@@ -451,7 +469,7 @@ def _move(kind: str, amount: float, subject: str, fields: dict[str, str], prose:
                   "Débito"),
         "payment": (fields.get("merchant") or fields.get("receiver") or fields.get("service") or concept, "a|en|de",
                     "Pago"),
-        "out": (fields.get("receiver"), "a favor de|a nombre de|a|para", "Transferencia"),
+        "out": (fields.get("receiver"), "a favor de|a nombre de|a la cuenta de|a|para", "Transferencia"),
         "in": (fields.get("sender"), "", "Depósito"),
         "cash": ("Retiro", "", "Retiro"), "own": ("Entre tus cuentas", "", ""), "saving": ("Ahorro", "", ""),
         "card": ("Pago de tarjeta", "", ""),
@@ -461,6 +479,10 @@ def _move(kind: str, amount: float, subject: str, fields: dict[str, str], prose:
         raw = _sender_in_prose(text)
     if not raw and links:
         raw = next(iter(_prose_names(text, links)), "")
+    if not raw and kind == "purchase" and re.match(r"[^\W\d]", fields.get("spot", "")):
+        raw = fields["spot"]
+    if not raw and kind == "out":
+        raw = fields.get("bank", "")
     if raw and kind in ("in", "out") and _same_person(raw, lines):
         kind, raw = "own", "Entre tus cuentas"
     salary = kind == "in" and bool(SALARY.search(fold(f"{concept} {text}")))

@@ -1027,6 +1027,8 @@ def test_finance(tmp_path):
         box = three_months(now)
         secret = box.add(now - timedelta(days=9), "Compra en línea", "Tu código de seguridad para la compra por $45.00 es:",
                          "482913")
+        alone = box.add(now - timedelta(days=9), "Ingreso a tu banca", "Código de seguridad", "482914")
+        box.other_layouts(now - timedelta(days=6))
         box.add(now - timedelta(days=8), "Aviso", "Movimiento registrado", "Transferencia", "Importe final 45.20 dolares",
                 "ZUTANO")
         fake = box.add(now - timedelta(days=7), "Aviso de consumo", "Establecimiento: ESTAFA", "Valor: USD 900.00",
@@ -1067,7 +1069,7 @@ def test_finance(tmp_path):
         mark = len(wa.sent)
         output, script = run_google("connect")
         assert "Listo" in output and script["triggers"] == [{"name": "forwardBankNotices", "minutes": 5}], output
-        assert secret not in script["posts"] and fake not in script["posts"], "un código o un banco falso no salen de Gmail"
+        assert not {secret, alone, fake} & set(script["posts"]), "un código o un banco falso no salen de Gmail"
         intro = told(mark, "Ya leí los correos de tu banco")
         assert "De este sueldo te sobrarán" in intro["message"] and "En efectivo gastas unos $35" in intro["message"], intro
         assert _post(w, "connect", connect)[1]["synced"], "la página de conexión ve que terminó"
@@ -1081,7 +1083,11 @@ def test_finance(tmp_path):
         assert _post(w, "open", opened)[0] == 403 and _post(w, "page", {})[0] == 403, "un enlace abre un solo teléfono"
         assert [f["label"] for f in page["fixed"]] == ["Netflix", "Claro"] and page["payday"]["days"] == [15, 31], page["fixed"]
         assert [(s["people"], s["paid"][0]["name"]) for s in page["splits"]] == [(3, "Ana")], page["splits"]
-        assert "XXXXXX" in page["unread"][0]["shape"] and page["skipped"] == 1, page["unread"]
+        assert "XXXXXX" in page["unread"][0]["shape"] and page["skipped"] == 2, page["unread"]
+        found = {m["label"]: (m["kind"], m["amount"]) for m in page["moves"]}
+        assert found["Steam"] == ("spend", 11.5) and found["Movistar"] == ("spend", 5.35), found
+        assert found["Banco de Prueba"] == ("spend", 20) and not {20, 5000} & {
+            m["amount"] for m in page["moves"] if m["label"] != "Banco de Prueba"}, "una promoción no es un gasto"
         page = _post(w, "balance", {"amount": 200}, cookie)[1]
         assert page["balance"] == 200 and page["forecast"]["from_balance"], page["forecast"]
         page = _post(w, "category", {"label": "KFC", "category": "Ocio"}, cookie)[1]

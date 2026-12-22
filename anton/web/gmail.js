@@ -15,7 +15,9 @@ const BANKS = ["bancobolivariano", "bancodelaustro", "bancodelpacifico", "bancog
   "tarjetasbancopichincha"];
 const BANK_ADDRESS = new RegExp(`@([\\w-]+\\.)*(${BANKS.join("|")})\\.(com|com\\.ec|fin\\.ec|ec|app)$`, "i");
 const ONE_TIME_CODE = /\b(c[oó]digo|clave|token|pin|otp)\b(([^.,;]|\.\d){0,100}?\bes\b\s*:?|[^.,;:]{0,40}:)\s*\d{4,8}\b/i;
-const NOT_A_SECRET = /c[oó]digo\s+(de\s+)?(autorizaci[oó]n|transacci[oó]n|comercio|referencia|operaci[oó]n)/gi;
+const CODE_ON_ITS_OWN = /\b(c[oó]digo|clave|token|pin|otp)\b[^\n.]{0,40}\n\d(\s?\d){3,7}(\n|$)/i;
+const CODE_IN_SUBJECT = /\b(c[oó]digos?|claves?|token|otp|contrase[nñ]a)\b/i;
+const NOT_A_SECRET = /c[oó]digo\s+(de\s+)?(autorizaci[oó]n|transacci[oó]n|comercio|referencia|operaci[oó]n|qr)/gi;
 const DAY = 24 * 60 * 60 * 1000;
 const FIRST_DAYS = 120;
 const THREADS_PER_PAGE = 25;
@@ -61,8 +63,11 @@ function isFromBank(message, others) {
 }
 
 function hasOneTimeCode(message) {
-  const text = `${message.getSubject()} ${message.getBody().replace(/<[^>]*>/g, " ")}`;
-  return ONE_TIME_CODE.test(text.replace(/&nbsp;|\s+/g, " ").replace(NOT_A_SECRET, " "));
+  const subject = message.getSubject().replace(NOT_A_SECRET, " ");
+  const body = message.getBody().replace(/<(style|script|title)\b[\s\S]*?<\/\1>|<!--[\s\S]*?-->/gi, " ").replace(/\s+/g, " ");
+  const lines = `${subject}\n${body.replace(/<[^>]*>/g, "\n").replace(/&nbsp;|&zwnj;/g, " ")}`
+    .replace(/ *\n\s*/g, "\n").replace(NOT_A_SECRET, " ");
+  return CODE_IN_SUBJECT.test(subject) || CODE_ON_ITS_OWN.test(lines) || ONE_TIME_CODE.test(lines.replace(/\s+/g, " "));
 }
 
 function asNotice(message) {
