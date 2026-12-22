@@ -4,7 +4,7 @@
 // this same server, and Anton tells the group. k "page": a page Anton built for the group (calendar, list, checklist,
 // quiz, table, text, people). k "dino": the game (dino.js), with the group's ranking at /api/dino/<board>.
 
-import { dino } from "./dino.js?v=6";
+import { dino } from "./dino.js?v=7";
 
 const COLORS = ["#346BF1", "#CDB98A", "#D4A28C", "#C99AAE", "#B5A8D6", "#9FB4CC", "#9CBFA6", "#D9D3CA"];
 const app = document.getElementById("app");

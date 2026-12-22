@@ -630,6 +630,14 @@ def test_dino(tmp_path):
         button = play(GROUP)
         game = _page(button["url"])
         assert game["k"] == "dino" and game["g"] == "Curso de prueba" and "ranking" in button["message"], button
+        web, loaded, pending = f"http://127.0.0.1:{w.port}/g/", set(), {"app.js"}
+        while pending:
+            script = pending.pop()
+            status, body = _http("GET", web + script)
+            assert status == 200, script
+            loaded.add(script)
+            pending |= set(re.findall(r'from "\./([\w-]+\.js)', body["text"])) - loaded
+        assert "dino.js" in loaded, "la página carga el juego"
         ranking = f"http://127.0.0.1:{w.port}/g/api/dino/{game['board']}"
         assert _http("GET", ranking) == (200, {"rows": []})
         for name, score in (("Leo", 120), ("Camila", 300), ("  LEO ", 450), ("Leo", 90)):
