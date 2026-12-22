@@ -65,6 +65,16 @@ CREATE TABLE IF NOT EXISTS watches (id INTEGER PRIMARY KEY, chat TEXT NOT NULL, 
   at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS quotas (agent TEXT NOT NULL, name TEXT NOT NULL, used REAL NOT NULL, resets TEXT NOT NULL,
   read_at TEXT NOT NULL, warned INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(agent, name));
+CREATE TABLE IF NOT EXISTS finance (chat TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS finance_keys (hash TEXT PRIMARY KEY, chat TEXT NOT NULL, kind TEXT NOT NULL,
+  tab TEXT NOT NULL DEFAULT '', expires TEXT NOT NULL, used TEXT);
+CREATE TABLE IF NOT EXISTS finance_mails (chat TEXT NOT NULL, id TEXT NOT NULL, at TEXT NOT NULL, result TEXT NOT NULL,
+  shape TEXT NOT NULL DEFAULT '', PRIMARY KEY(chat, id));
+CREATE TABLE IF NOT EXISTS finance_moves (chat TEXT NOT NULL, id TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL,
+  amount REAL NOT NULL, label TEXT NOT NULL, category TEXT NOT NULL, person INTEGER NOT NULL, salary INTEGER NOT NULL,
+  via TEXT NOT NULL, balance REAL, ref TEXT NOT NULL, exact INTEGER NOT NULL, PRIMARY KEY(chat, id));
+CREATE TABLE IF NOT EXISTS finance_notes (id INTEGER PRIMARY KEY, chat TEXT NOT NULL, text TEXT NOT NULL,
+  button TEXT NOT NULL DEFAULT '', tab TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
 """
 
 
@@ -112,6 +122,14 @@ def human(at: datetime, tz: ZoneInfo) -> str:
 def bare(user_id) -> str:
     """«593…@s.whatsapp.net», «593…:12@…» or «1234…@lid» → its digits."""
     return re.sub(r"[:@].*$", "", str(user_id or "").strip()).lstrip("+")
+
+
+def own_ids() -> set[str]:
+    try:
+        creds = json.loads((settings.whatsapp_session() / "creds.json").read_text("utf-8"))
+        return {bare((creds.get("me") or {}).get(k)) for k in ("id", "lid")} - {""}
+    except (OSError, ValueError):
+        return set()
 
 
 def jid(person: str) -> str:
@@ -340,4 +358,5 @@ def groups_of(conn: sqlite3.Connection, ids) -> list[str]:
         inside = {i for p in data.get("participants") or [] for i in p.get("ids", [])} | set(data.get("added_by") or [])
         if set(ids) & inside:
             chats.add(row["chat"])
-    return sorted(c for c in chats if c.endswith("@g.us") and not load(conn, c).get("left_at"))
+    private = {r["chat"] for r in conn.execute("SELECT chat FROM finance")}
+    return sorted(c for c in chats - private if c.endswith("@g.us") and not load(conn, c).get("left_at"))

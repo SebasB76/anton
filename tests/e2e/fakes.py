@@ -1,8 +1,8 @@
 """Local stand-ins for what Anton reaches outside its container, used only by the E2E.
 
 FakeWhatsApp stands in for Hermes' WhatsApp bridge (bridge.js plus anton/bridge/*.js, a Baileys client on
-localhost): Hermes adopts it as a bridge already running, takes what people write from GET /messages and records
-every message it sends (POST /send, /send-poll, /send-url-button…). GET /anton/group/<id> lists a group's
+localhost): Hermes starts BRIDGE_JS as its bridge, which proves the session's token and hands every call to
+FakeWhatsApp. It gives Hermes what people write on GET /messages and records every message it sends (POST /send, /send-poll, /send-url-button…). GET /anton/group/<id> lists a group's
 participants with their admin flag, as anton/bridge/groups.js does.
 
 ScriptedLLM stands in for the model's OpenAI-compatible API: a script reads each request and answers with text or
@@ -60,6 +60,26 @@ class _Quiet(BaseHTTPRequestHandler):
             pass
 
 
+BRIDGE_JS = """const http = require('node:http');
+const { createHmac } = require('node:crypto');
+const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
+const token = process.env.HERMES_WHATSAPP_BRIDGE_TOKEN || '';
+http.createServer((req, res) => {
+  if (req.url === '/auth-proof') {
+    const authProof = createHmac('sha256', token).update(req.headers['x-hermes-bridge-challenge'] || '').digest('hex');
+    res.setHeader('Content-Type', 'application/json');
+    return res.end(JSON.stringify({ authProof }));
+  }
+  const call = http.request('%s' + req.url, { method: req.method, headers: req.headers }, (answer) => {
+    res.writeHead(answer.statusCode, answer.headers);
+    answer.pipe(res);
+  });
+  call.on('error', () => res.writeHead(502).end());
+  return req.pipe(call);
+}).listen(port, '127.0.0.1');
+"""
+
+
 class FakeWhatsApp(_Server):
     BOT = "593990000000@s.whatsapp.net"
     BOT_LID = "880000000000001@lid"
@@ -67,6 +87,7 @@ class FakeWhatsApp(_Server):
     def __init__(self, script: Path):
         super().__init__(_WhatsAppHandler)
         self.script = script
+        script.write_text(BRIDGE_JS % self.base)
         self.inbox: list[dict] = []
         self.sent: list[dict] = []
         self.members: dict[str, set[str]] = {}

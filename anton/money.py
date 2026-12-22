@@ -1,0 +1,365 @@
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from statistics import median
+from zoneinfo import ZoneInfo
+
+DAY = timedelta(days=1)
+CASH, SAVED = "Efectivo", "Ahorro"
+SHAREABLE = ("Comida fuera", "Ocio", "Transporte", "Supermercado", "Café y snacks", "Suscripciones", "Casa")
+UNNAMED = ("Compra con tarjeta", "Débito", "Débito automático", "Pago", "Transferencia")
+LAST_DAY = 31
+ONE_OFF = 8
+
+
+@dataclass
+class Move:
+    id: str
+    at: datetime
+    kind: str
+    amount: float
+    label: str
+    category: str = "Otros"
+    person: bool = False
+    salary: bool = False
+    via: str = ""
+    balance: float | None = None
+    ref: str = ""
+    exact: bool = False
+    split: "Split | None" = None
+    settles: "Split | None" = None
+    canceled: bool = False
+
+
+@dataclass
+class Split:
+    buy: Move
+    people: int
+    paid: list[Move] = field(default_factory=list)
+
+    @property
+    def share(self) -> float:
+        return round(self.buy.amount / self.people, 2)
+
+    @property
+    def missing(self) -> int:
+        return self.people - 1 - len(self.paid)
+
+
+@dataclass
+class Fixed:
+    label: str
+    category: str
+    amount: float
+    day: int
+    next: datetime
+    times: int
+    kind: str
+
+
+@dataclass
+class Payday:
+    name: str
+    label: str
+    amount: float
+    days: list[int]
+    last: datetime
+    next: datetime
+
+
+@dataclass
+class Span:
+    start: datetime
+    end: datetime
+    amount: float
+    open: bool = False
+
+
+def _month_end(at: datetime) -> int:
+    return ((at.replace(day=28) + 4 * DAY).replace(day=1) - DAY).day
+
+
+def _on_day(at: datetime, day: int) -> bool:
+    return at.day == min(day, _month_end(at))
+
+
+def _next_month(at: datetime) -> datetime:
+    following = (at.replace(day=28) + 4 * DAY).replace(day=1)
+    return following.replace(day=min(at.day, _month_end(following)))
+
+
+def midnight(at: datetime) -> datetime:
+    return at.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def week_start(at: datetime) -> datetime:
+    return midnight(at) - timedelta(days=at.weekday())
+
+
+def month_start(at: datetime, back: int = 0) -> datetime:
+    start = midnight(at).replace(day=1)
+    for _ in range(back):
+        start = (start - DAY).replace(day=1)
+    return start
+
+
+class Picture:
+    def __init__(self, moves: list[Move], now: datetime, tz: ZoneInfo, fixes: dict | None = None,
+                 stated: tuple[datetime, float] | None = None):
+        fixes = fixes or {}
+        self.now, self.tz = now.astimezone(tz), tz
+        self.ignored, self.categories = set(fixes.get("ignored") or []), fixes.get("categories") or {}
+        self.moves = self._clean(moves)
+        self.has_credit = any(m.kind == "spend" and m.via == "credit" for m in self.moves)
+        self.payday = self._payday()
+        self.fixed = self._fixed()
+        self.splits = self._splits()
+        self.spans, self.cash_per_day, self.wallet = self._cash()
+        self.fixed_labels = {f.label for f in self.fixed}
+        self.everyday = self._everyday()
+        self.balance = self._balance(stated)
+        self._forecast()
+
+    def _clean(self, moves: list[Move]) -> list[Move]:
+        kept: list[Move] = []
+        for m in sorted((m for m in moves if m.at <= self.now + timedelta(minutes=1)), key=lambda m: m.at):
+            m.at = m.at.astimezone(self.tz)
+            m.category = self.categories.get(m.label, m.category)
+            m.split = m.settles = None
+            m.canceled = False
+            twin = next((k for k in reversed(kept[-12:]) if self._same_notice(k, m)), None)
+            if twin is None:
+                kept.append(m)
+            elif twin.label in UNNAMED and m.label not in UNNAMED:
+                kept[kept.index(twin)] = m
+        for m in kept:
+            if m.kind == "refund":
+                paid = next((k for k in reversed(kept) if k.kind == "spend" and not k.canceled and k.at < m.at
+                             and k.amount == m.amount and m.at - k.at < 60 * DAY
+                             and (k.label == m.label or m.label == "Reverso")), None)
+                if paid:
+                    paid.canceled = m.canceled = True
+            if m.kind == "in" and not m.salary:
+                sent = next((k for k in kept if k.kind == "spend" and k.via == "transfer" and k.amount == m.amount
+                             and abs(k.at - m.at) < timedelta(minutes=15) and not k.canceled), None)
+                if sent:
+                    sent.canceled = m.canceled = True
+        return kept
+
+    @staticmethod
+    def _same_notice(a: Move, b: Move) -> bool:
+        if a.kind != b.kind or a.amount != b.amount or abs(b.at - a.at) > timedelta(minutes=3):
+            return False
+        if a.ref and b.ref and a.ref != b.ref:
+            return False
+        if a.label != b.label:
+            return a.label in UNNAMED or b.label in UNNAMED
+        return bool(a.ref and a.ref == b.ref) or (a.exact and b.exact and a.at == b.at)
+
+    def is_spend(self, m: Move) -> bool:
+        if m.canceled or m.category == SAVED:
+            return False
+        return m.kind == "spend" or (m.kind == "card" and not self.has_credit)
+
+    @staticmethod
+    def cost(m: Move) -> float:
+        return m.split.share if m.split else m.amount
+
+    def _payday(self) -> Payday | None:
+        payers = defaultdict(list)
+        for m in self.moves:
+            if m.kind == "in" and not m.canceled:
+                payers["Sueldo" if m.salary else m.label].append(m)
+        best = None
+        for label, pays in payers.items():
+            if f"payday:{label}" in self.ignored:
+                continue
+            gaps = [(b.at - a.at) / DAY for a, b in zip(pays, pays[1:])]
+            steady = [g for g in gaps if 11 <= g <= 19 or 26 <= g <= 35]
+            alike = max(p.amount for p in pays) <= 1.6 * min(p.amount for p in pays)
+            if pays[0].salary:
+                fits = True
+            else:
+                fits = len(pays) >= 2 and alike and len(steady) == len(gaps) and pays[-1].amount >= 40
+            if fits and self.now - pays[-1].at < 45 * DAY and (best is None or sum(p.amount for p in pays[-2:]) >
+                                                               sum(p.amount for p in best[1][-2:])):
+                best = (label, pays)
+        if not best:
+            return None
+        label, pays = best
+        groups: list[list[int]] = []
+        for day in sorted(LAST_DAY if p.at.day >= 28 else p.at.day for p in pays[-8:]):
+            if groups and day - groups[-1][-1] <= 3:
+                groups[-1].append(day)
+            else:
+                groups.append([day])
+        if len(groups) > 1 and groups[0][0] <= 2 and groups[-1][-1] == LAST_DAY:
+            groups.pop(0)
+        days = [Counter(g).most_common(1)[0][0] for g in groups]
+        next_at = midnight(self.now) + DAY
+        while not any(_on_day(next_at, d) for d in days) or (next_at - pays[-1].at) / DAY < 7:
+            next_at += DAY
+        return Payday("sueldo" if pays[0].salary else "depósito", label, pays[-1].amount, days, pays[-1].at, next_at)
+
+    def _fixed(self) -> list[Fixed]:
+        groups = defaultdict(list)
+        for m in self.moves:
+            if m.kind in ("saving", "own") or (m.kind == "spend" and not m.canceled and m.label not in UNNAMED):
+                groups[m.label].append(m)
+        found = []
+        for label, charges in groups.items():
+            if f"fixed:{label}" in self.ignored:
+                continue
+            apart = [m for i, m in enumerate(charges) if not i or m.at - charges[i - 1].at > DAY]
+            gaps = [(b.at - a.at) / DAY for a, b in zip(apart, apart[1:])]
+            monthly = [g for g in gaps if abs(g - 30.4) <= 3]
+            if not gaps or len(monthly) / len(gaps) < 0.6:
+                continue
+            last = charges[-1]
+            alike = max(m.amount for m in charges) <= 1.35 * min(m.amount for m in charges)
+            if not alike or (len(apart) < 3 and last.via != "service" and last.category not in (
+                    "Suscripciones", "Celular e internet", "Casa") and len({m.amount for m in charges}) > 1):
+                continue
+            coming = _next_month(last.at).replace(hour=9, minute=0)
+            if coming < self.now - 10 * DAY:
+                continue
+            found.append(Fixed(label, last.category, last.amount, last.at.day, coming, len(apart), last.kind))
+        return sorted(found, key=lambda f: f.day)
+
+    def _splits(self) -> list[Split]:
+        splits: dict[str, Split] = {}
+        for pay in self.moves:
+            if pay.kind != "in" or not pay.person or pay.canceled or (self.payday and pay.label == self.payday.label):
+                continue
+            best = None
+            for buy in reversed(self.moves):
+                if not (self.is_spend(buy) and not buy.person and buy.category in SHAREABLE and buy.at < pay.at
+                        and pay.at - buy.at < 8 * DAY) or f"split:{buy.id}" in self.ignored:
+                    continue
+                known = splits.get(buy.id)
+                for people in range(2, 6):
+                    if known and (known.people != people or not known.missing
+                                  or any(p.label == pay.label for p in known.paid)):
+                        continue
+                    miss = abs(buy.amount / people - pay.amount)
+                    if miss <= 0.05 and (best is None or miss < best[2] - 0.004):
+                        best = (buy, people, miss)
+            if best:
+                split = splits.setdefault(best[0].id, Split(best[0], best[1]))
+                split.paid.append(pay)
+                pay.settles = best[0].split = split
+        return list(splits.values())
+
+    def _cash(self) -> tuple[list[Span], float, float]:
+        visits = [m for m in self.moves if m.kind == "cash" and not m.canceled]
+        if not visits:
+            return [], 0.0, 0.0
+        spans = [Span(a.at, b.at, a.amount) for a, b in zip(visits, visits[1:])]
+        recent, last = spans[-6:], visits[-1]
+        days = sum((s.end - s.start) / DAY for s in recent)
+        per_day = sum(s.amount for s in recent) / days if days >= 3 else last.amount / 14
+        spans.append(Span(last.at, last.at + DAY * (last.amount / per_day), last.amount, True))
+        return spans, round(per_day, 2), round(max(0.0, last.amount - per_day * ((self.now - last.at) / DAY)), 2)
+
+    def cash_spent(self, start: datetime, end: datetime) -> float:
+        end = min(end, self.now)
+        total = 0.0
+        for s in self.spans:
+            shared = min(end, s.end) - max(start, s.start)
+            if shared > timedelta(0):
+                total += s.amount * (shared / max(s.end - s.start, timedelta(minutes=1)))
+        return total
+
+    def spends(self, start: datetime, end: datetime) -> list[Move]:
+        return [m for m in self.moves if self.is_spend(m) and start <= m.at < end]
+
+    def bank_spent(self, start: datetime, end: datetime) -> float:
+        return sum(self.cost(m) for m in self.spends(start, end))
+
+    def spent(self, start: datetime, end: datetime) -> float:
+        return round(self.bank_spent(start, end) + self.cash_spent(start, end), 2)
+
+    def by_category(self, start: datetime, end: datetime) -> list[tuple[str, float]]:
+        totals = Counter({CASH: self.cash_spent(start, end)})
+        for m in self.spends(start, end):
+            totals[m.category] += self.cost(m)
+        return [(c, round(v, 2)) for c, v in totals.most_common() if v >= 0.01]
+
+    def _everyday(self) -> float:
+        self.one_offs: list[Move] = []
+        if not self.moves:
+            return 0.0
+        start = max(self.moves[0].at, self.now - 28 * DAY)
+        days = max(7.0, (self.now - start) / DAY)
+        loose = [m for m in self.spends(start, self.now + DAY) if m.label not in self.fixed_labels]
+        usual, visits = median(self.cost(m) for m in loose) if loose else 0, Counter(m.label for m in loose)
+        self.one_offs = [m for m in loose if visits[m.label] == 1 and self.cost(m) > ONE_OFF * usual]
+        repeated = sum(self.cost(m) for m in loose if m not in self.one_offs)
+        return round((repeated + self.cash_spent(start, self.now)) / days, 2)
+
+    def _flow(self, since: datetime) -> float:
+        total = 0.0
+        for m in self.moves:
+            if m.at > since and not m.canceled and m.via != "credit":
+                total += m.amount if m.kind in ("in", "refund") else -m.amount if m.kind in (
+                    "spend", "cash", "card", "saving") else 0
+            elif m.at > since and m.kind == "card" and not m.canceled:
+                total -= m.amount
+        return total
+
+    def _balance(self, stated: tuple[datetime, float] | None) -> float | None:
+        noted = [(m.at, m.balance) for m in self.moves if m.balance is not None and m.via != "credit"]
+        if stated:
+            noted.append((stated[0].astimezone(self.tz), stated[1]))
+        if not noted:
+            return None
+        at, balance = max(noted, key=lambda n: n[0])
+        return round(balance + self._flow(at), 2)
+
+    def _forecast(self) -> None:
+        pay = self.payday
+        self.until = pay.next if pay else midnight(self.now) + 15 * DAY
+        self.days = max(1, round((self.until - midnight(self.now)) / DAY))
+        self.bills = [f for f in self.fixed if self.now < f.next < self.until]
+        self.free: float | None = None
+        has_history = bool(self.moves) and self.now - self.moves[0].at >= 14 * DAY
+        if has_history and self.balance is not None:
+            self.free = self.balance + self.wallet
+        elif has_history and pay:
+            self.free = pay.amount + self._flow(pay.last) + self.wallet
+        if self.free is None:
+            self.leftover = self.runs_out = None
+            return
+        self.free = round(self.free - sum(b.amount for b in self.bills), 2)
+        self.leftover = round(self.free - self.everyday * self.days, 2)
+        self.runs_out = self.now + DAY * min(400.0, max(0.0, self.free / max(1.0, self.everyday)))
+
+    def usual_week(self) -> tuple[float, dict[str, float]] | None:
+        start, elapsed = week_start(self.now), self.now - week_start(self.now)
+        past = [start - timedelta(weeks=n) for n in range(1, 5)]
+        past = [p for p in past if self.moves and p >= week_start(self.moves[0].at)]
+        if len(past) < 2:
+            return None
+        by_category: Counter = Counter()
+        for p in past:
+            for category, amount in self.by_category(p, p + elapsed):
+                by_category[category] += amount / len(past)
+        return sum(self.spent(p, p + elapsed) for p in past) / len(past), dict(by_category)
+
+    def charged_twice(self, m: Move) -> Move | None:
+        if m.kind != "spend" or m.person or m.canceled:
+            return None
+        alike = [k for k in self.moves if k.kind == "spend" and k.label == m.label and k.amount == m.amount]
+        pairs = [(a, b) for a, b in zip(alike, alike[1:]) if b.at - a.at < timedelta(minutes=30)]
+        if len(pairs) == 1 and pairs[0][1] is m:
+            return pairs[0][0]
+        return None
+
+    def raised(self, m: Move) -> float | None:
+        past = [k for k in self.moves if k.label == m.label and k.kind == "spend" and k.at < m.at - 20 * DAY]
+        if len(past) >= 2 and len({k.amount for k in past}) == 1 and past[0].amount < m.amount <= 2 * past[0].amount \
+                and any(abs((m.at - k.at) / DAY - 30.4) <= 4 for k in past[-1:]):
+            return past[0].amount
+        return None
