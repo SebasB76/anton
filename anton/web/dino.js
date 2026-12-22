@@ -195,7 +195,7 @@ export function dino(d, { el, show, head }) {
       remember("record", record);
     }
     best.textContent = `Récord ${pad(record)}`;
-    prompt.textContent = `${obstacle.bird ? "Te bajó un pájaro" : "Te comiste un cactus"} · Toca para volver a jugar`;
+    prompt.textContent = `${obstacle.bird ? "Te bajó un pájaro" : "Te comiste un cactus"} · Toca para repetir`;
     prompt.hidden = false;
     publish();
   }
