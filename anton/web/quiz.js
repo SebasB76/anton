@@ -1,4 +1,4 @@
-import { count, el, icon, plain, rich } from "./ui.js?v=8";
+import { count, el, icon, plain, rich } from "./ui.js?v=9";
 
 const LETTERS = "ABCDEF";
 const RING = 2 * Math.PI * 42;

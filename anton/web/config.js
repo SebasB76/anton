@@ -1,4 +1,4 @@
-import { COLORS, accent, count, el, head, icon, keep, message, rich, show } from "./ui.js?v=8";
+import { COLORS, accent, count, el, head, icon, keep, message, rich, show } from "./ui.js?v=9";
 
 const SPENT = "Este enlace ya no sirve. Pídeme otro por WhatsApp.";
 const MOST = 20, SPARE = 24;

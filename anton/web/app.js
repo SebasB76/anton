@@ -1,7 +1,7 @@
-import { config } from "./config.js?v=8";
-import { dino } from "./dino.js?v=8";
-import { page } from "./page.js?v=8";
-import { accent, keep, kept, message } from "./ui.js?v=8";
+import { config } from "./config.js?v=9";
+import { dino } from "./dino.js?v=9";
+import { page } from "./page.js?v=9";
+import { accent, keep, kept, message } from "./ui.js?v=9";
 
 const SCREENS = { config, dino, page };
 

@@ -1,12 +1,21 @@
-import { BIRD, CACTUS, DINO_X, TALL, W, createScene, height, width } from "./dino-scene.js?v=8";
-import { el, head, icon, show } from "./ui.js?v=8";
+import { BIRD, CACTUS, DINO_X, TALL, W, createScene, height, width } from "./dino-scene.js?v=9";
+import { el, head, icon, show } from "./ui.js?v=9";
 
 const DINO_W = 40, DINO_H = 40, DUCK_H = 26;
-const JUMP = 560, GRAVITY = 2000, DROP = 6000, EARLY_JUMP = 0.13;
-const START_SPEED = 240, TOP_SPEED = 500, SPEED_UP = 4.5;
-const STEP = 1 / 120, MAX_SCORE = 99999, BIRDS_FROM = 250, RESTART_AFTER = 450, REFRESH = 10000;
+const JUMP = 640, GRAVITY = 2700, DROP = 7500, EARLY_JUMP = 0.13;
+const LEVELS = [
+  { from: 0, speed: 310, gap: 0.85, spread: 0.65, most: 1, birds: 0, pairs: 0 },
+  { from: 100, speed: 360, gap: 0.78, spread: 0.65, most: 2, birds: 0.2, pairs: 0 },
+  { from: 300, speed: 415, gap: 0.72, spread: 0.6, most: 3, birds: 0.3, pairs: 0.2 },
+  { from: 600, speed: 470, gap: 0.68, spread: 0.55, most: 3, birds: 0.35, pairs: 0.3 },
+  { from: 1000, speed: 525, gap: 0.64, spread: 0.5, most: 4, birds: 0.35, pairs: 0.35 },
+  { from: 1500, speed: 570, gap: 0.62, spread: 0.45, most: 4, birds: 0.4, pairs: 0.4 },
+  { from: 2200, speed: 610, gap: 0.6, spread: 0.4, most: 4, birds: 0.4, pairs: 0.45 },
+];
+const SPEED_UP = 60, PAIR_GAP = 0.54, FLOCK = 0.5;
+const STEP = 1 / 120, MAX_SCORE = 99999, RESTART_AFTER = 450, REFRESH = 10000;
 const MILESTONE = 100, CHEER_FOR = 1500, CLIMB = 420, MEDALS = ["🥇", "🥈", "🥉"];
-const BIRD_LOW = 6, BIRD_AT_HEAD = 32;
+const BIRD_LOW = 6, BIRD_AT_HEAD = 24, BIRD_ABOVE = 58;
 
 const pad = (n) => String(n).padStart(5, "0");
 const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -20,23 +29,33 @@ function remember(key, value) {
 }
 
 function newRun() {
-  return { distance: 0, speed: START_SPEED, height: 0, rise: 0, ducking: false, wanted: 0, nextIn: W * 0.6, obstacles: [] };
+  return { distance: 0, speed: LEVELS[0].speed, height: 0, rise: 0, ducking: false, wanted: 0, nextIn: W * 0.6, obstacles: [] };
 }
 
-function spawn(run) {
-  if (run.distance / 10 > BIRDS_FROM && Math.random() < 0.3) {
-    return { bird: true, x: W, lift: Math.random() < 0.5 ? BIRD_LOW : BIRD_AT_HEAD, w: width(BIRD[0]), h: height(BIRD[0]) };
-  }
+const levelAt = (reached) => LEVELS.findLastIndex((level) => reached >= level.from);
+
+function birds(x) {
+  const lifts = Math.random() < 0.35 ? [BIRD_LOW] : Math.random() < FLOCK ? [BIRD_AT_HEAD, BIRD_ABOVE] : [BIRD_AT_HEAD];
+  return lifts.map((lift) => ({ bird: true, x, lift, w: width(BIRD[0]), h: height(BIRD[0]) }));
+}
+
+function cacti(x, most) {
   const sprite = Math.random() < 0.5 ? CACTUS : TALL;
-  const most = sprite === CACTUS ? 3 : 2;
-  const count = run.speed < START_SPEED + 30 ? 1 : 1 + Math.floor(Math.random() * most);
-  return { sprite, count, x: W, lift: 0, w: width(sprite) * count, h: height(sprite) };
+  const count = 1 + Math.floor(Math.random() * (sprite === TALL ? Math.min(2, most) : most));
+  return { sprite, count, x, lift: 0, w: width(sprite) * count, h: height(sprite) };
+}
+
+function spawn(run, level) {
+  if (Math.random() < level.birds) return birds(W);
+  const first = cacti(W, level.most);
+  if (Math.random() >= level.pairs) return [first];
+  return [first, cacti(W + first.w + run.speed * PAIR_GAP, 1)];
 }
 
 function advance(run) {
-  const moved = run.speed * STEP;
+  const moved = run.speed * STEP, level = LEVELS[levelAt(run.distance / 10)];
   run.distance += moved;
-  run.speed = Math.min(TOP_SPEED, run.speed + SPEED_UP * STEP);
+  run.speed = Math.min(level.speed, run.speed + SPEED_UP * STEP);
   if (run.height > 0 || run.rise > 0) {
     run.rise -= (run.ducking ? DROP : GRAVITY) * STEP;
     run.height = Math.max(0, run.height + run.rise * STEP);
@@ -47,9 +66,9 @@ function advance(run) {
   run.obstacles = run.obstacles.filter((o) => o.x + o.w > 0);
   run.nextIn -= moved;
   if (run.nextIn <= 0) {
-    const obstacle = spawn(run);
-    run.obstacles.push(obstacle);
-    run.nextIn = obstacle.w + run.speed * (0.95 + Math.random() * 0.9);
+    const spawned = spawn(run, level), tail = spawned.at(-1);
+    run.obstacles.push(...spawned);
+    run.nextIn = tail.x + tail.w - W + run.speed * (level.gap + Math.random() * level.spread);
   }
   const low = run.ducking && run.height === 0;
   const body = { x: DINO_X + 8, y: run.height + 4, w: low ? DINO_W : DINO_W - 16, h: (low ? DUCK_H : DINO_H) - 10 };
@@ -146,12 +165,15 @@ export function dino(d) {
   }
 
   function advanced(before, reached) {
-    const passed = rivals.filter((row) => row.score >= before && row.score < reached).pop();
+    const passed = rivals.filter((row) => row.score >= before && row.score < reached).pop(), level = levelAt(reached);
     if (passed) {
       celebrate(`¡Pasaste a ${passed.name}!`);
       sound.pass();
     } else if (record && before <= record && reached > record) {
       celebrate("¡Nuevo récord!");
+      sound.pass();
+    } else if (level > levelAt(before)) {
+      celebrate(`Nivel ${level + 1}: más rápido`);
       sound.pass();
     } else if (Math.floor(reached / MILESTONE) > Math.floor(before / MILESTONE)) {
       sound.milestone();
