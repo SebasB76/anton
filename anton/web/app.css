@@ -66,19 +66,32 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 @media (prefers-reduced-motion: reduce) {
   .opt, .tg, .tg::after, .color { transition: none; }
 }
-.game { padding: 12px; touch-action: manipulation; }
-.hud { display: flex; justify-content: space-between; align-items: baseline; padding: 0 4px 8px; font-size: 14px; color: var(--ink-3); }
+.game { padding: 8px; touch-action: manipulation; }
+.hud { display: flex; align-items: center; gap: 10px; padding: 4px 8px 8px; font-size: 14px; color: var(--ink-2); }
+.goal { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hud b { font-size: 20px; color: var(--ink); }
 .stage { position: relative; }
-.track { display: block; width: 100%; aspect-ratio: 400 / 170; border-radius: var(--r-sm); background: var(--paper);
+.track { display: block; width: 100%; aspect-ratio: 400 / 250; border-radius: var(--r-sm); background: var(--paper);
   touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; }
-.track-note { position: absolute; inset: 14px 12px auto; text-align: center; font-weight: 500; font-size: 15px; pointer-events: none; }
+.track-note, .track-cheer { position: absolute; left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 24px);
+  border-radius: var(--r-sm); background: rgb(12 9 22 / .78); color: #fff; text-align: center; pointer-events: none; text-wrap: balance; }
+.track-note { top: 10%; padding: 8px 16px; }
+.track-note b, .track-note span { display: block; }
+.track-note b { font: 500 19px/1.2 var(--display); letter-spacing: -0.02em; }
+.track-note span { margin-top: 3px; font-size: 14px; color: rgb(255 255 255 / .8); }
+.track-cheer { top: 8%; padding: 6px 14px; font-weight: 500; font-size: 15px; animation: cheer 220ms var(--ease-out); }
+.mute { width: 44px; height: 44px; margin: -8px -6px -8px 0; border: 0; background: none; font-size: 17px; cursor: pointer; }
+.hud .pop { animation: pop 420ms var(--ease-out); }
+@keyframes cheer { from { opacity: 0; transform: translateY(6px); } }
+@keyframes pop { 30% { transform: scale(1.25); color: var(--accent); } }
+@media (prefers-reduced-motion: reduce) { .track-cheer, .hud .pop { animation: none; } }
 .pad { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 .pad .btn { height: 64px; border-radius: var(--r-sm); touch-action: none; }
 .places { list-style: none; margin: 0; padding: 0; }
 .places li { display: flex; gap: 12px; padding: 9px 0; }
 .places li + li { border-top: 1px solid var(--line-soft); }
 .places .pos { width: 20px; flex: none; color: var(--ink-3); }
+.places .medal { width: 20px; flex: none; }
 .places .x { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .places .me { color: var(--ink); font-weight: 500; }
 .places .me .pos { width: 24px; height: 24px; margin-right: -4px; border-radius: 50%; background: var(--accent); color: var(--on-accent);
