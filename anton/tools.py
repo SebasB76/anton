@@ -104,8 +104,8 @@ def group_update(args: dict, t: Turn) -> dict:
         save(conn, chat, data)
     if gated and not admin:
         who = t.name or "Alguien"
-        question = f"{who} propone: " + "; ".join(describe(c) for c in gated)
-        send_poll(chat, f"¿Aplico esto? {question}"[:255], ["✅ Sí, aplícalo", "❌ No"],
+        question = f"{who} propone " + "; ".join(describe(c) for c in gated)
+        send_poll(chat, f"¿Lo hago? {question}"[:255], ["✅ Sí, hazlo", "❌ No"],
                   {"kind": "decide", "who": "admins", "changes": gated, "proposer_name": who}, t.now)
         return {"hecho": done, "propuesta": question,
                 "message": "No es admin: mandé una encuesta al grupo donde solo cuenta el voto de un admin. Dilo en "
@@ -126,6 +126,19 @@ def group_ask(args: dict, t: Turn) -> dict:
                                         "action": str(args.get("action") or "")[:500]}, t.now)
     return {"message": "Encuesta enviada. No repitas las opciones en tu mensaje."
                        + (" Cuando alguien decida, te llega como un turno nuevo." if kind == "decide" else "")}
+
+
+PAGE_BUTTONS = {"calendar": "📅 Ver las fechas", "checklist": "✅ Ver la lista", "quiz": "✏️ Empezar el quiz",
+                "table": "📊 Ver la tabla", "people": "👥 Ver quién es quién"}
+
+
+def _button(wanted, page: dict) -> str:
+    label = str(wanted or "").strip()
+    if 0 < len(label) <= 20:
+        return label
+    if page["k"] == "dino":
+        return "🦖 Jugar"
+    return next((PAGE_BUTTONS[s["type"]] for s in page.get("s") or [] if s["type"] in PAGE_BUTTONS), "📄 Abrir la página")
 
 
 def group_page(args: dict, t: Turn) -> dict:
@@ -166,15 +179,15 @@ def group_page(args: dict, t: Turn) -> dict:
         if args.get("kind") == "config":
             sent = []
             for person, box in boxes:
-                text = (f"Para «{data.get('name') or 'tu grupo'}»: aquí prendes o apagas mis cargos, me agregas otros "
-                        "y me corriges lo que entendí mal.")
+                text = (f"Para «{data.get('name') or 'tu grupo'}»: aquí prendes o apagas mis cargos, agregas otros y "
+                        "me corriges si entendí algo mal.")
                 bridge.page(jid(person), text, "⚙️ Elegir mis cargos", page_url(config_page(data, box)))
                 note_sent(jid(person), text, t.now)
                 sent.append(person)
             return {"enviada_a": len(sent), "message": f"La página de cargos le llegó por privado a {len(sent)} "
                     "admin(s). Dilo en el grupo en una línea."}
         text = str(args.get("text") or title)[:1000]
-        bridge.page(target, text, str(args.get("button") or f"📄 {title}")[:20], page_url(page))
+        bridge.page(target, text, _button(args.get("button"), page), page_url(page))
     except bridge.BridgeError as exc:
         raise GroupError(f"WhatsApp no aceptó el mensaje ({exc}); inténtalo en un rato.") from None
     note_sent(target, f"{text} [página: {title}]", t.now)
@@ -344,7 +357,7 @@ TOOLS = [
     (group_page, "Manda una página que se abre dentro de WhatsApp, con el diseño de Anton y el color del grupo. kind "
      "«config»: la página donde un admin prende o apaga tus cargos, agrega otros, corrige lo que entendiste y elige el "
      "modo y el color; le llega por privado a cada admin. kind «page»: una página que armas tú (un calendario, una lista, "
-     "un simulacro, una tabla, quién hace qué) con «title», «intro», «text» (el mensaje sobre el botón), «button» y "
+     "un simulacro, una tabla, quién hace qué) con «title», «intro», «text» (el mensaje sobre el botón), «button» (hasta 20 letras) y "
      "«sections»: cada una {type, title, items}. type list: items [{text, detail?}]; calendar: [{date YYYY-MM-DD, "
      "time?, text, detail?}]; checklist: [{text, who?, done?}]; quiz: [{question, options[2-6], answer (índice), why?}]; "
      "table: {columns[], rows[[]]}; text: {text}; people: [{name, note}]. «to»: alguien del grupo para mandársela por "

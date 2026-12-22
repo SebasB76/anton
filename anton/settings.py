@@ -26,11 +26,20 @@ def whatsapp_session() -> Path:
     return home() / "platforms" / "whatsapp" / "session"
 
 
-def whatsapp_linked() -> bool:
+def _own_account() -> dict:
     try:
-        return bool(json.loads((whatsapp_session() / "creds.json").read_text(encoding="utf-8")).get("me"))
+        return json.loads((whatsapp_session() / "creds.json").read_text(encoding="utf-8")).get("me") or {}
     except (OSError, ValueError, AttributeError):
-        return False
+        return {}
+
+
+def whatsapp_linked() -> bool:
+    return bool(_own_account())
+
+
+def own_number() -> str:
+    number = str(_own_account().get("id") or "").split("@")[0].split(":")[0]
+    return number if number.isdigit() else ""
 
 
 def tz() -> ZoneInfo:

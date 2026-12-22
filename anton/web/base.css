@@ -46,6 +46,8 @@
   --k4: #c99aae;
   --today: #0f1a33;
   --deep: #8DB0FF;
+  --accent-ink: #8DB0FF;
+  --accent-bg: #17203a;
   --shadow: none;
   --r-sm: 12px;
   --r-md: 16px;
@@ -108,7 +110,8 @@ svg.i {
 
 /* Page header: an accent square with an icon, the title and one line of context. */
 .head { display: flex; gap: 14px; align-items: center; padding: 4px 4px 8px; }
-.head h1 { margin: 0; font: 500 26px/1.05 var(--display); letter-spacing: -0.04em; }
+.head h1 { margin: 0; font: 500 26px/1.12 var(--display); letter-spacing: -0.04em; text-wrap: balance; overflow-wrap: anywhere; }
+.head > :last-child { min-width: 0; }
 .head .meta { margin-top: 3px; font-size: 14px; color: var(--ink-3); }
 
 .isq {
@@ -117,7 +120,9 @@ svg.i {
   border-radius: 13px;
   background: var(--strip);
   box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--accent);
+  color: var(--accent-ink);
+  font-size: 24px;
+  line-height: 1;
   display: grid;
   place-items: center;
   flex: none;

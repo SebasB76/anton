@@ -85,6 +85,9 @@ WhatsApp no deja mandar botones: cada decisión es una encuesta (`group_ask`). V
 grupo. Úsala cuando algo se lee mejor que se chatea: un calendario, un simulacro (quiz con respuestas y por qué), una
 lista de quién lleva qué, una tabla de cuotas, un resumen largo. No repitas en el chat lo que trae la página.
 El botón llega al chat antes que tu respuesta: si lo nombras, está arriba, nunca «abajo».
+En los textos de una página, los enlaces se pueden tocar y *así* sale en negrita. El calendario marca solo lo de hoy y
+guarda aparte lo que ya pasó: no escribas «hoy» ni «mañana» en una fecha. En «button» va el verbo y la cosa, en 20
+letras o menos («Ver las cuotas»); si lo dejas vacío, lo pongo yo.
 
 «Pon el dino», «mándanos un juego» → `group_page` kind=dino: el juego del dinosaurio que salta cactus, con un ranking de
 este grupo. Es el único juego que tienes listo. El ranking viene en tu contexto: con eso contestas quién va ganando, sin

@@ -39,10 +39,28 @@ WEB = settings.PACKAGE / "web"
 MAX_BODY = 16 * 1024
 DINO = re.compile(r"/g/api/dino/([\w-]{10,64})")
 _PAIRING: dict = {}
-AGENT_PAGE = ("<!doctype html><html lang=\"es\"><meta charset=\"utf-8\"><meta name=\"viewport\" "
-              "content=\"width=device-width, initial-scale=1\"><title>Anton</title><link rel=\"stylesheet\" "
-              "href=\"/g/base.css\"><body style=\"padding:2rem;font-family:sans-serif\"><h1>{title}</h1><p>{text}</p>"
-              "</body></html>")
+AGENT_PAGE = """<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <title>{title}</title>
+  <link rel="icon" href="/g/anton.svg">
+  <link rel="stylesheet" href="/g/base.css?v=8">
+  <link rel="stylesheet" href="/g/app.css?v=8">
+</head>
+<body>
+  <main>
+    <section class="message">
+      <img src="/g/{face}.svg" alt="" width="88" height="88">
+      <h1>{title}</h1>
+      <p>{text}</p>{back}
+    </section>
+  </main>
+</body>
+</html>
+"""
 
 
 def start() -> None:
@@ -141,19 +159,25 @@ class Handler(BaseHTTPRequestHandler):
         query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
         try:
             if query.get("error"):
-                raise agent.AgentError("no se aprobó el acceso. Si fue un error, pídele a Anton otro enlace.")
+                raise agent.AgentError("no se aprobó el acceso. Si fue sin querer, pídele otro enlace a Anton.")
             person, waiting = agent.finish_link(query.get("state", ""), query.get("code", ""))
         except agent.AgentError as exc:
-            return self._send(400, AGENT_PAGE.format(title="No quedó vinculado", text=escape(str(exc))).encode(),
-                              "text/html; charset=utf-8")
+            said = str(exc)
+            return self._agent_page(400, "anton-oops", "No quedó vinculado", said[:1].upper() + said[1:])
         try:
             group.notify(store.jid(person), "Listo ✅ Tu T3 Code quedó vinculado. " + (
                 "Ahora lanzo lo que me pediste." if waiting else
                 "Ya puedes pedirme hilos aquí o en cualquier grupo."))
         except bridge.BridgeError as exc:
             log.warning("vinculado sin aviso por WhatsApp: %s", exc)
-        return self._send(200, AGENT_PAGE.format(title="Listo ✅", text="Tu T3 Code quedó vinculado a Anton. Ya "
-                                                 "puedes volver a WhatsApp.").encode(), "text/html; charset=utf-8")
+        return self._agent_page(200, "anton-happy", "Listo, ya quedó", "Tu T3 Code quedó vinculado. " + (
+            "Ahora lanzo lo que me pediste." if waiting else "Ya puedes pedirme hilos por WhatsApp."))
+
+    def _agent_page(self, status: int, face: str, title: str, text: str) -> None:
+        number = settings.own_number()
+        back = f'\n      <a class="btn btn-accent" href="https://wa.me/{number}">Volver a WhatsApp</a>' if number else ""
+        self._send(status, AGENT_PAGE.format(face=face, title=title, text=escape(text), back=back).encode(),
+                   "text/html; charset=utf-8")
 
     def do_POST(self):
         path = urlsplit(self.path).path
@@ -162,11 +186,13 @@ class Handler(BaseHTTPRequestHandler):
                 chat, text = group.apply_page(m[1], self._body(), settings.now())
             except group.GroupError as exc:
                 return self._json(410, {"error": str(exc)})
+            told = True
             try:
                 group.notify(chat, text)
             except bridge.BridgeError as exc:
+                told = False
                 log.warning("guardado de la página sin aviso al grupo: %s", exc)
-            return self._json(200, {"ok": True})
+            return self._json(200, {"ok": True, "told": told})
         if m := DINO.fullmatch(path):
             return self._dino(m[1], self._body())
         if m := re.fullmatch(r"/g/api/finance/(\w{1,20})", path):

@@ -1,10 +1,11 @@
-import { BIRD, CACTUS, DINO_X, TALL, W, createScene, height, width } from "./dino-scene.js?v=7";
+import { BIRD, CACTUS, DINO_X, TALL, W, createScene, height, width } from "./dino-scene.js?v=8";
+import { el, head, icon, show } from "./ui.js?v=8";
 
 const DINO_W = 40, DINO_H = 40, DUCK_H = 26;
 const JUMP = 560, GRAVITY = 2000, DROP = 6000, EARLY_JUMP = 0.13;
 const START_SPEED = 240, TOP_SPEED = 500, SPEED_UP = 4.5;
 const STEP = 1 / 120, MAX_SCORE = 99999, BIRDS_FROM = 250, RESTART_AFTER = 450, REFRESH = 10000;
-const MILESTONE = 100, CHEER_FOR = 1500, MEDALS = ["🥇", "🥈", "🥉"];
+const MILESTONE = 100, CHEER_FOR = 1500, CLIMB = 420, MEDALS = ["🥇", "🥈", "🥉"];
 const BIRD_LOW = 6, BIRD_AT_HEAD = 32;
 
 const pad = (n) => String(n).padStart(5, "0");
@@ -87,34 +88,46 @@ function speaker() {
   };
 }
 
-export function dino(d, { el, show, head }) {
+export function dino(d) {
   document.title = d.t;
   let run = newRun(), state = "ready", crashedAt = 0, last = 0, owed = 0, unsent = 0;
-  let name = remembered("name"), record = Number(remembered("record")) || 0, rivals = [], cheering = 0;
+  let renaming = false, name = remembered("name"), record = Number(remembered("record")) || 0, rivals = [], cheering = 0;
   const sound = speaker();
 
   const canvas = el("canvas", { class: "track", role: "img", "aria-label": "Pista del dino" });
   const points = el("b", {}, pad(0)), goal = el("span", { class: "goal" });
-  const prompt = el("p", { class: "track-note" }), cheer = el("p", { class: "track-cheer", hidden: true });
+  const prompt = el("div", { class: "track-note" }), cheer = el("p", { class: "track-cheer", hidden: true });
+  const heard = el("p", { class: "sr-only", role: "status" });
   const mute = el("button", { class: "mute", type: "button", "aria-label": "Sonido", onclick: () => { sound.toggle(); sound.wake(); hear(); } });
-  const jumpButton = el("button", { class: "btn btn-accent", type: "button" }, "Saltar");
+  const jumpButton = el("button", { class: "btn btn-accent", type: "button" }, "Jugar");
   const duckButton = el("button", { class: "btn btn-quiet", type: "button" }, "Agacharse");
-  const status = el("p", { class: "meta" });
+  const status = el("p", { class: "meta", role: "status" });
   const retry = el("button", { class: "btn btn-quiet sm", type: "button", hidden: true, onclick: () => publish() }, "Reintentar");
-  const input = el("input", { type: "text", maxlength: "24", placeholder: "Tu nombre", "aria-label": "Tu nombre en el ranking",
+  const input = el("input", { type: "text", id: "player", maxlength: "24", placeholder: "Tu nombre",
     autocomplete: "nickname", enterkeyhint: "done", value: name });
-  const form = el("form", { class: "add", hidden: true }, input, el("button", { class: "btn btn-accent", type: "submit" }, "Guardar"));
-  const rename = el("button", { class: "reveal", type: "button", onclick: () => { form.hidden = false; input.focus(); } }, "Cambiar nombre");
+  const asked = el("label", { for: "player" });
+  const form = el("form", { class: "naming appear", hidden: true }, asked,
+    el("div", { class: "add" }, input, el("button", { class: "btn btn-accent", type: "submit" }, "Guardar")));
+  const rename = el("button", { class: "reveal", type: "button", onclick: () => {
+    asked.textContent = "Tu próximo puntaje sale con este nombre:";
+    renaming = true;
+    form.hidden = false;
+    input.focus();
+  } }, "Cambiar nombre");
   const places = el("ol", { class: "places" });
   const score = () => Math.min(MAX_SCORE, Math.floor(run.distance / 10));
 
   const isMe = (row) => row.name.toLowerCase() === name.toLowerCase();
   const ahead = (reached) => rivals.find((row) => row.score >= reached);
-  const best = () => { goal.textContent = record ? `Récord ${record}` : "Sin récord"; };
-  const notice = (title, text) => { prompt.replaceChildren(el("b", {}, title), el("span", {}, text)); prompt.hidden = false; };
+  const best = () => { goal.textContent = record ? `Tu récord: ${record}` : "Tu primera partida"; };
+  const notice = (title, text, ...more) => {
+    prompt.replaceChildren(el("b", {}, title), el("span", {}, text), ...more);
+    prompt.className = `track-note${more.length ? " over" : ""}`;
+    prompt.hidden = false;
+  };
 
   function hear() {
-    mute.textContent = sound.on ? "🔊" : "🔇";
+    mute.replaceChildren(icon(sound.on ? "sound" : "muted"));
     mute.setAttribute("aria-pressed", sound.on);
   }
 
@@ -152,26 +165,43 @@ export function dino(d, { el, show, head }) {
 
   function introduce() {
     rename.hidden = !name;
-    if (name) status.textContent = `Juegas como ${name}.`;
-    else status.textContent = unsent ? `Hiciste ${unsent}. Pon tu nombre para entrar al ranking.` : "Tu puntaje entra al ranking al terminar la partida.";
+    status.textContent = name ? `Juegas como ${name}.` : "Juega y entras al ranking del grupo.";
+    if (renaming) return;
+    asked.textContent = `Hiciste ${unsent}. ¿Con qué nombre entras al ranking?`;
     form.hidden = Boolean(name) || !unsent;
   }
 
-  function rank(rows) {
+  function rank(rows, climbing) {
+    const tops = new Map([...places.children].map((row) => [row.dataset.name, row.getBoundingClientRect().top]));
+    const order = [...tops.keys()], was = order.findIndex((other) => other === name.toLowerCase()), at = rows.findIndex(isMe);
     rivals = rows.filter((row) => !isMe(row)).sort((a, b) => a.score - b.score);
-    places.replaceChildren(...(rows.length ? rows.map((row, i) => el("li", { class: isMe(row) ? "me" : "" },
+    places.replaceChildren(...(rows.length ? rows.map((row, i) => el("li", { class: isMe(row) ? "me" : "", "data-name": row.name.toLowerCase() },
       el("span", { class: MEDALS[i] ? "medal" : "pos" }, MEDALS[i] || i + 1), el("span", { class: "x" }, row.name), el("b", {}, row.score)))
-      : [el("li", {}, el("span", { class: "x" }, "Nadie ha jugado todavía."))]));
+      : [el("li", {}, el("span", { class: "d" }, "Nadie ha jugado todavía. ¿Quién se anima?"))]));
+    if (!climbing || at < 0 || (was >= 0 && was <= at)) return;
+    heard.textContent = `Subiste al puesto ${at + 1}.`;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    [...places.children].forEach((row) => {
+      const from = tops.get(row.dataset.name) ?? places.getBoundingClientRect().bottom, shift = from - row.getBoundingClientRect().top;
+      if (shift) row.animate([{ transform: `translateY(${shift}px)` }, { transform: "none" }], { duration: CLIMB, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
+    });
   }
 
   async function board(body) {
     const res = await fetch(`api/dino/${encodeURIComponent(d.board)}`, body
       ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
     if (!res.ok) throw new Error(res.status);
-    rank((await res.json()).rows);
+    rank((await res.json()).rows, Boolean(body));
+  }
+
+  function call(typed) {
+    renaming = false;
+    name = typed;
+    remember("name", name);
   }
 
   async function publish() {
+    if (renaming && input.value.trim()) call(input.value.trim());
     if (!unsent || !name) return introduce();
     const sent = unsent;
     retry.hidden = true;
@@ -180,7 +210,7 @@ export function dino(d, { el, show, head }) {
       if (unsent === sent) unsent = 0;
       introduce();
     } catch {
-      status.textContent = `No se guardó tu puntaje de ${unsent}. Revisa tu conexión.`;
+      status.textContent = `No pude guardar tu puntaje de ${unsent}. Revisa tu internet.`;
       retry.hidden = false;
     }
   }
@@ -203,9 +233,16 @@ export function dino(d, { el, show, head }) {
     }
     best();
     const fate = obstacle.bird ? "Te bajó un pájaro" : "Te comiste un cactus";
-    notice(beaten ? `¡Récord! ${reached}` : `${fate} en ${reached}`,
-      `${next ? `Te ${short === 1 ? "faltó" : "faltaron"} ${short} para pasar a ${next.name}. ` : ""}Toca para repetir`);
+    const gap = next ? `Te ${short === 1 ? "faltó" : "faltaron"} ${short} para pasar a ${next.name}.` : rivals.length ? "Vas primero en el grupo 👑" : "";
+    const title = beaten ? "¡Nuevo récord!" : fate;
+    notice(title, gap || (record > reached ? `Tu récord es ${record}.` : ""), el("strong", {}, reached));
+    heard.textContent = `${title}${title.endsWith("!") ? "" : "."} Hiciste ${reached}. ${gap}`;
+    label();
     publish();
+  }
+
+  function label() {
+    jumpButton.textContent = { ready: "Jugar", running: "Saltar", paused: "Seguir", over: "Otra vez" }[state];
   }
 
   function leap() {
@@ -221,6 +258,8 @@ export function dino(d, { el, show, head }) {
     if (state !== "running") {
       state = "running";
       prompt.hidden = true;
+      heard.textContent = "";
+      label();
       chase(score());
       return;
     }
@@ -240,6 +279,7 @@ export function dino(d, { el, show, head }) {
     state = "paused";
     duck(false);
     notice("En pausa", "Toca para seguir");
+    label();
   }
 
   const scene = createScene(canvas);
@@ -272,7 +312,7 @@ export function dino(d, { el, show, head }) {
   press(jumpButton, jump);
   press(duckButton, () => duck(true), () => duck(false));
   document.addEventListener("keydown", (e) => {
-    if (e.target.closest?.(".ranking, .mute") || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.target.closest?.(".ranking, .mute, .naming") || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.code === "ArrowDown") { e.preventDefault(); duck(true); }
     if (["Space", "ArrowUp", "Enter"].includes(e.code)) { e.preventDefault(); if (!e.repeat) jump(); }
   });
@@ -283,8 +323,7 @@ export function dino(d, { el, show, head }) {
     e.preventDefault();
     const typed = input.value.trim();
     if (!typed) return input.focus();
-    name = typed;
-    remember("name", name);
+    call(typed);
     input.blur();
     introduce();
     publish();
@@ -294,14 +333,14 @@ export function dino(d, { el, show, head }) {
     el("section", { class: "card game", "aria-live": "off" },
       el("div", { class: "hud" }, goal, points, mute),
       el("div", { class: "stage" }, canvas, cheer, prompt),
-      el("div", { class: "pad" }, duckButton, jumpButton)),
+      el("div", { class: "pad" }, duckButton, jumpButton), form, heard),
     el("section", { class: "card sec ranking" }, el("h2", {}, "Ranking del grupo"), places,
-      el("div", { class: "player" }, status, retry, rename), form));
-  notice("Toca para jugar", "Cuidado con cactus y pájaros");
+      el("div", { class: "player" }, status, retry, rename)));
+  notice("Toca para jugar", "Cuidado con los cactus y los pájaros");
   best();
   hear();
   introduce();
-  board().catch(() => { places.replaceChildren(el("li", {}, el("span", { class: "x" }, "No pude cargar el ranking."))); });
+  board().catch(() => { places.replaceChildren(el("li", {}, el("span", { class: "x" }, "No pude cargar el ranking. Revisa tu internet."))); });
   setInterval(refresh, REFRESH);
   requestAnimationFrame(frame);
 }
