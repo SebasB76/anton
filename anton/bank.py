@@ -391,6 +391,14 @@ def given_name(full: str) -> str:
     return next((w for w in words if plain(w) in GIVEN_NAMES), " ".join(words[:2]))
 
 
+def short_name(full: str) -> str:
+    words = re.findall(r"(?:\b(?:de|del|la|las|los|san|santa)\s+)*\S+", full, re.I)
+    first = next((i for i, w in enumerate(words) if plain(w) in GIVEN_NAMES), None)
+    if first is None or len(words) < 3:
+        return full
+    return f"{words[first]} {words[0] if first else words[2] if len(words) > 3 else words[1]}"
+
+
 def shape_of(subject: str, lines: list[str]) -> str:
     def hide(m: re.Match) -> str:
         word = m[0]

@@ -58,6 +58,10 @@ reads the group's history instead of interviewing anyone, and it's configured fr
    (`anton/web/gmail.js`) to paste and run in the Gmail account your bank writes to.
 3. The script reads the last 120 days of notices, then runs every 5 minutes. Anton writes once with what it found.
 
+The page opens on this month against the last one to the same date, then what Anton noticed (who gets most of the
+transfers, a category that jumped, a habit, the expensive weekday), where the money goes, and whether it lasts. Every
+number opens the movements behind it.
+
 What leaves the mailbox and what stays:
 
 - The script runs in your Google account, under your permission. It sends Anton only messages whose address belongs to a
@@ -72,10 +76,11 @@ What leaves the mailbox and what stays:
 - If someone else joins the group, Anton stops talking about money there.
 - The page (`/g/finance.html`) carries no data in its link: a link works once, for 24 hours, and that phone keeps access
   for 30 days.
-- «Borra mis finanzas», the page's «Borrar todo» or removing Anton from the group deletes everything and turns the script
+- «Borra mis finanzas», the page's «Borrar mis movimientos» or removing Anton from the group deletes everything and turns the script
   off.
 
-Most notices carry no balance. Until you type it once on the page, the forecast counts from your last payday.
+Most notices carry no balance. Until you type it once on the page, the forecast counts from your last payday; without a payday there is no forecast
+until then, and the page compares months instead.
 
 The reader knows the formats of Pichincha, Deuna, Produbanco, Diners and the usual ways to word a purchase, a withdrawal
 or a transfer. For a new bank, copy the masked shape the page shows under «Avisos que no entendí», teach `anton/bank.py`

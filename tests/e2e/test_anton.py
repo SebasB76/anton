@@ -1073,10 +1073,11 @@ def test_finance(tmp_path):
 
         mark = len(wa.sent)
         output, script = run_google("connect")
-        assert "Listo" in output and script["triggers"] == [{"name": "forwardBankNotices", "minutes": 5}], output
+        assert "Conectado" in output and script["triggers"] == [{"name": "forwardBankNotices", "minutes": 5}], output
         assert not {secret, alone, fake} & set(script["posts"]), "un código o un banco falso no salen de Gmail"
-        intro = told(mark, "Ya leí los correos de tu banco")
-        assert "De este sueldo te sobrarán" in intro["message"] and "En efectivo gastas unos $35" in intro["message"], intro
+        intro = told(mark, "en los avisos de tu banco")
+        assert "De este sueldo te sobrarán" in intro["message"] and intro["buttonText"] == "Ver mis gastos", intro
+        assert re.search(r"En \w+ (?:llevas gastados|gastaste) \*\$\d+", intro["message"]), intro
         assert _post(w, "connect", connect)[1]["synced"], "la página de conexión ve que terminó"
         stored = w.db.read_bytes()
         assert b"Estimado cliente" not in stored and b"482913" not in stored and b"ZUTANO" not in stored, \
@@ -1084,11 +1085,17 @@ def test_finance(tmp_path):
 
         opened = {"ticket": ticket(intro, "page")}
         status, page, cookie = _post(w, "open", opened)
-        assert status == 200 and page["tab"] == "found" and cookie, page
+        assert status == 200 and page["tab"] == "summary" and cookie, page
         assert _post(w, "open", opened)[0] == 403 and _post(w, "page", {})[0] == 403, "un enlace abre un solo teléfono"
         assert [f["label"] for f in page["fixed"]] == ["Netflix", "Claro"] and page["payday"]["days"] == [15, 31], page["fixed"]
         assert [(s["people"], s["paid"][0]["name"]) for s in page["splits"]] == [(3, "Ana")], page["splits"]
         assert "XXXXXX" in page["unread"][0]["shape"] and page["skipped"] == 2, page["unread"]
+        month = page["month"]
+        assert month["line"][-1] == round(month["spent"], 2) and len(month["line"]) == now.day and month["before"], month
+        assert month["same_days"] <= month["before"][-1] + 0.01, month
+        noted = {n["kind"]: n["text"] for n in page["noticed"]}
+        assert "En efectivo se te van unos *$35*" in noted["cash"], noted
+        assert {m["name"] for m in page["moves"] if m["person"]} == {"Ana Perez"}, "los nombres se leen como los dices"
         found = {m["label"]: (m["kind"], m["amount"]) for m in page["moves"]}
         assert found["Steam"] == ("spend", 11.5) and found["Movistar"] == ("spend", 5.35), found
         assert found["Banco de Prueba"] == ("spend", 20) and not {20, 5000} & {
@@ -1131,11 +1138,11 @@ def test_finance(tmp_path):
         sunday += timedelta(days=6 - sunday.weekday())
         mark = len(wa.sent)
         shift.write_text(str((sunday - now).total_seconds()))
-        assert "Conectar correos" == told(mark, "no recibo tus correos")["buttonText"]
+        assert "Conectar correos" == told(mark, "no recibo los avisos")["buttonText"]
         box.card(sunday - timedelta(days=1), "SUPERMAXI CENTRO", 60)
         run_google()
         week = told(mark, "esta semana")
-        assert week["buttonText"] == "Abrir Bolsillos" and "Gastaste *$" in week["message"], week
+        assert week["buttonText"] == "Abrir mis cuentas" and "Gastaste *$" in week["message"], week
 
         wa.admins[FINANCE].add(MARTA)
         mark = len(wa.sent)

@@ -7,7 +7,7 @@ function connect() {
   PropertiesService.getScriptProperties().deleteAllProperties();
   ScriptApp.newTrigger("forwardBankNotices").timeBased().everyMinutes(5).create();
   forwardBankNotices();
-  console.log("Listo. Anton ya lee los avisos de tu banco. Puedes cerrar esta pestaña.");
+  console.log("Conectado. Anton ya lee los avisos de tu banco. Puedes cerrar esta pestaña.");
 }
 
 const BANKS = ["bancobolivariano", "bancodelaustro", "bancodelpacifico", "bancoguayaquil", "bancointernacional", "bancomachala",
@@ -103,7 +103,7 @@ function post(mails, done, skipped) {
   });
   if (response.getResponseCode() === 410) {
     ScriptApp.getProjectTriggers().forEach((trigger) => ScriptApp.deleteTrigger(trigger));
-    throw new Error("Anton ya no lleva estas cuentas: este programa se apagó. Pídele un enlace nuevo en tu grupo.");
+    throw new Error("Anton ya no lleva estas cuentas: este código se apagó. Pídele un enlace nuevo en tu grupo.");
   }
   if (response.getResponseCode() !== 200) throw new Error("Anton no respondió. Lo intento otra vez en 5 minutos.");
   return JSON.parse(response.getContentText());

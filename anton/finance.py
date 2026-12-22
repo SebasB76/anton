@@ -6,6 +6,7 @@ import logging
 import re
 import secrets
 import sqlite3
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 from . import bank, bridge, group, money, settings
@@ -35,17 +36,17 @@ WHERE = {"Supermercado": "en el súper", "Comida fuera": "en comida", "Café y s
          "Otros": "en otros gastos", money.CASH: "en efectivo"}
 
 HELLO = ("Hola, soy Anton. Aquí llevo tus cuentas sin que anotes nada.\n"
-         "Conecta los correos de tu banco desde una computadora. Toma 3 minutos y es una sola vez.")
+         "Conecta los avisos de tu banco desde una compu. Toma 3 minutos y es una sola vez.")
 NO_MAIL = ("No encontré avisos de tu banco en ese Gmail.\n"
-           "Activa en la app de tu banco los avisos por correo, con esa dirección.\n"
-           "Cuando llegue el primero, lo leo solo.")
-UNREADABLE = ("Llegaron {count} de tu banco, pero todavía no entiendo su formato.\n"
-              "En la página puedes copiarlo, sin tus datos, para quien me programa.")
-SILENT = ("Hace 2 días que no recibo tus correos.\nConéctalos otra vez para que siga al día.")
-QUIET = ("Hace {days} días que tu banco no manda avisos.\nRevisa que sigan activos: sin ellos no veo tus gastos.")
+           "Préndelos en la app de tu banco con esa dirección.\n"
+           "Leo el primero apenas llegue.")
+UNREADABLE = ("No pude leer {count} de tu banco: su formato es nuevo para mí.\n"
+              "Cópialo en la página y envíaselo a quien me programa. No lleva tus datos.")
+SILENT = ("Hace 2 días que no recibo los avisos de tu banco.\nConéctalos otra vez para seguir al día.")
+QUIET = ("Hace {days} días que tu banco no manda avisos.\nRevisa en su app que sigan prendidos: sin ellos no veo tus gastos.")
 CROWD = "Hay alguien más en el grupo, así que aquí ya no hablo de tu plata. Cuando volvamos a ser 2, sigo."
-NEW_LINK = "Aquí tienes un enlace nuevo. Dura 24 horas y se abre en un solo teléfono."
-STOPPED = "Listo. Borré tus movimientos y dejé de leer tus correos."
+NEW_LINK = "Aquí tienes un enlace nuevo. Dura 24 horas y se abre en un solo dispositivo."
+STOPPED = "Borré tus movimientos y dejé de leer los avisos de tu banco."
 
 
 class Denied(Exception):
@@ -142,7 +143,7 @@ def ask_to_connect(chat: str, text: str, now: datetime) -> None:
 def fits(chat: str, ids: list[str]) -> bool:
     with connect() as conn:
         name = load(conn, chat).get("name")
-        if plain(name) not in GROUP_NAMES or _data(conn, chat) is not None:
+        if not (plain(name) in GROUP_NAMES or plain(name).startswith("finan")) or _data(conn, chat) is not None:
             return False
     return strangers(chat, ids) == 0
 
@@ -250,6 +251,80 @@ def _early(p: Picture) -> str:
     return f"{count(days, 'día', 'días')} antes del {p.payday.name}"
 
 
+def month_name(at: datetime) -> str:
+    return MONTHS[at.month - 1]
+
+
+def month_line(p: Picture) -> str:
+    month = p.month()
+    closed = month.end <= p.now
+    text = f"En {month_name(month.start)} {'gastaste' if closed else 'llevas gastados'} *{usd(round(month.spent))}*"
+    if not month.same_days:
+        return f"{text}."
+    extra, before = round(month.spent - month.same_days), f"en {month_name(month.before)}{'' if closed else ' a esta fecha'}"
+    if abs(extra) < max(3, month.same_days * 0.05):
+        return f"{text}, casi lo mismo que {before}."
+    return f"{text}, {usd(abs(extra))} {'más' if extra > 0 else 'menos'} que {before}."
+
+
+def noticed(p: Picture) -> list[dict]:
+    if not p.moves:
+        return []
+    since, groups, senders, found = p.now - 30 * DAY, defaultdict(list), defaultdict(list), []
+    period = f"desde el {short_date(p.moves[0].at)}" if p.moves[0].at > since else "en 30 días"
+    for m in p.spends(since, p.now + DAY):
+        groups[m.label].append(m)
+    for m in p.moves:
+        if m.kind == "in" and m.person and not m.canceled and not m.settles and m.at >= since:
+            senders[m.label].append(m)
+
+    def note(weight: float, kind: str, text: str, **more) -> None:
+        found.append((weight, {"kind": kind, "text": text, **more}))
+
+    def total(moves: list[Move]) -> float:
+        return sum(p.cost(m) for m in moves)
+
+    people = [g for g in groups.values() if g[0].person and len(g) > 1]
+    if people:
+        top = max(people, key=total)
+        note(total(top), "person", f"Le pasaste *{usd(round(total(top)))}* a {bank.short_name(top[0].label)} {period}, en "
+                                   f"{len(top)} transferencias.", label=top[0].label)
+    month = p.month()
+    if month.same_days is not None and month.end > p.now:
+        latest, earlier = dict(p.by_category(month.start, month.end)), dict(p.by_category(month.before, month.cut))
+        changes = {c: latest[c] - earlier.get(c, 0) for c in {*latest} - {money.CASH, "Otros", "Transferencias"}}
+        category = max(changes, key=lambda c: abs(changes[c]), default="")
+        if category and abs(changes[category]) >= max(8, 0.3 * earlier.get(category, 0)):
+            where, change = WHERE[category], changes[category]
+            compared = f"{usd(round(abs(change)))} {'más' if change > 0 else 'menos'} que en {month_name(month.before)} a esta fecha" \
+                if earlier.get(category) else f"y en {month_name(month.before)} a esta fecha, nada"
+            note(1.5 * abs(change), "category", f"{where[0].upper()}{where[1:]} llevas *{usd(round(latest[category]))}*"
+                 f"{', ' if earlier.get(category) else ' '}{compared}.", category=category)
+    habits = [g for g in groups.values() if len(g) > 3 and not g[0].person and g[0].label not in money.UNNAMED
+              and g[0].label not in p.fixed_labels and g[0].category != "Transferencias"]
+    if habits:
+        top = max(habits, key=lambda g: (len(g), total(g)))
+        note(total(top), "habit", f"Pagaste {len(top)} veces en {top[0].label} {period}: *{usd(round(total(top)))}*.",
+             label=top[0].label, category=top[0].category)
+    days = p.weekdays()
+    if days:
+        others = days.pop()
+        top = days.index(max(days))
+        if days[top] >= max(5, 1.5 * others):
+            name = WEEKDAYS[top] + ("s" if WEEKDAYS[top][-1] == "o" else "")
+            note(4 * (days[top] - others), "weekday", f"Los {name} gastas más: unos *{usd(round(days[top]))}*. En un día "
+                                                     f"normal, unos {usd(round(others))}.", day=top)
+    sent = [g for g in senders.values() if len(g) > 1 and not (p.payday and g[0].label == p.payday.label)]
+    if sent:
+        top = max(sent, key=lambda g: sum(m.amount for m in g))
+        amount = sum(m.amount for m in top)
+        note(amount / 10, "sender", f"{bank.short_name(top[0].label)} te mandó *{usd(round(amount))}* {period}, en {len(top)} "
+                                   "transferencias.", label=top[0].label)
+    if len(p.spans) > 2:
+        note(p.cash_per_day * 7 / 2, "cash", f"En efectivo se te van unos *{usd(round(p.cash_per_day * 7))}* por semana.")
+    return [item for _, item in sorted(found, key=lambda each: -each[0])]
+
+
 def _short(p: Picture, cause: str = "") -> str:
     if p.free <= 0 and p.balance is None:
         return f"Ya gastaste *{usd(round(-p.free))}* más que tu último {p.payday.name}{cause}."
@@ -259,17 +334,17 @@ def _short(p: Picture, cause: str = "") -> str:
         return f"Ya no te queda plata{f' hasta el {_payday_name(p)}' if p.payday else ''}{cause}."
     limit = f"Para llegar, gasta hasta *{usd(int(p.free / p.days))} al día*."
     if not p.payday:
-        return f"La plata se te acaba el *{p.runs_out.day}*{cause}.\n{limit}"
+        return f"Si no te entra más, la plata te alcanza hasta el *{p.runs_out.day} de {month_name(p.runs_out)}*{cause}.\n{limit}"
     return f"La plata se te acaba el *{p.runs_out.day}*, {_early(p)}{cause}.\n{limit}"
 
 
 def arrival(p: Picture) -> str:
     if p.leftover is None:
-        return f"Gastas {some(p.everyday)} al día." if p.everyday and p.now - p.moves[0].at >= 14 * DAY else ""
+        return ""
     if p.leftover < 0:
         return _short(p)
     if not p.payday:
-        return f"En {p.days} días te quedarán *{some(p.leftover)}*."
+        return f"Si no te entra más, terminas {month_name(p.until - DAY)} con *{some(p.leftover)}*."
     if p.balance is None:
         return f"De este {p.payday.name} te sobrarán *{some(p.leftover)}*."
     return f"Llegas al {_payday_name(p)} con *{some(p.leftover)}*."
@@ -282,22 +357,23 @@ def _introduce(conn: sqlite3.Connection, chat: str, data: dict, now: datetime) -
     if not p.moves:
         if unread and not data.get("told_unread"):
             data["told_unread"] = True
-            return UNREADABLE.format(count=count(unread, "aviso", "avisos")), "Ver el formato", "found"
+            return UNREADABLE.format(count=count(unread, "aviso", "avisos")), "Ver formato", "settings"
         if not unread and not data.get("told_empty"):
             data["told_empty"] = True
             return (NO_MAIL,)
         return None
     data["introduced"] = iso(now)
     data["week"] = _week_key(p.now) if p.now.weekday() == 6 else data.get("week")
-    lines = [f"Ya leí los correos de tu banco: {count(len(p.moves), 'movimiento', 'movimientos')}."]
-    known = arrival(p)
-    lines.append(known or "Con 2 semanas de movimientos te digo si llegas a fin de mes.")
-    if len(p.spans) > 2:
-        lines.append(f"En efectivo gastas {some(p.cash_per_day * 7)} por semana.")
+    lines = [f"Leí {count(len(p.moves), 'movimiento', 'movimientos')} en los avisos de tu banco.", arrival(p), month_line(p)]
+    seen = noticed(p)
+    if seen:
+        lines.append(seen[0]["text"])
+    if unread:
+        lines.append(f"No entendí {count(unread, 'aviso', 'avisos')}: ese gasto falta en la cuenta.")
     lines.append("Te escribo los domingos, y antes si algo no cuadra.")
     if p.leftover is not None and p.leftover < 0:
         data["short"] = iso(p.until)
-    return "\n".join(lines), "Ver lo detectado", "found"
+    return "\n".join(filter(None, lines)), "Ver mis gastos", "summary"
 
 
 def _react(p: Picture, data: dict, fresh: list[str]) -> tuple | None:
@@ -307,7 +383,7 @@ def _react(p: Picture, data: dict, fresh: list[str]) -> tuple | None:
         if twin:
             apart = max(1, round((m.at - twin.at).total_seconds() / 60))
             said.append((f"{m.label} te cobró 2 veces *{usd(m.amount)}*, con {count(apart, 'minuto', 'minutos')} de "
-                         "diferencia.\nSi fue una sola compra, reclama el segundo cobro.", "Ver los 2 cobros", "moves"))
+                         "diferencia.\nSi fue una sola compra, reclama el segundo cobro a tu banco.", "Ver los 2 cobros", "moves"))
         elif before:
             said.append((f"{m.label} subió de {usd(before)} a *{usd(m.amount)}* al mes.",))
         elif m.kind == "in" and p.payday and m.at == p.payday.last:
@@ -318,7 +394,7 @@ def _react(p: Picture, data: dict, fresh: list[str]) -> tuple | None:
             data["short"] = iso(p.until)
             where = "de" if m.label not in money.UNNAMED else "del"
             name = m.label if m.label not in money.UNNAMED else "último pago"
-            said.append((_short(p, f", por los {usd(m.amount)} {where} {name}"), "Abrir Bolsillos", "summary"))
+            said.append((_short(p, f", por los {usd(m.amount)} {where} {name}"), "Abrir mis cuentas", "summary"))
     if not said:
         return None
     button = next((s[1:] for s in said if len(s) > 1), ())
@@ -329,7 +405,7 @@ def _split_text(split: money.Split) -> str:
     names = listed([bank.given_name(m.label) for m in split.paid])
     text = f"{names} te {'pagó' if len(split.paid) == 1 else 'pagaron'} su parte de {split.buy.label}."
     if split.missing > 0:
-        text += f" Te falta cobrar {usd(split.share)} a {count(split.missing, 'persona', 'personas')}."
+        text += f" Te falta cobrar {usd(split.share)} a {'1 persona' if split.missing == 1 else f'cada una de {split.missing} personas'}."
     return text
 
 
@@ -354,7 +430,7 @@ def weekly(p: Picture) -> str:
                 compared += f", sobre todo {WHERE[max(jumps)[1]]}"
     lines = [f"Gastaste *{usd(round(total))}* esta semana{compared}."]
     lines += [_split_text(s) for s in p.splits if any(m.at >= monday for m in s.paid)]
-    return "\n".join(filter(None, [*lines, arrival(p)]))
+    return "\n".join(filter(None, [*lines, arrival(p) or month_line(p)]))
 
 
 def tick(now: datetime) -> None:
@@ -382,7 +458,7 @@ def _due(chat: str, data: dict, now: datetime) -> tuple | None:
         elif data.get("introduced") and local.weekday() == 6 and local.hour >= 19 and data.get("week") != _week_key(local):
             data["week"] = _week_key(local)
             p = picture(conn, chat, data, now)
-            said = weekly(p), "Abrir Bolsillos", "summary"
+            said = weekly(p), "Abrir mis cuentas", "summary"
             if p.leftover is not None and p.leftover < 0:
                 data["short"] = iso(p.until)
         if said:
@@ -519,7 +595,7 @@ def _renew(body: dict, now: datetime) -> tuple[dict, None]:
                               (row["chat"], kind, iso(now + TICKET_TTL - timedelta(minutes=1)))).fetchone()
     if not waiting and not recent:
         note(row["chat"], NEW_LINK if kind == "page" else HELLO.split("\n")[1], now,
-             "Conectar correos" if kind == "connect" else "Abrir Bolsillos", "connect" if kind == "connect" else row["tab"])
+             "Conectar correos" if kind == "connect" else "Abrir mis cuentas", "connect" if kind == "connect" else row["tab"])
     return {"ok": True}, None
 
 
@@ -542,31 +618,40 @@ def _connect(body: dict, now: datetime) -> tuple[dict, None]:
 def page(conn: sqlite3.Connection, chat: str, data: dict, now: datetime) -> dict:
     p = picture(conn, chat, data, now)
     today, fixed_labels = midnight(p.now), p.fixed_labels
-    months = [month_start(p.now, back) for back in (2, 1, 0)]
-    unread = conn.execute("SELECT at, shape FROM finance_mails WHERE chat = ? AND shape <> '' ORDER BY at DESC LIMIT 5",
-                          (chat,)).fetchall()
+    since = p.moves[0].at if p.moves else p.now
+    months = [start for start in (month_start(p.now, back) for back in (2, 1, 0)) if start >= month_start(since)]
+    unread = conn.execute("SELECT MAX(at) at, shape FROM finance_mails WHERE chat = ? AND shape <> '' GROUP BY shape "
+                          "ORDER BY 1 DESC LIMIT 5", (chat,)).fetchall()
+    missed = conn.execute("SELECT COUNT(*) n FROM finance_mails WHERE chat = ? AND result = 'unread'", (chat,)).fetchone()["n"]
 
     def shown(m: Move) -> dict:
-        return {"id": m.id, "at": iso(m.at), "label": m.label, "amount": m.amount, "category": m.category,
+        return {"id": m.id, "at": iso(m.at), "label": m.label, "name": bank.short_name(m.label) if m.person else m.label,
+                "person": m.person, "amount": m.amount, "category": m.category,
                 "in": m.kind in ("in", "refund"), "spend": p.is_spend(m), "canceled": m.canceled, "kind": m.kind,
                 "share": m.split.share if m.split else None, "people": m.split.people if m.split else None,
                 "settles": f"Su parte de {m.settles.buy.label}" if m.settles else None, "fixed": m.label in fixed_labels}
 
-    days = [today - timedelta(days=back) for back in range(27, -1, -1)]
+    month, first = p.month(), max(week_start(p.now) - 28 * DAY, week_start(since))
+    days = [first + timedelta(days=n) for n in range((today - first).days + 1)]
     return {
         "now": iso(p.now), "zone": str(settings.tz()), "name": data.get("name"), "categories": CATEGORIES, "mail_at": data.get("mail_at"),
         "skipped": data.get("skipped", 0), "forecast": {"leftover": p.leftover, "until": iso(p.until), "runs_out": iso(p.runs_out) if p.runs_out else None,
                      "days": p.days, "free": p.free, "everyday": p.everyday, "one_offs": bool(p.one_offs), "from_balance": p.balance is not None,
                      "payday": p.payday.name if p.payday else None},
+        "month": {"at": iso(month.start), "before_at": iso(month.before), "spent": month.spent, "same_days": month.same_days,
+                  "received": month.received, "closed": month.end <= p.now, "line": p.running(month.start, month.end),
+                  "before": p.running(month.before, month.start) if month.same_days is not None else []},
+        "noticed": noticed(p),
         "balance": p.balance, "stated": bool(data.get("stated")), "wallet": p.wallet if p.spans else None,
         "bills": [{"label": b.label, "amount": b.amount, "at": iso(b.next)} for b in p.bills],
         "days": [{"at": iso(d), "bank": round(p.bank_spent(d, d + DAY), 2), "cash": round(p.cash_spent(d, d + DAY), 2)}
                  for d in days],
+        "same_days": dict(p.by_category(month.before, month.cut)) if month.same_days is not None else {},
         "months": [{"at": iso(start), "categories": p.by_category(start, end)}
                    for start, end in zip(months, [*months[1:], p.now + DAY])],
-        "moves": [shown(m) for m in reversed(p.moves[-600:])],
+        "moves": [shown(m) for n, m in enumerate(reversed(p.moves)) if n < 600 or m.at >= months[0]], "missed": missed,
         "cash": {"week": round(p.cash_per_day * 7), "spans": [
-            {"at": iso(s.start), "amount": s.amount, "days": max(1, round((s.end - s.start) / DAY)), "open": s.open}
+            {"at": iso(s.start), "amount": s.amount, "days": max(1, round((s.end - s.start) / DAY)), "open": s.open, "over": s.open and s.end < p.now}
             for s in reversed(p.spans[-5:])]},
         "fixed": [{"label": f.label, "amount": f.amount, "day": f.day, "times": f.times} for f in p.fixed],
         "splits": [{"id": s.buy.id, "label": s.buy.label, "amount": s.buy.amount, "people": s.people, "share": s.share,
@@ -598,7 +683,7 @@ def answer(chat: str, args: dict, ids: list[str], name: str, now: datetime) -> d
         ask_to_connect(chat, HELLO.split("\n")[1], now)
         return {"message": "Ya salió el botón para conectar los correos. Responde exactamente [SILENT]."}
     if action == "open":
-        note(chat, "Aquí están tus cuentas.", now, "Abrir Bolsillos", "summary")
+        note(chat, "Aquí están tus cuentas.", now, "Abrir mis cuentas", "summary")
         return {"message": "Ya salió el botón con la página. Responde exactamente [SILENT]."}
     with connect() as conn:
         data = _data(conn, chat)
@@ -641,19 +726,19 @@ def _reply(p: Picture, action: str, args: dict) -> str:
         if p.leftover is None:
             return "Todavía no sé cuánto tienes. Dime cuánta plata hay en tu banco y te digo si te alcanza."
         after = p.leftover - amount
-        when = f"al {_payday_name(p)}" if p.payday else f"a los {p.days} días"
+        when = f"al {_payday_name(p)}" if p.payday else f"a fin de {month_name(p.until - DAY)}"
         if after >= 0:
             return f"*Sí.* Llegas {when} con {some(after)}."
         return f"*Todavía no.* Te faltarían {usd(round(-after))}." + (f" Espera {when}." if p.payday else "")
     if action == "owed":
         open_splits = [s for s in p.splits if s.missing > 0]
-        return "\n".join(_split_text(s) for s in open_splits[-4:]) or "Nadie te debe, según tus correos."
+        return "\n".join(_split_text(s) for s in open_splits[-4:]) or "Nadie te debe, según los avisos de tu banco."
     if action == "spent":
         return _spent(p, str(args.get("period") or "month"), str(args.get("what") or ""))
     if action == "balance":
-        return "\n".join(filter(None, [f"Anotado: *{usd(p.balance)}* en el banco.", arrival(p)]))
+        return "\n".join(filter(None, [f"Saldo guardado: *{usd(p.balance)}*.", arrival(p)]))
     if action == "status":
-        return arrival(p) or "Con 2 semanas de movimientos te digo si llegas a fin de mes."
+        return "\n".join(filter(None, [arrival(p), month_line(p)]))
     raise GroupError("no conozco esa acción.")
 
 

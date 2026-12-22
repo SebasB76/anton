@@ -70,6 +70,17 @@ class Payday:
 
 
 @dataclass
+class Month:
+    start: datetime
+    end: datetime
+    before: datetime
+    cut: datetime
+    spent: float
+    same_days: float | None
+    received: float
+
+
+@dataclass
 class Span:
     start: datetime
     end: datetime
@@ -236,7 +247,7 @@ class Picture:
             best = None
             for buy in reversed(self.moves):
                 if not (self.is_spend(buy) and not buy.person and buy.category in SHAREABLE and buy.at < pay.at
-                        and pay.at - buy.at < 8 * DAY) or f"split:{buy.id}" in self.ignored:
+                        and pay.at - buy.at < 4 * DAY) or f"split:{buy.id}" in self.ignored:
                     continue
                 known = splits.get(buy.id)
                 for people in range(2, 6):
@@ -244,7 +255,7 @@ class Picture:
                                   or any(p.label == pay.label for p in known.paid)):
                         continue
                     miss = abs(buy.amount / people - pay.amount)
-                    if miss <= 0.05 and (best is None or miss < best[2] - 0.004):
+                    if miss <= 0.02 and (best is None or miss < best[2] - 0.004):
                         best = (buy, people, miss)
             if best:
                 split = splits.setdefault(best[0].id, Split(best[0], best[1]))
@@ -320,7 +331,8 @@ class Picture:
 
     def _forecast(self) -> None:
         pay = self.payday
-        self.until = pay.next if pay else midnight(self.now) + 15 * DAY
+        month_end = month_start(self.now + 3 * DAY).replace(day=28) + 4 * DAY
+        self.until = pay.next if pay else month_start(month_end)
         self.days = max(1, round((self.until - midnight(self.now)) / DAY))
         self.bills = [f for f in self.fixed if self.now < f.next < self.until]
         self.free: float | None = None
@@ -335,6 +347,27 @@ class Picture:
         self.free = round(self.free - sum(b.amount for b in self.bills), 2)
         self.leftover = round(self.free - self.everyday * self.days, 2)
         self.runs_out = self.now + DAY * min(400.0, max(0.0, self.free / max(1.0, self.everyday)))
+
+    def month(self) -> Month:
+        back = 1 if self.now.day < 4 else 0
+        start, before = month_start(self.now, back), month_start(self.now, back + 1)
+        end = month_start(self.now) if back else midnight(self.now) + DAY
+        cut = start if back else min(start, before + self.now.day * DAY)
+        known = bool(self.moves) and self.moves[0].at <= before + 3 * DAY
+        return Month(start, end, before, cut, self.spent(start, end), self.spent(before, cut) if known else None,
+                     round(sum(m.amount for m in self.moves if m.kind == "in" and not m.canceled and not m.settles
+                               and start <= m.at < end), 2))
+
+    def running(self, start: datetime, end: datetime) -> list[float]:
+        days = max(0, (min(end, self.now + DAY) - start).days)
+        return [self.spent(start, start + (day + 1) * DAY) for day in range(days)]
+
+    def weekdays(self) -> list[float]:
+        monday = week_start(self.now) - 28 * DAY
+        if not self.moves or self.moves[0].at > monday:
+            return []
+        spent = [[self.spent(at, at + DAY) for at in (monday + (7 * week + day) * DAY for week in range(4))] for day in range(7)]
+        return [median(day) for day in spent] + [sum(map(sum, spent)) / 28]
 
     def usual_week(self) -> tuple[float, dict[str, float]] | None:
         start, elapsed = week_start(self.now), self.now - week_start(self.now)

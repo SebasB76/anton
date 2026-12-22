@@ -14,7 +14,13 @@
     "encuesta": ["votación"],
     "puntaje": ["puntuación", "marcador"],
     "ranking": ["clasificación", "tabla de posiciones"],
-    "internet": ["conexión a internet"]
+    "internet": ["conexión a internet"],
+    "avisos de tu banco": ["notificaciones del banco", "correos del banco"],
+    "movimiento": ["transacción"],
+    "clave temporal": ["código de seguridad", "OTP"],
+    "saldo": ["balance"],
+    "mis cuentas": ["Bolsillos", "dashboard"],
+    "código de Anton": ["programa", "script"]
   },
   "names": ["Anton", "WhatsApp", "T3 Code", "T3 Connect", "Claude Code", "Codex", "Gmail"],
   "ignore": ["tests", "playground/.data", ".agents"]
