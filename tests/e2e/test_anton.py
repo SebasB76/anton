@@ -20,7 +20,6 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-import wave
 import zipfile
 import zlib
 from datetime import datetime, timedelta
@@ -32,7 +31,7 @@ import pytest
 import yaml
 
 from tests.e2e.bank_mail import three_months
-from tests.e2e.fakes import FakeT3, FakeWhatsApp, FakeX, ScriptedLLM
+from tests.e2e.fakes import FakeGroq, FakeT3, FakeWhatsApp, FakeX, ScriptedLLM
 from tests.e2e.hermes_harness import bundled_locales, find_hermes, share_installed_tools
 
 REPO = Path(__file__).resolve().parents[2]
@@ -293,7 +292,10 @@ def world(tmp_path: Path, linked: bool = True):
     share_installed_tools(hermes_home)
     port = _free_port()
     with FakeWhatsApp(stand_in / "bridge.js") as wa, ScriptedLLM(Script()) as llm, FakeT3("lenovo") as t3, \
-            FakeT3("hp") as spare, FakeX() as x:
+            FakeT3("hp") as spare, FakeX() as x, FakeGroq() as groq:
+        ears = tmp_path / "ears"
+        ears.mkdir()
+        shutil.copy(REPO / "tests" / "e2e" / "fake_whisper.py", ears)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HERMES_", "ANTON_", "XDG_", "PYTEST_"))}
         env.update({"HOME": str(home), "HERMES_HOME": str(hermes_home), "PYTHONPATH": str(REPO),
                     "ANTON_CAPTAIN": CAPTAIN.split("@")[0], "ANTON_PUBLIC_URL": PUBLIC, "ANTON_PORT": str(port),
@@ -304,7 +306,8 @@ def world(tmp_path: Path, linked: bool = True):
                     "ANTON_X_DOWN": "3", "ANTON_QUOTA_EVERY": "1",
                     "ANTON_BAILEYS_DIR": str(REPO / "tests" / "e2e" / "fake_baileys"),
                     "HERMES_STATE_DB_GUARD_BYPASS": "1", "HERMES_GATEWAY_PLATFORM_CONNECT_TIMEOUT": "90",
-                    "HERMES_LOCAL_STT_COMMAND": f"{sys.executable} {REPO / 'tests' / 'e2e' / 'fake_stt.py'} {{output_dir}}"})
+                    "GROQ_API_KEY": "e2e-groq", "ANTON_GROQ_API": groq.base, "WHISPER_PROVIDER": "auto",
+                    "ANTON_WHISPER_PYTHON": str(ears / "fake_whisper.py")})
         if locales := bundled_locales(hermes):
             env["HERMES_BUNDLED_LOCALES"] = locales  # Hermes refuses a home under a pytest ancestor
 
@@ -321,8 +324,7 @@ def world(tmp_path: Path, linked: bool = True):
         config["providers"] = {"fakellm": {"api": f"{llm.base}/v1", "api_key": "e2e", "discover_models": False,
                                            "models": ["fake"]}}
         config["model"]["context_length"] = 256_000
-        assert config["stt"]["echo_transcripts"] is False
-        config["stt"]["provider"] = "local_command"
+        assert config["stt"]["enabled"] is False
         config_file.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
         log = (tmp_path / "gateway.log").open("w")
 
@@ -353,7 +355,7 @@ def world(tmp_path: Path, linked: bool = True):
             start()
 
         w.wa, w.llm, w.home, w.port, w.db = wa, llm, hermes_home, port, hermes_home / "anton" / "anton.db"
-        w.t3, w.spare, w.x = t3, spare, x
+        w.t3, w.spare, w.x, w.groq, w.ears = t3, spare, x, groq, ears / "plan.json"
         w.log = tmp_path / "gateway.log"
 
         def fail(message: str) -> str:
@@ -489,21 +491,6 @@ def test_anton(tmp_path):
         assert told == "Organiza @Marta", fail(f"Anton nombra a la gente, no números: {told}")
         say(GROUP, LEO, "@anton ya mátate", "Leo", group=True, expect=0)
 
-        note = w.home / "cache" / "audio" / f"audio_{uuid.uuid4().hex[:12]}.wav"
-        note.parent.mkdir(parents=True, exist_ok=True)
-        with wave.open(str(note), "wb") as audio:
-            audio.setnchannels(1)
-            audio.setsampwidth(2)
-            audio.setframerate(16000)
-            audio.writeframes(b"\0\0" * 1600)
-        mark = len(wa.sent)
-        wa.voice(LEO, LEO, note, name="Leo")
-        wa.wait_for(lambda b: b.sent_to(LEO, mark), 60)
-        time.sleep(3)
-        listened = wa.sent_to(LEO, mark)
-        assert listened and "cuota del paseo" in text_of(listened) and \
-            not any(m["message"].startswith("🎙") for m in listened), fail(f"una nota de voz se entiende sin eco: {listened}")
-
         mine = text_of(say(LEO, LEO, "qué tengo?", "Leo"))
         assert "Curso de prueba" in mine, fail(f"su chat privado junta sus grupos: {mine}")
 
@@ -604,6 +591,80 @@ def approve(w, button: dict) -> str:
         assert resp.status == 200 and "Listo, ya quedó" in said and "anton-happy.svg" in said, said
         assert f'href="https://wa.me/{FakeWhatsApp.BOT.split("@")[0]}"' in said, said
     return back
+
+
+def test_voice(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail = w.wa, w.say, w.fail
+        wa.admins[GROUP], wa.subjects[GROUP] = {MARTA}, "Curso de prueba"
+        audios = w.home / "cache" / "audio"
+        audios.mkdir(parents=True, exist_ok=True)
+
+        def record(seconds: int) -> Path:
+            note = audios / f"aud_{uuid.uuid4().hex[:12]}.ogg"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=300", "-t", str(seconds),
+                            "-ar", "16000", "-ac", "1", "-c:a", "libopus", "-b:a", "16k", str(note)], check=True)
+            return note
+
+        def read_by_the_model(chat: str, mark: int) -> str:
+            assert wa.wait_for(lambda b: b.sent_to(chat, mark), 60), fail("nadie contestó al audio")
+            users = [flatten(m["content"]) for r in w.llm.requests for m in r["messages"] if m["role"] == "user"]
+            return "\n".join(u for u in users if "audio" in u)
+
+        def journal(key: str) -> str:
+            with sqlite3.connect(w.db) as conn:
+                rows = conn.execute("SELECT text FROM messages WHERE key = ?", (key,)).fetchall()
+                assert len(rows) == 1, rows
+                return rows[0][0]
+
+        w.groq.says = "Oye, anota la cuota del paseo."
+        mark = len(wa.sent)
+        wa.voice(LEO, LEO, record(12), name="Leo")
+        seen = read_by_the_model(LEO, mark)
+        assert "[audio transcrito, 0:12] Oye, anota la cuota del paseo." in seen and "Gracias por ver" not in seen, seen
+        assert "cuota del paseo" in text_of(wa.sent_to(LEO, mark)) and len(wa.sent_to(LEO, mark)) == 1, wa.sent_to(LEO, mark)
+        upload = w.groq.uploads[0]
+        assert upload["path"] == "/audio/transcriptions" and upload["key"] == "Bearer e2e-groq" \
+            and b"whisper-large-v3-turbo" in upload["body"] and b"RIFF" in upload["body"]
+
+        w.groq.says = "Marta trae la parrilla el sábado."
+        mark, asked, clip = len(wa.sent), len(w.llm.requests), record(3)
+        overheard = wa.voice(GROUP, CAMILA, clip, name="Camila", group=True)
+        time.sleep(6)
+        assert not wa.sent_to(GROUP, mark) and len(w.llm.requests) == asked, "un audio que no llama a Anton no se contesta"
+        assert journal(overheard) == "[audio transcrito, 0:03] Marta trae la parrilla el sábado."
+        with sqlite3.connect(w.db) as conn:
+            found = conn.execute("SELECT rowid FROM messages_fts WHERE messages_fts MATCH 'parrilla'").fetchall()
+            pending = conn.execute("SELECT rowid FROM messages_fts WHERE messages_fts MATCH 'todavía'").fetchall()
+        assert len(found) == 1 and not pending, (found, pending)
+
+        uploads = len(w.groq.uploads)
+        wa.about_voice(GROUP, LEO, "@anton qué opina de este audio?", CAMILA, overheard, clip, name="Leo")
+        quoted = text_of(wa.wait_for(lambda b: b.sent_to(GROUP, mark), 60) or [])
+        assert "[audio citado transcrito, 0:03] Marta trae la parrilla" in quoted, fail(f"audio citado: {quoted}")
+        assert len(w.groq.uploads) == uploads, "un audio ya transcrito no se transcribe otra vez"
+
+        w.groq.down = True
+        w.ears.write_text(json.dumps({"text": "Hey Anton, who is coming?", "language": "en", "wait": 15}))
+        mark = len(wa.sent)
+        slow = wa.voice(GROUP, LEO, record(5), name="Leo", group=True)
+        time.sleep(2)
+        told = text_of(say(GROUP, MATEO, "@anton quién organiza?", "Mateo", group=True))
+        assert "Organiza" in told and "sin transcribir" in journal(slow), \
+            fail(f"un audio lento no frena al grupo: {told} / {journal(slow)}")
+        assert wa.wait_for(lambda b: len(b.sent_to(GROUP, mark)) >= 2, 60), fail("el audio en inglés llama a Anton")
+        assert "[audio transcrito, 0:05, en inglés] Hey Anton, who is coming?" in read_by_the_model(GROUP, mark)
+
+        w.ears.write_text(json.dumps({"broken": True}))
+        for clip, reason in ((record(2), "la transcripción no está disponible ahora"),
+                             (record(302), "dura más de 5 minutos"), (audios / "aud_lost.ogg", "no se pudo descargar")):
+            mark = len(wa.sent)
+            wa.voice(CAMILA, CAMILA, clip, name="Camila", kind="audio")
+            assert f"[audio sin transcribir: {reason}]" in read_by_the_model(CAMILA, mark), fail(reason)
+
+        state = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)[1]["voice"]
+        assert state["groq_key"] is True and state["providers"] == ["groq", "local"] \
+            and state["last"]["problem"] == "no se pudo descargar" and "e2e-groq" not in json.dumps(state), state
 
 
 def test_reminders(tmp_path):

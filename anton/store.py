@@ -38,6 +38,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text, name, content='
   tokenize='unicode61 remove_diacritics 2');
 CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
   INSERT INTO messages_fts(rowid, text, name) VALUES (new.id, new.text, new.name); END;
+CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF text ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, text, name) VALUES ('delete', old.id, old.text, old.name);
+  INSERT INTO messages_fts(rowid, text, name) VALUES (new.id, new.text, new.name); END;
 CREATE TABLE IF NOT EXISTS people (chat TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
   last_at TEXT NOT NULL, PRIMARY KEY(chat, id));
 CREATE TABLE IF NOT EXISTS decisions (poll TEXT PRIMARY KEY, chat TEXT NOT NULL, data TEXT NOT NULL, at TEXT NOT NULL);
@@ -191,6 +194,17 @@ def add_message(conn: sqlite3.Connection, chat: str, at: datetime, text: str, *,
                      "THEN excluded.name ELSE people.name END, last_at = MAX(people.last_at, excluded.last_at)",
                      (chat, sender, name, iso(at)))
     return bool(cur.rowcount)
+
+
+def write_heard(conn: sqlite3.Connection, chat: str, key: str, text: str) -> None:
+    conn.execute("UPDATE messages SET text = ?, kind = 'audio' WHERE chat = ? AND key = ?", (text, chat, key))
+
+
+def heard_before(chat: str, key: str) -> str:
+    with connect() as conn:
+        row = conn.execute("SELECT text FROM messages WHERE chat = ? AND key = ? AND kind = 'audio' "
+                           "AND text LIKE '[audio transcrito%'", (chat, key)).fetchone()
+    return row["text"] if row else ""
 
 
 def note_sent(chat: str, text: str, at: datetime | None = None) -> None:

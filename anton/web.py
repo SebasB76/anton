@@ -31,7 +31,7 @@ from html import escape
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlsplit
 
-from . import agent, bridge, finance, group, quota, settings, store, watch
+from . import agent, bridge, finance, group, quota, settings, store, voice, watch
 from .setup import write_config, write_env
 
 log = logging.getLogger("anton")
@@ -348,4 +348,4 @@ def status() -> dict:
             logs[name] = [line for line in lines if re.match(r"20\d\d-|\{", line)][-80:]
     home = settings.home() / "anton" / "home.json"
     return {"paired": paired(), "whatsapp": whatsapp(), "public_url": settings.public_url(), "groups": groups,
-            "pending_turns": turns, "quotas": quota.listed(), "agents": agents, "agent_guests": guests, "home": json.loads(home.read_text()) if home.exists() else None, "logs": logs}
+            "pending_turns": turns, "quotas": quota.listed(), "voice": voice.status(), "agents": agents, "agent_guests": guests, "home": json.loads(home.read_text()) if home.exists() else None, "logs": logs}

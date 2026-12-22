@@ -9,6 +9,12 @@ RUN cd /opt/hermes/scripts/whatsapp-bridge && \
     npm ci --no-audit --omit=dev --fetch-retries=5 && \
     npm cache clean --force
 
+COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
+RUN uv venv --python /opt/hermes/.venv/bin/python /opt/anton/whisper && \
+    uv pip install --no-cache --python /opt/anton/whisper/bin/python faster-whisper==1.2.1 && \
+    /opt/anton/whisper/bin/python -c "from faster_whisper import download_model; download_model('small', output_dir='/opt/anton/whisper/models/small')" && \
+    chmod -R a+rX /opt/anton/whisper && rm -rf /root/.cache
+
 COPY anton /opt/anton/anton
 COPY deploy /opt/anton/deploy
 RUN chmod 0755 /opt/anton/deploy/*.sh && install -m 0755 /opt/anton/deploy/cont-init.sh /etc/cont-init.d/019-anton
@@ -17,6 +23,7 @@ RUN chmod 0755 /opt/anton/deploy/*.sh && install -m 0755 /opt/anton/deploy/cont-
 ENV HERMES_HOME=/opt/data \
     ANTON_PORT=8080 \
     ANTON_BAILEYS_DIR=/opt/hermes/scripts/whatsapp-bridge/node_modules \
+    ANTON_WHISPER_PYTHON=/opt/anton/whisper/bin/python \
     GATEWAY_ALLOW_ALL_USERS=false \
     MALLOC_ARENA_MAX=2
 
