@@ -11,7 +11,9 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import sys
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
@@ -97,6 +99,14 @@ def bridge(home: Path) -> str | None:
     return str(folder / "anton-bridge.js")
 
 
+def refresh_open_conversations(home: Path) -> None:
+    state = home / "state.db"
+    if not state.exists():
+        return
+    with closing(sqlite3.connect(state, timeout=30)) as db, db:
+        db.execute("UPDATE sessions SET system_prompt = NULL, system_prompt_hash = NULL, tool_names = NULL")
+
+
 def main() -> int:
     home = settings.home()
     legacy = adopt(home)
@@ -144,6 +154,7 @@ def main() -> int:
            # Without a home channel Hermes tells whoever writes first to run /sethome: nobody in a group should read that.
            "WHATSAPP_HOME_CHANNEL": settings.captain() or "none"}
     write_env(home / ".env", env, drop=("WHATSAPP_ENABLED",))
+    refresh_open_conversations(home)
     print(f"[anton] listo en {home} (WhatsApp {'vinculado' if whatsapp['enabled'] else 'sin vincular'})")
     return 0
 

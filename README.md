@@ -105,6 +105,10 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 
 One Hermes home serves everything (no profiles), with one conversation per group (`group_sessions_per_user: false`).
 
+Hermes stores each conversation's system prompt and tool definitions and reuses them for as long as the conversation
+lives. `anton.setup` clears both on every boot, so a deploy's new skill and tools reach the groups already talking to
+Anton, with what was said intact.
+
 ## Deploy (Coolify)
 
 1. A new application from this repo (Dockerfile), with a persistent volume on `/opt/data`, port `8080` exposed and a

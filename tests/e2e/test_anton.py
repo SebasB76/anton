@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import sqlite3
@@ -302,10 +303,14 @@ def world(tmp_path: Path, linked: bool = True):
                     "HERMES_LOCAL_STT_COMMAND": f"{sys.executable} {REPO / 'tests' / 'e2e' / 'fake_stt.py'} {{output_dir}}"})
         if locales := bundled_locales(hermes):
             env["HERMES_BUNDLED_LOCALES"] = locales  # Hermes refuses a home under a pytest ancestor
-        setup = subprocess.run([sys.executable, "-m", "anton.setup"], env=env, capture_output=True, text=True,
-                               timeout=60)
-        expected = "WhatsApp vinculado" if linked else "WhatsApp sin vincular"
-        assert setup.returncode == 0 and expected in setup.stdout, setup.stdout + setup.stderr
+
+        def install(source: Path) -> None:
+            setup = subprocess.run([sys.executable, "-m", "anton.setup"], env={**env, "PYTHONPATH": str(source)},
+                                   cwd=source, capture_output=True, text=True, timeout=60)
+            expected = "WhatsApp vinculado" if linked else "WhatsApp sin vincular"
+            assert setup.returncode == 0 and expected in setup.stdout, setup.stdout + setup.stderr
+
+        install(REPO)
         config_file = hermes_home / "config.yaml"
         config = yaml.safe_load(config_file.read_text())
         assert config["group_sessions_per_user"] is False and "anton" in config["platform_toolsets"]["whatsapp"]
@@ -316,12 +321,33 @@ def world(tmp_path: Path, linked: bool = True):
         config["stt"]["provider"] = "local_command"
         config_file.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
         log = (tmp_path / "gateway.log").open("w")
-        proc = subprocess.Popen([hermes, "gateway", "run"], env=env, cwd=home, stdin=subprocess.DEVNULL, stdout=log,
-                                stderr=subprocess.STDOUT, start_new_session=True)
 
         class W:
             pass
         w = W()
+
+        def start() -> None:
+            served = wa.served
+            w.proc = subprocess.Popen([hermes, "gateway", "run"], env=env, cwd=home, stdin=subprocess.DEVNULL,
+                                      stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            assert not linked or wa.wait_for(lambda b: b.served >= served + 2, 120), fail("el gateway no tomó el puente")
+            assert wa.wait_for(lambda b: _up(f"http://127.0.0.1:{port}/health"), 60), \
+                fail("la web de Anton no arrancó")
+
+        def stop() -> None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(w.proc.pid, signal.SIGTERM)
+            try:
+                w.proc.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                os.killpg(w.proc.pid, signal.SIGKILL)
+                w.proc.wait()
+
+        def deploy(source: Path) -> None:
+            stop()
+            install(source)
+            start()
+
         w.wa, w.llm, w.home, w.port, w.db = wa, llm, hermes_home, port, hermes_home / "anton" / "anton.db"
         w.t3, w.spare, w.x = t3, spare, x
         w.log = tmp_path / "gateway.log"
@@ -342,19 +368,12 @@ def world(tmp_path: Path, linked: bool = True):
             assert got, fail(f"nadie contestó a «{text}»")
             return got
 
-        w.fail, w.say = fail, say
+        w.fail, w.say, w.deploy = fail, say, deploy
         try:
-            assert not linked or wa.wait_for(lambda b: b.served >= 2, 120), fail("el gateway no tomó el puente")
-            assert wa.wait_for(lambda b: _up(f"http://127.0.0.1:{port}/health"), 60), \
-                fail("la web de Anton no arrancó")
+            start()
             yield w
         finally:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGTERM)
-            try:
-                proc.wait(timeout=60)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
+            stop()
             log.close()
 
 
@@ -628,6 +647,31 @@ def test_dino(tmp_path):
         other = _page(play(PASEO)["url"])["board"]
         assert _http("GET", f"http://127.0.0.1:{w.port}/g/api/dino/{other}") == (200, {"rows": []}), \
             "cada grupo tiene su ranking"
+
+
+def test_deploy(tmp_path):
+    with world(tmp_path) as w:
+        join(w)
+        assert "Aquí estoy" in text_of(w.say(GROUP, LEO, "@anton hola", "Leo", group=True))
+
+        newer = tmp_path / "newer"
+        shutil.copytree(REPO / "anton", newer / "anton", ignore=shutil.ignore_patterns("__pycache__"))
+        for file, old, new in (("soul/SKILL.md", "# Anton en un grupo", "# Anton en un grupo\n\nInstrucción recién publicada."),
+                               ("tools.py", "Pregunta algo al grupo con una encuesta", "Herramienta recién publicada")):
+            text = (newer / "anton" / file).read_text(encoding="utf-8")
+            assert old in text, file
+            (newer / "anton" / file).write_text(text.replace(old, new, 1), encoding="utf-8")
+        w.deploy(newer)
+
+        mark = len(w.llm.requests)
+        assert "Aquí estoy" in text_of(w.say(GROUP, LEO, "@anton sigues ahí?", "Leo", group=True))
+        asked = next(r for r in w.llm.requests[mark:] if "sigues ahí?" in json.dumps(r["messages"], ensure_ascii=False))
+        system = "\n".join(flatten(m["content"]) for m in asked["messages"] if m["role"] == "system")
+        assert "Instrucción recién publicada." in system, w.fail("el chat abierto sigue con las instrucciones viejas")
+        assert "Herramienta recién publicada" in json.dumps(asked["tools"], ensure_ascii=False), \
+            w.fail("el chat abierto sigue con las herramientas viejas")
+        assert any("hola" in flatten(m["content"]) for m in asked["messages"] if m["role"] == "user"), \
+            w.fail("el chat abierto perdió lo conversado")
 
 
 def test_threads(tmp_path):
