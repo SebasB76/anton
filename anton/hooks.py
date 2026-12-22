@@ -192,7 +192,7 @@ async def _sort(event, source, gateway):
             result = await asyncio.to_thread(store.import_bundle if kind == "anton_history" else store.import_export,
                                              chat, Path(path))
         except (store.HistoryError, OSError, ValueError) as exc:
-            await asyncio.to_thread(group.notify, chat, f"⚠️ No pude leer ese historial: {exc}")
+            await asyncio.to_thread(group.notify, chat, _unreadable(exc))
             return _skip("historial ilegible")
         _remember(gateway, source, chat)
         return {"action": "rewrite", "text": group.history_turn(result, who or "Alguien")}
@@ -213,6 +213,13 @@ async def _sort(event, source, gateway):
     return {"action": "rewrite", "text": f"{HEADER.format(name=who or 'Alguien')}\n{text}"}
 
 
+def _unreadable(exc: Exception) -> str:
+    log.warning("historial ilegible: %s", exc)
+    if isinstance(exc, store.HistoryError):
+        return f"No pude leer ese chat: {exc}"
+    return "No pude leer ese chat. Expórtalo otra vez, sin archivos, y mándamelo."
+
+
 def _exported_group(event) -> str:
     raw = getattr(event, "raw_message", None) or {}
     name = str(raw.get("fileName") or Path(str((event.media_urls or [""])[0])).name)
@@ -227,17 +234,17 @@ async def _private_export(event, chat: str, ids: list[str], exported: str, who: 
         names = {c: store.load(conn, c).get("name") or "" for c in chats}
     target = next((c for c, n in names.items() if store.plain(n) == store.plain(exported)), "")
     if not target:
-        await asyncio.to_thread(group.notify, chat, f"Ese es el chat de «{exported}», pero no estoy en ese grupo "
-                                "contigo. Agrégame allí y mándamelo dentro del grupo.")
+        await asyncio.to_thread(group.notify, chat, f"Ese es el chat de «{exported}», pero ahí no estamos los "
+                                "dos. Agrégame a ese grupo y mándalo allá.")
         return _skip("historial de otro grupo")
     try:
         result = await asyncio.to_thread(store.import_export, target, Path(str((event.media_urls or [""])[0])))
     except (store.HistoryError, OSError, ValueError) as exc:
-        await asyncio.to_thread(group.notify, chat, f"⚠️ No pude leer ese historial: {exc}")
+        await asyncio.to_thread(group.notify, chat, _unreadable(exc))
         return _skip("historial ilegible")
     group.queue_turn(target, group.history_turn(result, who or "Alguien"))
-    await asyncio.to_thread(group.notify, chat, f"Recibido el chat de «{names[target]}». Lo leo y en el grupo cuento "
-                            "lo que entendí.")
+    await asyncio.to_thread(group.notify, chat, f"Ya me llegó el chat de «{names[target]}». Lo leo y les cuento en "
+                            "el grupo lo que entendí.")
     return _skip("historial por privado")
 
 

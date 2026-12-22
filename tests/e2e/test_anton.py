@@ -443,8 +443,8 @@ def test_anton(tmp_path):
                  "add": ["Avisar cumpleaños"], "fix": "Marta no es profe, es la tutora", "mode": "normal",
                  "color": "#FFD84D"}
         mark = len(wa.sent)
-        status, _ = _http("POST", f"http://127.0.0.1:{w.port}/g/api/save/{snapshot['box']}", saved)
-        assert status == 200, status
+        status, done = _http("POST", f"http://127.0.0.1:{w.port}/g/api/save/{snapshot['box']}", saved)
+        assert (status, done) == (200, {"ok": True, "told": True}), done
         told = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Desde hoy me encargo" in m["message"]], 30)
         assert told and "Avisar cumpleaños" in told[0]["message"] and "tutora" in told[0]["message"] \
             and "paseo" not in told[0]["message"], fail(f"lo que guardó la admin: {told}")
@@ -471,6 +471,7 @@ def test_anton(tmp_path):
         button = next(m for m in got if m["path"] == "send-url-button")
         built = _page(button["url"])
         assert built["k"] == "page" and built["c"] == "#FFD84D" and built["s"][0]["type"] == "calendar", built
+        assert button["buttonText"] == "📅 Ver las fechas", button
 
         mark = len(wa.sent)
         said = text_of(say(GROUP, MATEO, "@anton cuánto saqué en el taller 3?", "Mateo", group=True))
@@ -527,7 +528,7 @@ def test_anton(tmp_path):
         mark = len(wa.sent)
         wa.document(LEO, LEO, stranger, name="Leo")
         refused = wa.wait_for(lambda b: b.sent_to(LEO, mark), 30)
-        assert refused and "no estoy en ese grupo" in refused[0]["message"], fail(f"chat de otro grupo: {refused}")
+        assert refused and "ahí no estamos los dos" in refused[0]["message"], fail(f"chat de otro grupo: {refused}")
 
         say(PASEO, MARTA, "@anton hola", "Marta", group=True)
         shared = w.home / "platforms" / "whatsapp" / "anton-history" / "paseo.json"
@@ -595,7 +596,9 @@ def approve(w, button: dict) -> str:
         back = exc.headers["Location"]
     assert back.startswith(f"{PUBLIC}/agent/callback?"), back
     with urllib.request.urlopen(back.replace(PUBLIC, f"http://127.0.0.1:{w.port}"), timeout=20) as resp:
-        assert resp.status == 200 and "volver a WhatsApp" in resp.read().decode()
+        said = resp.read().decode()
+        assert resp.status == 200 and "Listo, ya quedó" in said and "anton-happy.svg" in said, said
+        assert f'href="https://wa.me/{FakeWhatsApp.BOT.split("@")[0]}"' in said, said
     return back
 
 
@@ -637,7 +640,9 @@ def test_dino(tmp_path):
             assert status == 200, script
             loaded.add(script)
             pending |= set(re.findall(r'from "\./([\w-]+\.js)', body["text"])) - loaded
-        assert "dino.js" in loaded, "la página carga el juego"
+        assert {"ui.js", "page.js", "quiz.js", "config.js", "dino.js"} <= loaded, f"la página carga sus pantallas: {loaded}"
+        for face in ("anton", "anton-happy", "anton-oops"):
+            assert "<svg" in _http("GET", f"{web}{face}.svg")[1]["text"], face
         ranking = f"http://127.0.0.1:{w.port}/g/api/dino/{game['board']}"
         assert _http("GET", ranking) == (200, {"rows": []})
         for name, score in (("Leo", 120), ("Camila", 300), ("  LEO ", 450), ("Leo", 90)):
@@ -702,7 +707,7 @@ def test_threads(tmp_path):
         assert linked and "quedó vinculado" in linked[0]["message"] and "Ya puedes pedirme hilos" in \
             linked[0]["message"], fail(f"confirmación por privado: {linked}")
         stale = _http("GET", f"http://127.0.0.1:{w.port}/agent/callback?{urlsplit(back).query}")
-        assert stale[0] == 400, "un enlace de vincular sirve una vez"
+        assert stale[0] == 400 and "Este enlace ya se usó o venció" in stale[1]["text"], "un enlace de vincular sirve una vez"
 
         leo = text_of(say(GROUP, LEO, "@anton lanza un hilo para hacer la página del paseo", "Leo", group=True))
         assert "Pásame la dirección" in leo and "@anton" not in leo and not t3.threads, \

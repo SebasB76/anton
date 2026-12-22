@@ -29,9 +29,8 @@ CLOSING = ("\n\nQuien pidió esto solo ve WhatsApp, nunca esta máquina: entrega
 
 
 _launching = threading.Lock()
-LINK_TEXT = ("Para que lance hilos en tu T3 Code, apruébame aquí: T3 te pide entrar con tu cuenta (o un código de "
-             "Settings → Sharing & access). Elige «Full access» si quieres que tus hilos no se queden esperando "
-             "aprobaciones.")
+LINK_TEXT = ("Para lanzar hilos en tu T3 Code necesito que me apruebes aquí. Entra con tu cuenta o con un código de "
+             "Settings → Sharing & access. Si eliges «Full access», tus hilos no se quedan esperando permiso.")
 
 
 class AgentError(group.GroupError):
@@ -250,7 +249,7 @@ def finish_link(state: str, code: str) -> tuple[str, bool]:
     with connect() as db:
         row = db.execute("SELECT * FROM agents WHERE state = ?", (state,)).fetchone() if state else None
     if row is None or not code:
-        raise AgentError("este enlace ya se usó o venció: pídele a Anton uno nuevo.")
+        raise AgentError("este enlace ya se usó o venció. Pídele otro a Anton.")
     token = json.loads(_http(row["token_url"], {
         "grant_type": "authorization_code", "code": code, "redirect_uri": settings.agent_callback(),
         "client_id": row["client"], "code_verifier": row["verifier"], "resource": f"{row['base']}/mcp"},
@@ -448,15 +447,15 @@ def watch() -> None:
         except Revoked:
             _drop_token(row)
             t3 = _whose(row["person"], row["asker"], "tu T3 Code")
-            _say(row, f"{row['name'] or 'Oye'}, {t3} ya no acepta a Anton (el acceso venció o lo revocaron), así que "
-                      f"dejé de seguir «{row['title']}». Le mando a su dueño, por privado, el botón para aprobarme de "
-                      "nuevo.")
+            _say(row, f"{row['name'] or 'Oye'}, {t3} ya no me deja entrar, así que perdí de vista "
+                      f"«{row['title']}». {'Te mando' if t3 == 'tu T3 Code' else 'Le mando a su dueño'} por privado el "
+                      "botón para aprobarme otra vez.")
         except Unreachable:
             if not row["down"]:
                 _mark(row["id"], down=1)
                 t3 = _whose(row["person"], row["asker"], "tu T3 Code")
-                _say(row, f"{row['name'] or 'Oye'}, no responde {t3} (¿la compu apagada?). Sigo pendiente de "
-                          f"«{row['title']}» y aviso cuando vuelva.")
+                _say(row, f"{row['name'] or 'Oye'}, {t3} no responde. ¿Estará apagada la compu? Sigo "
+                          f"pendiente de «{row['title']}» y te aviso cuando termine.")
         except AgentError as exc:
             log.warning("hilo de un agente: %s", exc)
 
@@ -477,8 +476,9 @@ def _asks() -> None:
         if done.get("error"):
             text = f"{who}, no pude lanzar el hilo que me pediste: {done['error']}"
         elif done.get("proyectos") is not None:
-            text = (f"{who}, no encontré un proyecto «{ask['project']}». Hay: "
-                    f"{', '.join(map(str, done['proyectos'])) or 'ninguno'}. Dime en cuál lo lanzo.")
+            found = ", ".join(map(str, done["proyectos"]))
+            text = f"{who}, no encontré el proyecto «{ask['project']}». " + (
+                f"Tienes: {found}. ¿En cuál lo lanzo?" if found else "Ese T3 Code todavía no tiene proyectos.")
         elif ask["follow_up"]:
             text = f"{who}, ya le pasé a tu hilo «{done['hilo']}» lo que me dijiste."
         else:
@@ -532,9 +532,9 @@ def _check(row) -> None:
                 options = " / ".join(o.get("label", "") for o in q.get("options") or [])
                 asked.append(f"• {q.get('question') or q.get('header')}" + (f" ({options})" if options else ""))
         text = (f"{who}, tu hilo «{row['title']}» te pregunta:\n" + "\n".join(asked)
-                + "\n\nRespóndeme a este mensaje con lo que le digo.") if asked else (
-            f"{who}, tu hilo «{row['title']}» espera una aprobación en "
-            f"{_whose(row['person'], row['asker'], 'tu T3 Code')}: desde aquí no se puede aprobar.")
+                + "\n\nResponde a este mensaje y le paso lo que digas.") if asked else (
+            f"{who}, tu hilo «{row['title']}» espera que aprueben algo en "
+            f"{_whose(row['person'], row['asker'], 'tu T3 Code')}. Desde aquí no puedo hacerlo por ti.")
         _say(row, text)
         _mark(row["id"], asked=mark)
         return

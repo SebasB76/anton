@@ -29,6 +29,10 @@ TURN_TTL = timedelta(minutes=30)
 PAGE_TTL = timedelta(days=2)
 MAX_OPTIONS = 12
 MAX_SCORE = 99999
+MAX_ADDED_ROLES = 20
+COLOR_NAMES = {"#346BF1": "azul", "#CDB98A": "arena", "#D4A28C": "terracota", "#C99AAE": "rosa", "#B5A8D6": "lila",
+               "#9FB4CC": "celeste", "#9CBFA6": "verde", "#D9D3CA": "crema"}
+ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}(?!\d)")
 CHANGE_KINDS = ("role_propose", "role_on", "role_off", "role_add", "goal_add", "goal_done", "correction", "mode",
                 "color", "brain")
 FREE_KINDS = ("role_propose", "brain")  # Anton's own notes and proposals: they change nothing until an admin says so
@@ -51,11 +55,10 @@ def queue_turn(chat: str, text: str) -> None:
 
 # -- joining and leaving ---------------------------------------------------------------------------------------
 
-INTRO = ("Hola 👋 Soy Anton, un bot. Desde hoy soy un miembro más de «{name}».\n\n"
-         "Para entender el grupo leo su historial. Si al agregarme no compartieron los mensajes anteriores, "
-         "mándenme el chat exportado (en la info del grupo → Exportar chat → Sin archivos) y llego con algo ya "
-         "hecho.\n\n"
-         "Me hablan con @Anton o respondiendo a uno de mis mensajes.")
+INTRO = ("Hola 👋 Soy Anton, un bot. Desde hoy soy uno más en «{name}».\n\n"
+         "Para ponerme al día leo lo que ya hablaron. Si no me compartieron los mensajes anteriores, mándenme el "
+         "chat exportado (info del grupo → Exportar chat → Sin archivos) y llego con algo ya hecho.\n\n"
+         "Me hablan con @Anton o respondiendo a un mensaje mío.")
 
 HISTORY_TURN = ("[Sistema: {who} te pasó el historial del grupo. Ya quedó guardado: {messages} mensajes de "
                 "{people} personas, del {start} al {end}. Léelo con group_history (empieza por las estadísticas y "
@@ -153,10 +156,10 @@ def apply(data: dict, change: dict, who: str, now: datetime) -> str:
 def describe(change: dict) -> str:
     kind, value = change.get("kind"), change.get("value")
     return {"role_add": f"agregar el cargo «{value}»", "role_on": f"activar el cargo «{value}»",
-            "role_off": f"apagar el cargo «{value}»", "goal_add": f"la meta «{value}»",
+            "role_off": f"apagar el cargo «{value}»", "goal_add": f"sumar la meta «{value}»",
             "goal_done": f"cerrar la meta «{value}»", "correction": f"anotar la corrección «{value}»",
-            "mode": "el modo yolo" if "yolo" in plain(value) else "volver al modo normal",
-            "color": f"el color {value} en mis páginas"}.get(kind, str(value))
+            "mode": "pasar a modo yolo" if "yolo" in plain(value) else "volver al modo normal",
+            "color": f"pasar mis páginas a color {COLOR_NAMES.get(str(value).upper(), value)}"}.get(kind, str(value))
 
 
 # -- polls -----------------------------------------------------------------------------------------------------
@@ -193,7 +196,8 @@ def vote(chat: str, poll: str, option: str, voters: list[str], now: datetime) ->
             return ""
         option = option if option in d.get("options", []) else ""
         voter = aliases(voters)[0] if aliases(voters) else ""
-        name = name_of(conn, chat, voters) or ("un admin" if d.get("who") == "admins" else "alguien")
+        known_name = name_of(conn, chat, voters)
+        name = known_name or ("un admin" if d.get("who") == "admins" else "alguien")
         if d.get("kind") == "tally":
             if option:
                 d["votes"][voter] = option
@@ -208,7 +212,7 @@ def vote(chat: str, poll: str, option: str, voters: list[str], now: datetime) ->
                 return ""
             d["warned"] = True
             _store(conn, poll, d)
-            return f"{name}, en esa encuesta solo cuenta el voto de un admin del grupo."
+            return f"{known_name}, ahí solo cuenta el voto de un admin." if known_name else "Ahí solo cuenta el voto de un admin."
         d.update(decided=option, by=name, at=iso(now))
         applied = ""
         if d.get("changes") and option == d["options"][0]:
@@ -248,12 +252,21 @@ def clean_sections(sections) -> list[dict]:
     for s in sections[:20]:
         if not isinstance(s, dict) or s.get("type") not in SECTION_TYPES:
             raise GroupError(f"cada sección lleva «type»: {', '.join(SECTION_TYPES)}.")
+        items = s.get("items") or []
+        if not isinstance(items, list):
+            raise GroupError("«items» es una lista.")
         if s["type"] == "quiz":
-            for q in s.get("items") or []:
-                options = q.get("options") or []
-                if not (2 <= len(options) <= 6) or not isinstance(q.get("answer"), int) \
+            for q in items:
+                options = q.get("options") if isinstance(q, dict) else None
+                if not isinstance(options, list) or not 2 <= len(options) <= 6 or type(q.get("answer")) is not int \
                         or not 0 <= q["answer"] < len(options):
                     raise GroupError("cada pregunta del quiz lleva 2 a 6 «options» y «answer», el índice de la correcta.")
+        if s["type"] == "calendar" and any(
+                not isinstance(e, dict) or e.get("date") and not ISO_DAY.match(str(e["date"])) for e in items):
+            raise GroupError("cada fecha del calendario lleva «date» como YYYY-MM-DD; la hora va en «time».")
+        if s["type"] == "table" and not (isinstance(s.get("columns"), list) and isinstance(s.get("rows"), list)
+                                         and all(isinstance(row, list) for row in s["rows"])):
+            raise GroupError("la tabla lleva «columns», una lista, y «rows», una lista de listas en ese orden.")
         out.append(s)
     return out
 
@@ -276,14 +289,14 @@ def apply_page(box: str, body: dict, now: datetime) -> tuple[str, str]:
     with connect() as conn:
         row = conn.execute("SELECT * FROM boxes WHERE id = ?", (box,)).fetchone()
         if row is None or row["used"] or (parse(row["expires"]) or now) < now:
-            raise GroupError("este enlace ya no guarda: pídele a Anton uno nuevo.")
+            raise GroupError("este enlace ya no sirve: pídele otro a Anton.")
         chat, who = row["chat"], row["name"] or "Un admin"
         data = load(conn, chat)
         wanted = {plain(str(r.get("t") or "")): bool(r.get("on")) for r in body.get("roles") or [] if isinstance(r, dict)}
         for role in data["roles"]:
             if plain(role["title"]) in wanted:
                 role.update(state="activo" if wanted[plain(role["title"])] else "apagado", by=who, at=iso(now))
-        for title in [str(t).strip() for t in body.get("add") or []][:10]:
+        for title in [str(t).strip() for t in body.get("add") or []][:MAX_ADDED_ROLES]:
             if title:
                 apply(data, {"kind": "role_add", "value": title}, who, now)
         fix = str(body.get("fix") or "").strip()[:500]
@@ -297,9 +310,9 @@ def apply_page(box: str, body: dict, now: datetime) -> tuple[str, str]:
         conn.execute("UPDATE boxes SET used = ? WHERE id = ?", (iso(now), box))
     on = [r["title"] for r in data["roles"] if r["state"] == "activo"]
     text = ("Hecho ✅ Desde hoy me encargo de:\n" + "\n".join(f"• {t}" for t in on)) if on else \
-        "Entendido. Me quedo sin cargos por ahora. Cuando quieran, me nombran."
+        "Listo, me quedo sin cargos por ahora. Cuando me necesiten, me dicen."
     if fix:
-        text += f"\n\nY anoté su corrección: «{fix}»"
+        text += f"\n\nTambién anoté esta corrección: «{fix}»"
     if data["mode"] == "yolo":
         text += "\n\nQuedé en modo yolo: hago las cosas y les cuento después."
     return chat, text

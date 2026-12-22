@@ -17,7 +17,9 @@ reads the group's history instead of interviewing anyone, and it's configured fr
 - **Goals, not just tasks.** Anton plans the steps toward a goal and reports on them, using scheduled jobs.
 - **Sensitive things go privately.** A grade or a debt goes to that person's chat, and the group only reads that it
   was sent.
-- **Pages** inside WhatsApp in the group's color: calendars, quizzes, checklists, tables.
+- **Pages** inside WhatsApp in the group's color: calendars that put today first and fold what already happened,
+  quizzes with one question at a time and a retry of the missed ones, checklists, tables, who is who. Links work and a
+  reload keeps the page.
 - **A game.** «@anton pon el dino» sends a button that opens a dinosaur runner inside WhatsApp, with one ranking per
   group. Each player types a name once and their best score stays; «¿quién va ganando?» works in the chat.
 - **Hears everything, speaks little.** It answers whoever mentions it. Every hour it answers a question nobody
@@ -95,12 +97,14 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Pages (`/g/`), their saves, the dino game and its ranking, the T3 Code sign-in callback, `/health`, admin API (`/admin/*`) | `anton/web.py`, `anton/web/` |
 | Each person's T3 Code: OAuth link, MCP calls, threads watched until they finish | `anton/agent.py` |
 | X accounts a chat watches: their new posts (FxTwitter, else vxTwitter) come back as a turn | `anton/watch.py` |
+| Page screens: router (`app.js`), shared pieces (`ui.js`), built pages (`page.js`, `quiz.js`), roles (`config.js`), game (`dino.js`, `dino-scene.js`), Anton's face (`anton*.svg`) | `anton/web/` |
 | Bank notices to movements: amount, shop, date, category | `anton/bank.py` |
 | Movements to a picture: payday, monthly payments, cash, split purchases, forecast | `anton/money.py` |
 | Finance groups: mail intake, messages, page data, links, isolation | `anton/finance.py` |
 | The captain's agent limits: what his laptops send, and the notice before each weekly reset | `anton/quota.py` |
 | Bridge patch: url buttons, group events, shared history, group metadata, pairing | `anton/bridge/` |
 | Personality and skill (Spanish, what users read) | `anton/soul/` |
+| Words Anton uses for each thing, and the design skills agents follow here | `ux-writing.json`, `.agents/skills/` |
 | Hermes home setup, on every boot | `anton/setup.py`, `deploy/` |
 
 One Hermes home serves everything (no profiles), with one conversation per group (`group_sessions_per_user: false`).

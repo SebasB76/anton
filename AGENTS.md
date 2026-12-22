@@ -13,6 +13,10 @@ first: it maps every file.
   scripted model. Extend it for every behavior change and run `uv run pytest` once, after all changes.
 - A tool reads its chat and sender from the Hermes session (`tools.Turn`), never from its arguments: one group must
   never reach another's data.
+- Anything a person reads or taps (pages in `anton/web/`, WhatsApp messages): use the skills in `.agents/skills/`
+  (`ux-writing`, `interaction-states`, `make-interfaces-feel-better`) and the glossary in `ux-writing.json`. Anton
+  speaks in first person, as "tú", like someone from Guayaquil texting. The checker in `ux-writing` reads English only:
+  apply its rules by hand.
 - No real data in the repo: no group ids, phone numbers, names, chat text or tokens. Tests use invented ones.
 - Conventional commits. A PR description starts with `## What`.
 

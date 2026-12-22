@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Anton playground</title>
+<link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@400;500;600&family=Google+Sans+Code:wght@400;500&display=swap" rel="stylesheet">
@@ -31,7 +32,7 @@ button { cursor: pointer; }
 .mono { font-family: var(--mono); }
 .faint { color: var(--fg-faint); }
 .muted { color: var(--fg-muted); }
-.btn { background: var(--bg-raise); border: 1px solid var(--border-strong); border-radius: 999px; padding: 6px 14px; font-size: 13px; transition: border-color .15s, background .15s; }
+.btn { background: var(--bg-raise); border: 1px solid var(--border-strong); border-radius: 999px; padding: 6px 14px; font-size: 13px; }
 .btn:hover { border-color: #444; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
 .btn.icon { padding: 4px 10px; }
@@ -46,7 +47,7 @@ textarea.field { width: 100%; resize: vertical; font: 12.5px/1.55 var(--mono); }
 .seg { display: inline-flex; background: var(--bg-subtle); border: 1px solid var(--border-strong); border-radius: 999px; padding: 2px; }
 .seg button { border: 0; background: transparent; padding: 4px 12px; border-radius: 999px; font-size: 12.5px; color: var(--fg-faint); }
 .seg button.on { background: var(--bg-raise); color: var(--fg); box-shadow: inset 0 0 0 1px var(--border-strong); }
-.label { font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--fg-faint); }
+.label { font: 500 13px var(--sans); color: var(--fg-faint); }
 
 header { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .brand { display: flex; align-items: center; gap: 10px; margin-right: 6px; }
@@ -60,7 +61,7 @@ header { display: flex; align-items: center; gap: 14px; padding: 12px 20px; bord
 main { display: grid; grid-template-columns: 260px minmax(420px, 1fr) 440px; min-height: 0; }
 #left { border-right: 1px solid var(--border); overflow: auto; padding: 16px 12px; display: flex; flex-direction: column; gap: 18px; }
 .block-head { display: flex; align-items: center; justify-content: space-between; padding: 0 8px 6px; }
-.chat-item { display: flex; gap: 10px; align-items: center; padding: 9px 10px; border-radius: 12px; cursor: pointer; }
+.chat-item { display: flex; gap: 10px; align-items: center; width: 100%; padding: 9px 10px; border: 0; border-radius: 12px; background: none; text-align: left; }
 .chat-item:hover { background: var(--bg-subtle); }
 .chat-item.on { background: var(--bg-raise); box-shadow: inset 0 0 0 1px var(--border-strong); }
 .av { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 14px; flex: none; }
@@ -119,7 +120,8 @@ main { display: grid; grid-template-columns: 260px minmax(420px, 1fr) 440px; min
 .tools-row button:hover { color: var(--wa-text); background: rgba(255,255,255,.06); }
 .tools-row button.on { color: var(--wa-text); }
 .reply-btn { opacity: 0; transition: opacity .15s; }
-.b:hover .reply-btn { opacity: 1; }
+.b:hover .reply-btn, .reply-btn:focus-visible { opacity: 1; }
+@media (hover: none) { .reply-btn { opacity: 1; } }
 .fbnote { margin-top: 6px; font-size: 12.5px; color: var(--wa-meta); font-family: var(--sans); }
 .note-in { display: flex; gap: 6px; margin-top: 8px; font-family: var(--sans); }
 .note-in input { flex: 1; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.1); border-radius: 8px; padding: 6px 8px; color: var(--wa-text); outline: none; }
@@ -129,7 +131,7 @@ main { display: grid; grid-template-columns: 260px minmax(420px, 1fr) 440px; min
 .wa-quote span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wa-line { display: flex; align-items: flex-end; gap: 8px; }
 .wa-as { background: var(--wa-input); border: 0; color: var(--wa-text); border-radius: 8px; padding: 9px 10px; font-family: var(--wa-font); font-size: 14px; max-width: 160px; }
-.wa-line textarea { flex: 1; background: var(--wa-input); border: 0; border-radius: 8px; padding: 9px 12px; color: var(--wa-text); font: 15px/20px var(--wa-font); resize: none; max-height: 140px; outline: none; }
+.wa-line textarea { flex: 1; min-width: 0; background: var(--wa-input); border: 0; border-radius: 8px; padding: 9px 12px; color: var(--wa-text); font: 15px/20px var(--wa-font); resize: none; max-height: 140px; outline: none; }
 .wa-send { width: 42px; height: 42px; border-radius: 50%; border: 0; background: var(--wa-green); color: #111b21; display: grid; place-items: center; flex: none; }
 .wa-send svg { width: 20px; height: 20px; }
 .wa-retry { width: 42px; height: 42px; border-radius: 50%; border: 0; background: transparent; color: var(--wa-meta); font-size: 18px; flex: none; }
@@ -174,7 +176,7 @@ details > summary { cursor: pointer; color: var(--fg-faint); font-size: 12.5px; 
 details > summary::before { content: "▸ "; }
 details[open] > summary::before { content: "▾ "; }
 .msg { margin-top: 10px; }
-.msg .role { font: 500 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.msg .role { font: 500 12px var(--mono); color: #8db0ff; }
 .msg pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font: 11.5px/1.5 var(--mono); color: var(--fg-muted); max-height: 340px; overflow: auto; background: var(--bg); border-radius: 10px; padding: 8px 10px; }
 .err { color: var(--bad); font-size: 12.5px; margin-top: 6px; }
 .kv { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; font-size: 13px; }
@@ -191,7 +193,7 @@ details[open] > summary::before { content: "▾ "; }
 
 #phone { position: fixed; inset: 0; background: rgba(0,0,0,.72); display: none; place-items: center; z-index: 30; }
 #phone.on { display: grid; }
-.device { width: 402px; height: min(840px, 94vh); background: #050505; border-radius: 52px; padding: 14px; box-shadow: 0 0 0 2px #2a2a2a, 0 30px 80px rgba(0,0,0,.7); display: flex; flex-direction: column; }
+.device { width: 418px; height: min(872px, 94vh); background: #050505; border-radius: 52px; padding: 14px; box-shadow: 0 0 0 2px #2a2a2a, 0 30px 80px rgba(0,0,0,.7); display: flex; flex-direction: column; }
 .device .wv-bar { display: flex; align-items: center; gap: 10px; padding: 14px 14px 10px; background: var(--wa-bar); border-radius: 40px 40px 0 0; font-family: var(--wa-font); color: var(--wa-text); }
 .device .wv-bar b { flex: 1; font-weight: 500; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .device .wv-bar small { display: block; font-size: 11.5px; color: var(--wa-meta); font-weight: 400; }
@@ -204,6 +206,15 @@ dialog p { color: var(--fg-muted); font-size: 13.5px; margin: 0 0 12px; }
 dialog input.field { width: 100%; margin-bottom: 8px; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 @media (max-width: 1320px) { main { grid-template-columns: 220px minmax(380px, 1fr) 380px; } }
+@media (max-width: 1040px) {
+  main { grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
+  #left { grid-row: 1 / 3; }
+  #right { border-left: 0; border-top: 1px solid var(--border); min-height: 0; }
+}
+:focus-visible { outline: 2px solid #8db0ff; outline-offset: 2px; }
+.btn, .chat-item, .member, .tabs button, .seg button { transition: background-color .15s, border-color .15s, color .15s, transform .12s; }
+.btn:active, .member:active { transform: scale(.96); }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; } .btn:active, .member:active { transform: none; } }
 </style>
 </head>
 <body>
@@ -321,8 +332,8 @@ dialog input.field { width: 100%; margin-bottom: 8px; }
 </main>
 <div id="phone"><div class="device"><div class="wv-bar"><button id="phoneclose" title="Cerrar">✕</button><b><span id="phonetitle">Página</span><small>anton.playground</small></b></div><iframe id="phoneframe"></iframe></div></div>
 <dialog id="dlg"><form method="dialog"><h2 id="dlgtitle"></h2><div id="dlgbody"></div>
-  <div class="dlg-actions"><button class="btn" value="cancel">Cancelar</button><button class="btn primary" value="ok">Listo</button></div></form></dialog>
-<div id="toast"></div>
+  <div class="dlg-actions"><button class="btn" value="cancel">Cancelar</button><button class="btn primary" id="dlgok" value="ok"></button></div></form></dialog>
+<div id="toast" role="status"></div>
 <script>
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -378,9 +389,9 @@ const lastOf = chat => [...S.log].reverse().find(m => m.chat === chat);
 const preview = m => !m ? "" : `${m.dir === "out" ? "Anton: " : m.kind === "event" ? "" : m.name + ": "}${m.kind === "poll" ? "📊 " : ""}${m.text}`.replace(/\n/g, " ");
 function renderLeft() {
   const st = S.state;
-  const item = (id, title, sub, av, bot) => `<div class="chat-item ${id === S.chat ? "on" : ""}" data-chat="${esc(id)}">
-    <div class="av" style="background:${colorOf(id)}26;color:${colorOf(id)}">${av}</div>
-    <div class="meta"><b>${esc(title)}</b><small>${esc(sub) || "&nbsp;"}</small></div>${bot ? `<span class="bot">● Anton</span>` : ""}</div>`;
+  const item = (id, title, sub, av, bot) => `<button class="chat-item ${id === S.chat ? "on" : ""}" ${id === S.chat ? 'aria-current="true"' : ""} data-chat="${esc(id)}">
+    <span class="av" style="background:${colorOf(id)}26;color:${colorOf(id)}">${av}</span>
+    <span class="meta"><b>${esc(title)}</b><small>${esc(sub) || "&nbsp;"}</small></span>${bot ? `<span class="bot">● Anton</span>` : ""}</button>`;
   const g = Object.entries(st.groups).map(([id, x]) => item(id, x.subject, preview(lastOf(id)) || "sin mensajes", "👥", x.anton)).join("");
   const p = st.people.map(x => item(x.id, x.name, preview(lastOf(x.id)) || "escríbele a Anton en privado", esc(initials(x.name)))).join("");
   if ($("#groups").dataset.h !== g) { $("#groups").innerHTML = g; $("#groups").dataset.h = g; }
@@ -398,7 +409,7 @@ function renderHead() {
   sub.textContent = typing ? (g ? "Anton está escribiendo…" : "escribiendo…") : g ? st.people.filter(p => g.admins.includes(p.id) || S.log.some(m => m.chat === S.chat && m.sender === p.id)).map(p => p.name.replace(/ \(.*\)/, "")).concat(g.anton ? ["Anton"] : []).join(", ") : `chat privado con ${nameOf(S.chat).replace(/ \(.*\)/, "")}`;
   $("#eventsbtn").disabled = !g;
   $("#eventsmenu").style.visibility = g ? "visible" : "hidden";
-  const m = g ? `<span class="label">Admins</span>` + st.people.map(p => `<span class="member ${g.admins.includes(p.id) ? "admin" : ""}" data-admin="${esc(p.id)}" title="Clic para ${g.admins.includes(p.id) ? "quitar" : "dar"} admin">${g.admins.includes(p.id) ? "★ " : ""}${esc(p.name)}</span>`).join("")
+  const m = g ? `<span class="label">Admins</span>` + st.people.map(p => `<button class="member ${g.admins.includes(p.id) ? "admin" : ""}" aria-pressed="${g.admins.includes(p.id)}" data-admin="${esc(p.id)}" title="Clic para ${g.admins.includes(p.id) ? "quitar" : "dar"} admin">${g.admins.includes(p.id) ? "★ " : ""}${esc(p.name)}</button>`).join("")
     : `<span class="label">Privado · escribes como ${esc(nameOf(S.chat))}</span>`;
   if ($("#members").dataset.h !== m) { $("#members").innerHTML = m; $("#members").dataset.h = m; }
 }
@@ -498,8 +509,8 @@ function renderCalls() {
       <div class="said">↳ ${esc(c.said.split("\n")[0].slice(0, 200)) || "—"}</div>
       <div class="bars">
         <span class="k">tiempo</span><span class="bar"><i style="width:${(c.ms || 0) / maxMs * 100}%;background:var(--time)"></i></span><span class="v">${c.ms === null ? "en curso" : (c.ms / 1000).toFixed(1) + " s"}</span>
-        <span class="k">entrada</span><span class="bar"><i style="width:${(u?.prompt_tokens || 0) / maxTok * 100}%;background:var(--tok)"></i></span><span class="v">${u ? u.prompt_tokens.toLocaleString() : "—"}</span>
-        <span class="k">salida</span><span class="bar"><i style="width:${Math.min(100, (u?.completion_tokens || 0) / maxTok * 100 * 8)}%;background:var(--tool)"></i></span><span class="v">${u ? u.completion_tokens.toLocaleString() + (k !== null ? ` · $${k.toFixed(4)}` : "") : "—"}</span>
+        <span class="k">entrada</span><span class="bar"><i style="width:${(u?.prompt_tokens || 0) / maxTok * 100}%;background:var(--tok)"></i></span><span class="v">${u ? u.prompt_tokens.toLocaleString("es-EC") : "—"}</span>
+        <span class="k">salida</span><span class="bar"><i style="width:${Math.min(100, (u?.completion_tokens || 0) / maxTok * 100 * 8)}%;background:var(--tool)"></i></span><span class="v">${u ? u.completion_tokens.toLocaleString("es-EC") + (k !== null ? ` · $${k.toFixed(4)}` : "") : "—"}</span>
       </div>
       ${c.error ? `<div class="err">${esc(c.error)}</div>` : ""}
       ${(c.tool_calls || []).map(t => `<div class="toolcall"><span class="nm">${esc(t.name)}</span><pre>${esc(pretty(t.arguments))}</pre></div>`).join("")}
@@ -572,11 +583,12 @@ async function renderScenarios() {
     || `<p class="hint">Guarda lo que hicieron las personas en esta sesión para repetirlo después de cada cambio.</p>`;
 }
 
-function ask(title, html) {
+function ask(title, html, verb) {
   return new Promise(resolve => {
     const d = $("#dlg");
     $("#dlgtitle").textContent = title;
     $("#dlgbody").innerHTML = html;
+    $("#dlgok").textContent = verb;
     d.onclose = () => resolve(d.returnValue === "ok" ? Object.fromEntries($$("[name]", d).map(i => [i.name, i.value])) : null);
     d.returnValue = "";
     d.showModal();
@@ -587,9 +599,14 @@ function ask(title, html) {
 async function send() {
   const text = $("#text").value.trim();
   if (!text) return;
-  $("#text").value = ""; autosize();
-  await api("/api/say", { chat: S.chat, sender: senderNow(), text, quote: S.quote?.text || "" });
-  S.quote = null; renderComposer();
+  const chat = S.chat, button = $("#send");
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await api("/api/say", { chat, sender: senderNow(), text, quote: S.quote?.text || "" });
+    if ($("#text").value.trim() === text) $("#text").value = "";
+    S.quote = null; autosize(); renderComposer();
+  } finally { button.disabled = false; }
 }
 function autosize() { const t = $("#text"); t.style.height = "auto"; t.style.height = Math.min(140, t.scrollHeight) + "px"; }
 
@@ -620,12 +637,12 @@ document.addEventListener("click", async e => {
     const ev = t.dataset.event, who = senderNow();
     if (ev === "added" || ev === "removed") return api("/api/event", { chat: S.chat, sender: who, kind: ev });
     if (ev === "history") {
-      const r = await ask("Agregar a Anton con mensajes anteriores", `<p>Lo que WhatsApp le pasa a quien entra cuando el admin marca «compartir mensajes anteriores». Una línea por mensaje: «Nombre: texto».</p><textarea class="field" name="history" rows="10" placeholder="Marta: el lunes es el examen&#10;Leo: qué había de tarea?"></textarea>`);
+      const r = await ask("Agregar a Anton con mensajes anteriores", `<p>Lo que WhatsApp le pasa a quien entra cuando el admin marca «compartir mensajes anteriores». Una línea por mensaje: «Nombre: texto».</p><textarea class="field" name="history" rows="10" placeholder="Marta: el lunes es el examen&#10;Leo: qué había de tarea?"></textarea>`, "Agregar a Anton");
       if (r?.history?.trim()) { await api("/api/event", { chat: S.chat, sender: who, kind: "added" }); toast("Agregado. El historial llega en unos segundos…"); api("/api/event", { chat: S.chat, sender: who, kind: "history", history: r.history }); }
       return;
     }
     if (ev === "export") {
-      const r = await ask("Mandar un chat exportado", `<p>Pega el .txt de «Exportar chat → Sin archivos», o escríbelo con ese formato.</p><input class="field" name="filename" value="Chat de WhatsApp con ${esc(nameOf(S.chat))}.txt"><textarea class="field" name="text" rows="12" placeholder="[1/11/26, 10:00:00] Marta: Buenos días, el lunes es el examen"></textarea>`);
+      const r = await ask("Mandar un chat exportado", `<p>Pega el .txt de «Exportar chat → Sin archivos», o escríbelo con ese formato.</p><input class="field" name="filename" value="Chat de WhatsApp con ${esc(nameOf(S.chat))}.txt"><textarea class="field" name="text" rows="12" placeholder="[1/11/26, 10:00:00] Marta: Buenos días, el lunes es el examen"></textarea>`, "Mandar chat");
       if (r?.text?.trim()) await api("/api/export", { chat: S.chat, sender: who, text: r.text, filename: r.filename });
       return;
     }
@@ -653,10 +670,10 @@ document.addEventListener("click", async e => {
   const actions = {
     send, retry: () => api("/api/retry", { chat: S.chat }),
     restart: async () => { await api("/api/restart", {}); toast("Reiniciando el gateway…"); },
-    reset: async () => { if (await ask("¿Empezar con un mundo nuevo?", `<p>Borra los chats, la memoria y la configuración del Anton del playground. El feedback y los escenarios se quedan.</p>`)) { await api("/api/reset", {}); toast("Arrancando un mundo nuevo…"); } },
-    newgroup: async () => { const r = await ask("Nuevo grupo", `<input class="field" name="subject" placeholder="Nombre del grupo">`); if (r?.subject) { const g = await api("/api/group", { subject: r.subject }); S.chat = g.chat; } },
-    newperson: async () => { const r = await ask("Nueva persona", `<input class="field" name="name" placeholder="Nombre">`); if (r?.name) await api("/api/person", { name: r.name }); },
-    savescen: async () => { const r = await ask("Guardar como escenario", `<p>Guarda lo que mandaron las personas en esta sesión (no lo que respondió Anton), para repetirlo en un mundo nuevo después de cada cambio.</p><input class="field" name="name" placeholder="p. ej. el curso pide un calendario">`); if (r?.name) { await api("/api/scenario/save", { name: r.name }); renderScenarios(); toast("Escenario guardado"); } },
+    reset: async () => { if (await ask("¿Empezar con un mundo nuevo?", `<p>Borra los chats, la memoria y la configuración del Anton del playground. El feedback y los escenarios se quedan.</p>`, "Empezar de nuevo")) { await api("/api/reset", {}); toast("Arrancando un mundo nuevo…"); } },
+    newgroup: async () => { const r = await ask("Nuevo grupo", `<input class="field" name="subject" placeholder="Nombre del grupo">`, "Crear grupo"); if (r?.subject) { const g = await api("/api/group", { subject: r.subject }); S.chat = g.chat; } },
+    newperson: async () => { const r = await ask("Nueva persona", `<input class="field" name="name" placeholder="Nombre">`, "Crear persona"); if (r?.name) await api("/api/person", { name: r.name }); },
+    savescen: async () => { const r = await ask("Guardar como escenario", `<p>Guarda lo que mandaron las personas en esta sesión (no lo que respondió Anton), para repetirlo en un mundo nuevo después de cada cambio.</p><input class="field" name="name" placeholder="p. ej. el curso pide un calendario">`, "Guardar escenario"); if (r?.name) { await api("/api/scenario/save", { name: r.name }); renderScenarios(); toast("Escenario guardado"); } },
     soulapply: async () => { const v = await api("/api/soul", { SOUL: $("#soul-SOUL").value, SKILL: $("#soul-SKILL").value }); toast(`Alma ${v.version} aplicada. Reiniciando…`); },
     soulrevert: async () => { await api("/api/soul/revert", {}); await loadSoul(); toast("Volvió a lo del repo. Reiniciando…"); },
     soulsave: async () => { const r = await api("/api/soul/save", {}); toast(`Guardado en ${r.saved.join(" y ")}`); },
