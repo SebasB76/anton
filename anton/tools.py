@@ -7,6 +7,7 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta
+from html import escape
 
 from . import agent, bridge, settings, watch
 from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, clean_sections, config_page,
@@ -14,6 +15,7 @@ from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, cl
 from .store import admins, aliases, connect, groups_of, human, is_admin, iso, jid, load, name_of, note_sent, plain, save
 
 log = logging.getLogger("anton")
+FOREIGN = re.compile(r"<(?:script|style|link|iframe|img|object|embed)\b|\s(?:style|on\w+)\s*=", re.I)
 
 
 class Turn:
@@ -174,6 +176,32 @@ def group_page(args: dict, t: Turn) -> dict:
     note_sent(target, f"{text} [página: {title}]", t.now)
     return {"message": (f"La página le llegó por privado a {label}. Dilo en una línea." if label else
                         "La página ya está en el grupo como un botón. No repitas su contenido; di en una línea qué trae.")}
+
+
+def group_document(args: dict, t: Turn) -> dict:
+    if not t.chat:
+        raise GroupError("no sé en qué chat estoy.")
+    title, sheets = str(args.get("title") or "").strip()[:120], str(args.get("sheets") or "").strip()
+    if not title:
+        raise GroupError("falta «title».")
+    if not sheets.startswith("<section class=\"sheet") or not sheets.endswith("</section>"):
+        raise GroupError("«sheets» son solo las hojas: de la primera <section class=\"sheet…\"> al último </section>.")
+    if m := FOREIGN.search(sheets):
+        raise GroupError(f"quita «{m[0].strip()}»: el diseño lo pongo yo y el archivo no usa nada de afuera.")
+    design = (settings.PACKAGE / "soul" / "assets" / "document.html").read_text(encoding="utf-8")
+    head = re.sub(r"<title>.*?</title>", lambda _: f"<title>{escape(title)}</title>", design.split("<body>")[0])
+    name = (re.sub(r"[^\w -]", "", title).strip() or "Documento") + ".html"
+    folder = settings.home() / "anton" / "documents" / f"{t.now:%Y%m%d-%H%M%S-%f}"
+    folder.mkdir(parents=True)
+    file = folder / name
+    file.write_text(f"{head}<body>\n\n{sheets}\n\n</body>\n</html>\n", encoding="utf-8")
+    text = str(args.get("text") or title)[:1000]
+    try:
+        bridge.document(t.chat, file, name, text)
+    except bridge.BridgeError as exc:
+        raise GroupError(f"WhatsApp no aceptó el archivo ({exc}); inténtalo en un rato.") from None
+    note_sent(t.chat, f"{text} [documento: {title}]", t.now)
+    return {"message": "El documento ya está en el chat como archivo. No repitas su contenido; di en una línea qué trae."}
 
 
 def _shared_member(conn, ids: list[str], who: str) -> tuple[str, str, str]:
@@ -341,6 +369,10 @@ TOOLS = [
      "privado.",
      {"kind": {"type": "string", "enum": ["config", "page"]}, "title": TEXT, "intro": TEXT, "text": TEXT,
       "button": TEXT, "to": TEXT, "sections": {"type": "array", "items": {"type": "object"}}}, ["kind"]),
+    (group_document, "Manda a este chat un documento para imprimir (una crónica, un informe, un certificado) como archivo "
+     "HTML en hojas A4. Antes lee sus piezas con skill_view name=anton file_path=assets/document.html. «sheets»: solo las "
+     "hojas, de la primera <section class=\"sheet…\"> al último </section>, con esas piezas; el diseño lo pongo yo. "
+     "«text»: el mensaje que acompaña al archivo.", {"title": TEXT, "sheets": TEXT, "text": TEXT}, ["title", "sheets"]),
     (group_dm, "Escríbele por privado a alguien del grupo (lo delicado nunca va al grupo: notas, deudas, salud, algo "
      "personal). Desde un chat privado, a alguien de un grupo donde estás con quien te escribe, de su parte. "
      "«person»: su nombre como aparece en el grupo, o su número. «text»: solo el mensaje; de qué grupo y de parte de "

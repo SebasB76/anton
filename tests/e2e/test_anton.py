@@ -71,7 +71,7 @@ def _json(raw):
     return raw
 
 
-def _call(name: str, **args) -> dict:
+def _call(name: str, /, **args) -> dict:
     return {"tool_calls": [(name, args)]}
 
 
@@ -122,6 +122,18 @@ class Script:
                 return _call("group_page", kind="page", title="Calendario del curso", sections=[
                     {"type": "calendar", "title": "Fechas", "items": [{"date": "2026-12-14", "text": "Examen"}]}])
             return {"content": "Ahí está el calendario."}
+        if "crónica para imprimir" in said:
+            if not called:
+                return _call("skill_view", name="anton", file_path="assets/document.html")
+            design = _json(results[0])["content"]
+            sheet = re.search(r'<section class="sheet" id="certificado">.*?</section>', design, re.S)[0]
+            if len(called) == 1:
+                return _call("group_document", title="Crónica: 5to B", sheets=f"<style>p {{}}</style>{sheet}")
+            if len(called) == 2:
+                return _call("group_document", title="Crónica: 5to B", sheets=f"{sheet}<script></script></section>")
+            if len(called) == 3:
+                return _call("group_document", title="Crónica: 5to B", sheets=sheet, text="La crónica del curso")
+            return {"content": f"Ahí está la crónica. {[*map(_json, results[1:3])]}"}
         if "cuánto saqué" in said:
             if not called:
                 return _call("group_dm", person="Mateo", text="Tu nota del taller 3 es 8/10.")
@@ -340,7 +352,7 @@ def test_anton(tmp_path):
     each admin the roles page privately; what the admin saves there comes back to Anton's own server once and the
     group hears it; a change a non-admin asks for becomes a poll where only an admin's vote counts, and that vote goes
     back to the group's conversation; a page goes to the group as a button in the group's color; a grade goes
-    privately; a member's private chat gathers their groups; a notice passes to another group; a round answers
+    privately; a printable document goes as an A4 HTML file in Anton's design, never the model's own; a member's private chat gathers their groups; a notice passes to another group; a round answers
     what nobody answered; Hermes' slash commands are closed to the group; the admin API answers only its key."""
     with world(tmp_path) as w:
         wa, say, fail, llm = w.wa, w.say, w.fail, w.llm
@@ -488,6 +500,16 @@ def test_anton(tmp_path):
         to_camila = wa.sent_to(CAMILA, mark)
         assert "Camila" in told and to_camila and to_camila[0]["message"].startswith("(Desde «Paseo de fin de año»)"), \
             fail(f"quien solo escribió en el historial también recibe por privado: {told} / {to_camila}")
+        mark = len(wa.sent)
+        told = text_of(say(GROUP, MARTA, "@anton hazme la crónica para imprimir", "Marta", group=True))
+        files = wa.sent_to(GROUP, mark, paths=("send-media",))
+        assert "Ahí está la crónica" in told and told.count("error") == 2 and len(files) == 1, \
+            fail(f"solo las hojas con el diseño de Anton salen como archivo: {told} / {files}")
+        assert files[0]["fileName"] == "Crónica 5to B.html" and files[0]["mediaType"] == "document", files
+        printed = Path(files[0]["filePath"]).read_text(encoding="utf-8")
+        assert "<title>Crónica: 5to B</title>" in printed and "@page { size: A4" in printed and "--accent:" in printed \
+            and printed.count("<section") == 1 and printed.rstrip().endswith("</html>"), printed[-800:]
+
         mark = len(wa.sent)
         say(GROUP, MARTA, "@anton avísale al grupo del paseo que la reunión es el viernes", "Marta", group=True)
         relayed = wa.sent_to(PASEO, mark)
