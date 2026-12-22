@@ -48,6 +48,13 @@ EXPORTED_CHAT = "\n".join([
     "[5/11/26, 21:00:00] Camila: ¿y el paseo cuándo?",
     "[6/11/26, 21:05:00] Mateo: <Multimedia omitido>"])
 
+LONG_TEXT = "\n\n".join([
+    *(f"Sección {n}\n" + "\n".join(f"- Punto {n}.{i}: la página del paseo quedó revisada, con su enlace." for i in range(9))
+      for n in range(9)),
+    "```\n" + "\n".join(f"paso_{i} = revisar_la_pagina_del_paseo({i})" for i in range(60)) + "\n```",
+    " ".join(f"Frase {i} de un párrafo largo sin saltos de línea." for i in range(150)),
+    "Fin del informe."])
+
 
 def flatten(content) -> str:
     if isinstance(content, list):
@@ -201,6 +208,8 @@ class Script:
             return {"content": "Te oí: lo de la cuota del paseo."}
         if "qué opina" in said:
             return {"content": "Leí: " + said.split("\n", 1)[-1]}
+        if "cuéntalo todo" in said:
+            return {"content": LONG_TEXT}
         if "quién organiza" in said:
             return {"content": f"Organiza @{MARTA.split('@')[0]}"}
         return {"content": "Aquí estoy 👋"}
@@ -332,6 +341,18 @@ def world(tmp_path: Path, linked: bool = True):
 
 def text_of(messages: list[dict]) -> str:
     return "\n".join(m.get("message", "") for m in messages)
+
+
+def assert_whole(parts: list[dict], text: str, opening: str = "") -> None:
+    texts = [p["message"] for p in parts]
+    total = len(texts)
+    assert total > 2 and all(len(t.encode("utf-16-le")) // 2 <= 4096 for t in texts), [len(t) for t in texts]
+    assert all(t.endswith(f" ({n}/{total})") for n, t in enumerate(texts, 1)), [t[-20:] for t in texts]
+    assert all(t.count("```") % 2 == 0 for t in texts), "un bloque de código no queda abierto entre partes"
+    assert texts[0].startswith(opening) and (not opening or text_of(parts).count(opening) == 1), texts[0][:200]
+    received = " ".join(t.rsplit(" (", 1)[0] for t in texts).replace("```", " ").split()
+    written = text.replace("```", " ").split()
+    assert received[-len(written):] == written
 
 
 def test_anton(tmp_path):
@@ -507,6 +528,15 @@ def test_anton(tmp_path):
             "SELECT data FROM groups WHERE chat = ?", (GROUP,)).fetchone()[0]).get("left_at"), 30), "sacado del grupo"
 
 
+def until_end(w, chat: str, act) -> list[dict]:
+    mark = len(w.wa.sent)
+    act()
+    assert w.wa.wait_for(lambda b: "Fin del informe." in text_of(b.sent_to(chat, mark)), 60), \
+        w.fail(f"el texto largo no llegó entero: {[m['message'][-40:] for m in w.wa.sent_to(chat, mark)]}")
+    time.sleep(3)
+    return w.wa.sent_to(chat, mark)
+
+
 def join(w) -> None:
     w.wa.admins[GROUP] = {MARTA}
     w.wa.subjects[GROUP] = "Curso de prueba"
@@ -598,6 +628,12 @@ def test_threads(tmp_path):
             fail(f"el resultado vuelve al grupo: {done}")
         time.sleep(3)
         assert len(wa.sent_to(GROUP, mark)) == 1, "el resultado llega una sola vez"
+
+        assert_whole(until_end(w, GROUP, lambda: wa.say(GROUP, MARTA, "@anton cuéntalo todo", name="Marta", group=True)),
+                     LONG_TEXT)
+        say(GROUP, MARTA, "@anton dile al hilo que azul", "Marta", group=True)
+        result = f"a{'😀' * 300}\n\n{LONG_TEXT}"
+        assert_whole(until_end(w, GROUP, lambda: t3.finish(thread, result)), result, "Marta, tu hilo «")
 
         t3.revoked.append(FakeT3.TOKEN)
         mark = len(wa.sent)

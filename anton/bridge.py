@@ -5,12 +5,16 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import urllib.error
 import urllib.request
 
 from . import settings
 
 log = logging.getLogger("anton")
+
+MESSAGE_LIMIT = 4096
+SECONDS_BETWEEN_PARTS = 0.3
 
 
 class BridgeError(Exception):
@@ -34,8 +38,12 @@ def _call(method: str, path: str, payload: dict | None = None, timeout: float = 
         return {}
 
 
-def send(chat: str, text: str) -> str:
-    return str(_call("POST", "send", {"chatId": chat, "message": text}).get("messageId") or "")
+def send(chat: str, text: str) -> None:
+    from gateway.platforms.base import BasePlatformAdapter, utf16_len
+    for index, part in enumerate(BasePlatformAdapter.truncate_message(text, MESSAGE_LIMIT, utf16_len)):
+        if index:
+            time.sleep(SECONDS_BETWEEN_PARTS)
+        _call("POST", "send", {"chatId": chat, "message": part})
 
 
 def poll(chat: str, question: str, options: list[str]) -> str:
