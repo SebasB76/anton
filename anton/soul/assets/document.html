@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Documentos de Anton: sistema de diseño</title>
+<style>
+:root {
+  --paper: #ffffff;
+  --desk: #e9eaec;
+  --wash: #f4f5f6;
+  --ink: #15171a;
+  --ink-2: #454a52;
+  --ink-3: #646a73;
+  --line: #d5d8dc;
+  --accent: #2a5bd7;
+
+  --font: "Helvetica Neue", Helvetica, Roboto, Arial, "Liberation Sans", sans-serif;
+  --text-xs: 8.5pt;
+  --text-sm: 9.5pt;
+  --text-base: 11.5pt;
+  --text-lg: 15pt;
+  --text-xl: 21pt;
+  --text-2xl: 36pt;
+  --text-3xl: 66pt;
+  --text-4xl: 82pt;
+  --leading-tight: 1.04;
+  --leading-snug: 1.3;
+  --leading-body: 1.55;
+
+  --space-1: 1mm;
+  --space-2: 2mm;
+  --space-3: 4mm;
+  --space-4: 6mm;
+  --space-5: 10mm;
+  --space-6: 16mm;
+  --space-7: 26mm;
+  --rail: 36mm;
+
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --border-hair: 0.75pt solid var(--line);
+  --border-strong: 1.5pt solid var(--ink);
+  --shadow-sheet: 0 1px 2px rgb(21 23 26 / 0.08), 0 8px 24px rgb(21 23 26 / 0.08);
+
+  color-scheme: only light;
+}
+
+@page { size: A4; margin: 18mm 18mm 14mm; }
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--desk);
+  color: var(--ink);
+  font: 400 var(--text-base)/var(--leading-body) var(--font);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: break-word;
+}
+p, ul, ol, dl, dd, h1, h2, table { margin: 0; }
+a { color: inherit; text-decoration: none; }
+strong { font-weight: 700; }
+
+.sheet {
+  width: 210mm;
+  min-height: 297mm;
+  margin: var(--space-5) auto;
+  padding: 18mm 18mm 14mm;
+  background: var(--paper);
+  font-size: var(--text-base);
+  box-shadow: var(--shadow-sheet);
+  display: flex;
+  flex-direction: column;
+}
+
+.running, .folio {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  color: var(--ink-3);
+}
+.running { border-top: var(--border-strong); }
+.folio { margin-top: auto; border-top: var(--border-hair); }
+
+.chapter {
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  align-items: start;
+  margin: var(--space-6) 0 var(--space-5);
+}
+.chapter .numeral { font-size: var(--text-3xl); font-weight: 700; line-height: 0.8; letter-spacing: -0.05em; }
+.chapter h1 { grid-column: 2; font-size: var(--text-2xl); font-weight: 700; line-height: var(--leading-tight); letter-spacing: -0.03em; text-wrap: balance; margin-top: -0.12em; }
+
+.body { margin-left: var(--rail); padding-bottom: var(--space-5); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+.body p { text-wrap: pretty; }
+.body h2 { font-size: var(--text-xl); font-weight: 700; line-height: var(--leading-snug); letter-spacing: -0.015em; margin-top: var(--space-3); break-after: avoid; }
+.lede { font-size: var(--text-lg); line-height: 1.42; letter-spacing: -0.005em; }
+.small { font-size: var(--text-sm); color: var(--ink-3); }
+
+.cover .running { font-size: var(--text-sm); color: var(--ink); }
+.cover .mark { width: 11mm; height: 11mm; margin: auto 0 var(--space-5); background: var(--accent); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.cover h1 { font-size: var(--text-4xl); font-weight: 700; line-height: 0.98; letter-spacing: -0.05em; margin-left: -0.04em; }
+.cover h1 span { display: block; }
+.cover .lede { margin: var(--space-4) 0 var(--space-7); color: var(--ink-2); }
+.cover .credits { font-size: var(--text-sm); color: var(--ink-2); margin-bottom: var(--space-5); }
+
+.contents { list-style: none; padding: 0; border-top: var(--border-strong); }
+.contents a { display: grid; grid-template-columns: 12mm minmax(0, 1fr) auto; padding: var(--space-2) 0; border-bottom: var(--border-hair); }
+.contents .n { color: var(--ink-3); }
+
+.numbered { list-style: none; padding: 0; counter-reset: item; display: grid; gap: var(--space-3); }
+.numbered li { counter-increment: item; display: grid; grid-template-columns: 12mm minmax(0, 1fr); }
+.numbered li::before { content: counter(item); font-weight: 700; }
+
+.bullets { list-style: none; padding: 0 0 0 6mm; display: grid; gap: var(--space-2); }
+.bullets li { position: relative; }
+.bullets li::before { content: "–"; position: absolute; left: -6mm; color: var(--ink-3); }
+
+table { width: 100%; border-collapse: collapse; border-top: var(--border-strong); line-height: 1.45; }
+th, td { text-align: left; vertical-align: baseline; padding: 2.6mm var(--space-3) 2.6mm 0; border-bottom: var(--border-hair); }
+th:last-child, td:last-child { padding-right: 0; }
+thead { display: table-header-group; }
+thead th { font-size: var(--text-sm); font-weight: 400; color: var(--ink-3); }
+tbody th { font-weight: 700; width: 36%; }
+th.num, td.num { text-align: right; white-space: nowrap; }
+th.num:not(:last-child), td.num:not(:last-child) { padding-right: var(--space-5); }
+
+.roster { border-top: var(--border-strong); }
+.roster > div { padding: var(--space-3) 0; border-bottom: var(--border-hair); }
+.roster dt { font-size: var(--text-lg); font-weight: 700; line-height: var(--leading-snug); }
+.roster dd { color: var(--ink-2); }
+
+.note { background: var(--wash); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); }
+.note b { display: block; font-size: var(--text-sm); color: var(--accent); }
+
+.big { display: flex; align-items: baseline; gap: var(--space-4); }
+.big strong { font-size: var(--text-3xl); line-height: 0.9; letter-spacing: -0.05em; white-space: nowrap; }
+.big span { font-size: var(--text-lg); line-height: var(--leading-snug); color: var(--ink-2); }
+
+.versus { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: var(--space-3); border-top: var(--border-strong); border-bottom: var(--border-hair); padding: var(--space-5) 0; font-size: var(--text-xl); font-weight: 700; line-height: var(--leading-tight); letter-spacing: -0.02em; }
+.versus i { font-style: normal; font-size: var(--text-sm); font-weight: 400; letter-spacing: 0; color: var(--accent); }
+.versus span:last-child { text-align: right; }
+
+.strip { list-style: none; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border: 0.75pt solid var(--ink); border-radius: var(--radius-md); }
+.strip li { padding: var(--space-3) var(--space-1); text-align: center; font-size: var(--text-sm); font-weight: 700; }
+.strip li + li { border-left: var(--border-hair); }
+
+.diagram { width: 100%; height: auto; display: block; }
+
+.certificate { margin: auto 0; border: var(--border-strong); border-radius: var(--radius-sm); outline: var(--border-hair); outline-offset: -2.5mm; padding: var(--space-6) var(--space-6) var(--space-5); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+.certificate h1 { font-size: var(--text-2xl); line-height: var(--leading-tight); letter-spacing: -0.03em; margin-bottom: var(--space-4); }
+.certificate .name { font-size: var(--text-xl); font-weight: 700; line-height: var(--leading-snug); letter-spacing: -0.015em; padding-bottom: var(--space-3); border-bottom: var(--border-hair); }
+.certificate .signature { width: 70mm; max-width: 100%; margin-top: var(--space-6); padding-top: var(--space-2); border-top: 0.75pt solid var(--ink); font-size: var(--text-sm); }
+
+.swatch { display: inline-block; width: 12mm; height: 5mm; background: var(--swatch); border: var(--border-hair); border-radius: var(--radius-sm); vertical-align: middle; }
+.bar { display: inline-block; width: var(--bar); height: 3mm; background: var(--ink); vertical-align: middle; }
+code { font: 0.92em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+table, tr, .note, .big, .versus, .strip, .certificate, .diagram, .roster > div, .numbered li, .bullets li { break-inside: avoid; }
+p, li { orphans: 3; widows: 3; }
+
+@media print, (min-width: 821px) {
+  .roomy {
+    --text-base: 13pt;
+    --text-sm: 10.5pt;
+    --text-lg: 19pt;
+    --text-xl: 25pt;
+    --text-2xl: 44pt;
+    --text-3xl: 80pt;
+    --space-3: 5mm;
+    --space-4: 9mm;
+    --space-5: 14mm;
+  }
+  .roomy th, .roomy td { padding-top: 3.8mm; padding-bottom: 3.8mm; }
+}
+
+@media screen and (max-width: 820px) {
+  :root {
+    --text-xs: 12px;
+    --text-sm: 14px;
+    --text-base: 16px;
+    --text-lg: 19px;
+    --text-xl: 24px;
+    --text-2xl: 34px;
+    --text-3xl: clamp(48px, 15.5vw, 96px);
+    --text-4xl: var(--text-3xl);
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 14px;
+    --space-4: 20px;
+    --space-5: 32px;
+    --space-6: 44px;
+    --space-7: 64px;
+    --rail: 0px;
+  }
+  .sheet { width: auto; min-height: 0; margin: 0 0 var(--space-2); padding: 20px 20px 24px; box-shadow: none; }
+  .cover { min-height: min(92vh, 780px); }
+  .chapter { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); margin: var(--space-5) 0 var(--space-4); }
+  .chapter h1 { grid-column: 1; }
+  .certificate { margin: var(--space-5) 0; padding: var(--space-5) 26px; outline-offset: -9px; }
+  .strip { grid-auto-flow: row; }
+  .strip li + li { border-left: 0; border-top: var(--border-hair); }
+  .big { flex-direction: column; gap: var(--space-3); }
+}
+
+@media print {
+  body { background: none; }
+  .sheet { width: auto; min-height: 264mm; margin: 0; padding: 0; box-shadow: none; break-after: page; page-break-after: always; }
+  .sheet:last-child { break-after: auto; page-break-after: auto; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+</style>
+</head>
+<body>
+
+<section class="sheet cover">
+  <div class="running"><span>Anton</span><span>Edición 1</span></div>
+  <div class="mark"></div>
+  <h1><span>Documentos</span><span>de Anton</span></h1>
+  <p class="lede">El diseño de todo lo que Anton entrega para leer o imprimir</p>
+  <p class="credits">Elige las piezas de estas páginas y cambia solo el contenido. El &lt;style&gt; es siempre el mismo.</p>
+  <div class="folio"><span>Documentos de Anton</span><span>Página 1 de 7</span></div>
+</section>
+
+<section class="sheet">
+  <div class="running"><span>Capítulo 1</span><span>Documentos de Anton</span></div>
+  <header class="chapter"><div class="numeral">1</div><h1>Color y hoja</h1></header>
+  <div class="body">
+    <p class="lede">Tinta negra sobre papel blanco. El azul de Anton, solo en detalles.</p>
+    <table>
+      <thead><tr><th>Token</th><th>Muestra</th><th>Uso</th></tr></thead>
+      <tbody>
+        <tr><th><code>--ink</code></th><td><span class="swatch" style="--swatch: var(--ink)"></span></td><td>Texto, títulos, líneas fuertes</td></tr>
+        <tr><th><code>--ink-2</code></th><td><span class="swatch" style="--swatch: var(--ink-2)"></span></td><td>Texto de apoyo</td></tr>
+        <tr><th><code>--ink-3</code></th><td><span class="swatch" style="--swatch: var(--ink-3)"></span></td><td>Encabezados de tabla, pie de página</td></tr>
+        <tr><th><code>--line</code></th><td><span class="swatch" style="--swatch: var(--line)"></span></td><td>Líneas finas entre filas</td></tr>
+        <tr><th><code>--wash</code></th><td><span class="swatch" style="--swatch: var(--wash)"></span></td><td>Fondo de una nota</td></tr>
+        <tr><th><code>--accent</code></th><td><span class="swatch" style="--swatch: var(--accent)"></span></td><td>Un detalle por página, nunca un fondo</td></tr>
+      </tbody>
+    </table>
+    <ul class="bullets">
+      <li>Una <code>.sheet</code> es una hoja A4 y termina en un <code>.folio</code> con su número.</li>
+      <li>Con poco contenido, <code>.sheet.roomy</code> agranda letra y aire para llenar la hoja. Si no cabe, divídelo en dos hojas.</li>
+      <li>Sin JavaScript, sin imágenes ni letras de internet.</li>
+    </ul>
+  </div>
+  <div class="folio"><span>Documentos de Anton</span><span>Página 2 de 7</span></div>
+</section>
+
+<section class="sheet roomy">
+  <div class="running"><span>Capítulo 2</span><span>Documentos de Anton</span></div>
+  <header class="chapter"><div class="numeral">2</div><h1>Letra</h1></header>
+  <div class="body">
+    <p class="lede">Una sola familia, la del sistema. La jerarquía sale del tamaño y del peso.</p>
+    <table>
+      <thead><tr><th>Token</th><th class="num">Tamaño</th><th>Uso</th></tr></thead>
+      <tbody>
+        <tr><th><code>--text-4xl</code></th><td class="num">82 pt</td><td>Portada</td></tr>
+        <tr><th><code>--text-3xl</code></th><td class="num">66 pt</td><td>Número de capítulo, dato grande</td></tr>
+        <tr><th><code>--text-2xl</code></th><td class="num">36 pt</td><td>Título de capítulo</td></tr>
+        <tr><th><code>--text-xl</code></th><td class="num">21 pt</td><td>Subtítulo</td></tr>
+        <tr><th><code>--text-lg</code></th><td class="num">15 pt</td><td>Entrada del capítulo</td></tr>
+        <tr><th><code>--text-base</code></th><td class="num">11,5 pt</td><td>Texto y tablas</td></tr>
+        <tr><th><code>--text-sm</code></th><td class="num">9,5 pt</td><td>Etiquetas y encabezados de tabla</td></tr>
+        <tr><th><code>--text-xs</code></th><td class="num">8,5 pt</td><td>Pie de página</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="folio"><span>Documentos de Anton</span><span>Página 3 de 7</span></div>
+</section>
+
+<section class="sheet">
+  <div class="running"><span>Capítulo 3</span><span>Documentos de Anton</span></div>
+  <header class="chapter"><div class="numeral">3</div><h1>Espacio y página</h1></header>
+  <div class="body">
+    <table>
+      <thead><tr><th>Token</th><th class="num">Medida</th><th>Muestra</th></tr></thead>
+      <tbody>
+        <tr><th><code>--space-1</code></th><td class="num">1 mm</td><td><span class="bar" style="--bar: var(--space-1)"></span></td></tr>
+        <tr><th><code>--space-2</code></th><td class="num">2 mm</td><td><span class="bar" style="--bar: var(--space-2)"></span></td></tr>
+        <tr><th><code>--space-3</code></th><td class="num">4 mm</td><td><span class="bar" style="--bar: var(--space-3)"></span></td></tr>
+        <tr><th><code>--space-4</code></th><td class="num">6 mm</td><td><span class="bar" style="--bar: var(--space-4)"></span></td></tr>
+        <tr><th><code>--space-5</code></th><td class="num">10 mm</td><td><span class="bar" style="--bar: var(--space-5)"></span></td></tr>
+        <tr><th><code>--space-6</code></th><td class="num">16 mm</td><td><span class="bar" style="--bar: var(--space-6)"></span></td></tr>
+        <tr><th><code>--space-7</code></th><td class="num">26 mm</td><td><span class="bar" style="--bar: var(--space-7)"></span></td></tr>
+      </tbody>
+    </table>
+    <table>
+      <thead><tr><th>Token</th><th>Uso</th></tr></thead>
+      <tbody>
+        <tr><th><code>--radius-sm</code></th><td>2 px: certificado</td></tr>
+        <tr><th><code>--radius-md</code></th><td>4 px: notas. Nada más redondo.</td></tr>
+        <tr><th><code>--border-strong</code></th><td>Abre la página, una tabla o una lista</td></tr>
+        <tr><th><code>--border-hair</code></th><td>Separa filas</td></tr>
+        <tr><th><code>--shadow-sheet</code></th><td>La hoja en pantalla. En papel no hay sombras.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="folio"><span>Documentos de Anton</span><span>Página 4 de 7</span></div>
+</section>
+
+<section class="sheet">
+  <div class="running"><span>Capítulo 4</span><span>Documentos de Anton</span></div>
+  <header class="chapter"><div class="numeral">4</div><h1>Listas, tablas y notas</h1></header>
+  <div class="body">
+    <p class="lede">La entrada dice de qué va el capítulo en una o dos frases.</p>
+    <ul class="contents">
+      <li><a href="#piezas"><span class="n">5</span><span>Un índice con enlaces</span><span class="n">6</span></a></li>
+      <li><a href="#certificado"><span class="n">6</span><span>Capítulo, título y página</span><span class="n">7</span></a></li>
+    </ul>
+    <table>
+      <thead><tr><th>Día</th><th>Qué toca</th><th class="num">Costo</th></tr></thead>
+      <tbody>
+        <tr><th>Lunes</th><td>Comprar los globos</td><td class="num">$4,50</td></tr>
+        <tr><th>Viernes</th><td>Alquilar el parlante</td><td class="num">$20,00</td></tr>
+      </tbody>
+    </table>
+    <div class="note"><b>Nota</b><p>Una duda, una fuente o una aclaración. Máximo una por página.</p></div>
+    <ol class="numbered">
+      <li>Pasos o ideas que van en orden.</li>
+      <li>Cada una en una o dos líneas.</li>
+    </ol>
+    <dl class="roster">
+      <div><dt>Persona de ejemplo</dt><dd>Qué hace en el grupo.</dd></div>
+      <div><dt>Otra persona</dt><dd>Qué la distingue.</dd></div>
+    </dl>
+  </div>
+  <div class="folio"><span>Documentos de Anton</span><span>Página 5 de 7</span></div>
+</section>
+
+<section class="sheet roomy" id="piezas">
+  <div class="running"><span>Capítulo 5</span><span>Documentos de Anton</span></div>
+  <header class="chapter"><div class="numeral">5</div><h1>Piezas grandes</h1></header>
+  <div class="body">
+    <div class="big"><strong>84</strong><span>El dato principal y qué significa</span></div>
+    <div class="versus"><span>Playa</span><i>vs</i><span>Montaña</span></div>
+    <ul class="strip"><li>Uno</li><li>Dos</li><li>Tres</li><li>Cuatro</li></ul>
+    <h2>Cuándo usarlas</h2>
+    <ul class="bullets">
+      <li><code>.big</code>: un solo número manda en la página.</li>
+      <li><code>.versus</code>: dos opciones enfrentadas.</li>
+      <li><code>.strip</code>: de tres a cinco partes de un mismo todo.</li>
+      <li><code>.diagram</code>: un SVG dentro del documento, con los colores de los tokens.</li>
+    </ul>
+  </div>
+  <div class="folio"><span>Documentos de Anton</span><span>Página 6 de 7</span></div>
+</section>
+
+<section class="sheet" id="certificado">
+  <div class="running"><span>Capítulo 6</span><span>Documentos de Anton</span></div>
+  <div class="certificate">
+    <h1>Certificado</h1>
+    <p>El grupo certifica que</p>
+    <p class="name">Nombre de la persona</p>
+    <p class="lede">logró lo que aquí se cuenta, con testigos.</p>
+    <p class="signature">Firma: Anton, bot del grupo.</p>
+  </div>
+  <div class="folio"><span>Documentos de Anton</span><span>Página 7 de 7</span></div>
+</section>
+
+</body>
+</html>

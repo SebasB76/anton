@@ -106,8 +106,9 @@ def main() -> int:
     shutil.rmtree(plugin, ignore_errors=True)
     shutil.copytree(settings.PACKAGE, plugin, ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copyfile(settings.PACKAGE / "soul" / "SOUL.md", home / "SOUL.md")
-    (home / "skills" / "anton").mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(settings.PACKAGE / "soul" / "SKILL.md", home / "skills" / "anton" / "SKILL.md")
+    skill = home / "skills" / "anton"
+    shutil.copytree(settings.PACKAGE / "soul" / "assets", skill / "assets", dirs_exist_ok=True)
+    shutil.copyfile(settings.PACKAGE / "soul" / "SKILL.md", skill / "SKILL.md")
 
     # Unpaired, the gateway would wait on a bridge forever. Only an explicit `enabled` here turns WhatsApp off:
     # WHATSAPP_ENABLED=false in .env loses to Hermes' plugin pass, which enables it again from the keys below.

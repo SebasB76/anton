@@ -18,6 +18,9 @@ reads the group's history instead of interviewing anyone, and it's configured fr
 - **Sensitive things go privately.** A grade or a debt goes to that person's chat, and the group only reads that it
   was sent.
 - **Pages** inside WhatsApp in the group's color: calendars, quizzes, checklists, tables.
+- **Printable documents**: a chronicle, a report or a certificate as an A4 HTML file, always in the same design
+  (`anton/soul/assets/document.html`: its tokens and every piece with an example). Anton writes only the sheets;
+  `group_document` adds the design and sends the file.
 - **Hears everything, speaks little.** It answers whoever mentions it. Every hour it answers a question nobody
   answered, or stays silent.
 - **Across groups.** «@anton avísale al grupo del paseo…» passes a notice on. A private chat with Anton gathers
@@ -60,7 +63,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | X accounts a chat watches: their new posts (FxTwitter, else vxTwitter) come back as a turn | `anton/watch.py` |
 | The captain's agent limits: what his laptops send, and the notice before each weekly reset | `anton/quota.py` |
 | Bridge patch: url buttons, group events, shared history, group metadata, pairing | `anton/bridge/` |
-| Personality and skill (Spanish, what users read) | `anton/soul/` |
+| Personality and skill (Spanish, what users read), the design of printable documents | `anton/soul/` |
 | Hermes home setup, on every boot | `anton/setup.py`, `deploy/` |
 
 One Hermes home serves everything (no profiles), with one conversation per group (`group_sessions_per_user: false`).
