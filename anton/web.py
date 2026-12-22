@@ -47,8 +47,8 @@ AGENT_PAGE = """<!doctype html>
   <meta name="theme-color" content="#000000">
   <title>{title}</title>
   <link rel="icon" href="/g/anton.svg">
-  <link rel="stylesheet" href="/g/base.css?v=8">
-  <link rel="stylesheet" href="/g/app.css?v=8">
+  <link rel="stylesheet" href="/g/base.css?v=9">
+  <link rel="stylesheet" href="/g/app.css?v=9">
 </head>
 <body>
   <main>

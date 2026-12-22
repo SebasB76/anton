@@ -1,5 +1,5 @@
-import { quiz } from "./quiz.js?v=8";
-import { count, el, head, icon, rich, show } from "./ui.js?v=8";
+import { quiz } from "./quiz.js?v=9";
+import { count, el, head, icon, rich, show } from "./ui.js?v=9";
 
 const DAY = 86400000, NAV_FROM = 4;
 const TYPES = ["calendar", "checklist", "quiz", "table", "people", "list", "text"];
