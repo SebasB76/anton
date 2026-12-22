@@ -27,6 +27,11 @@ reads the group's history instead of interviewing anyone, and it's configured fr
 - **Watches X accounts.** «@anton avísame cuando @thsottiaux anuncie un reset de Codex» makes Anton read that
   account's posts every minute (FxTwitter's public API, or vxTwitter's when FxTwitter is down: free, no X login) and
   post in that chat only the ones about what was asked, with the time moved to local time.
+- **Keeps your accounts without you writing anything.** In a group with only you and Anton, named «Finanzas» (or after
+  «lleva mis finanzas»), it reads your bank's notices and works out the rest: whether you reach payday, cash spent
+  between two ATM withdrawals, monthly payments, who paid their part of a purchase. It writes on Sundays, and before
+  that only when something is off: a double charge, a price rise, money that runs out before payday. See
+  [Finances](#finances).
 - **Learns.** What it can't do yet, it builds in the background while it keeps answering. Skills are shared across
   groups; facts about people stay in their group.
 - **Tells the captain what is left of his coding agents' week.** His laptops send the main weekly limit of Claude,
@@ -44,6 +49,36 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   asks comes back too, and «@anton dile al hilo que…» answers it. A change to Anton itself is one more thread, in the
   captain's T3 Code. «desvincula mi agente» revokes the access.
 
+## Finances
+
+1. Create a WhatsApp group with only you and Anton, named «Finanzas» or «Finance». Anton sends «Conectar correos».
+2. Open it on a computer (WhatsApp Web shows the same button). The page gives you a Google Apps Script
+   (`anton/web/gmail.js`) to paste and run in the Gmail account your bank writes to.
+3. The script reads the last 120 days of notices, then runs every 5 minutes. Anton writes once with what it found.
+
+What leaves the mailbox and what stays:
+
+- The script runs in your Google account, under your permission. It sends Anton only messages whose address belongs to a
+  bank in its list, or one you typed before copying it. Anton cannot widen that list. Messages with a one-time code never
+  leave Gmail.
+- Google shows the permission as full access to Gmail: Apps Script's `GmailApp` has no narrower one. The script only
+  reads.
+- `anton/bank.py` reads each notice with fixed rules, no model. The database keeps amount, shop or person, date and
+  category; the text is discarded. A notice it cannot read leaves only its shape, with every name and digit masked.
+- The model sees what the `finance` tool answers (totals, shop and first names), and in that group it can use no other
+  tool but reminders. The group does not appear in anyone's private chat or in other groups.
+- If someone else joins the group, Anton stops talking about money there.
+- The page (`/g/finance.html`) carries no data in its link: a link works once, for 24 hours, and that phone keeps access
+  for 30 days.
+- «Borra mis finanzas», the page's «Borrar todo» or removing Anton from the group deletes everything and turns the script
+  off.
+
+Most notices carry no balance. Until you type it once on the page, the forecast counts from your last payday.
+
+The reader knows the formats of Pichincha, Deuna, Produbanco, Diners and the usual ways to word a purchase, a withdrawal
+or a transfer. For a new bank, copy the masked shape the page shows under «Avisos que no entendí», teach `anton/bank.py`
+and raise its `READER`: Anton then asks each script for the notices it could not read.
+
 ## How it is built
 
 Anton is one [Hermes Agent](https://github.com/NousResearch/hermes-agent) plugin (`anton/`, Python standard library
@@ -60,6 +95,9 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Pages (`/g/`), their saves, the dino game and its ranking, the T3 Code sign-in callback, `/health`, admin API (`/admin/*`) | `anton/web.py`, `anton/web/` |
 | Each person's T3 Code: OAuth link, MCP calls, threads watched until they finish | `anton/agent.py` |
 | X accounts a chat watches: their new posts (FxTwitter, else vxTwitter) come back as a turn | `anton/watch.py` |
+| Bank notices to movements: amount, shop, date, category | `anton/bank.py` |
+| Movements to a picture: payday, monthly payments, cash, split purchases, forecast | `anton/money.py` |
+| Finance groups: mail intake, messages, page data, links, isolation | `anton/finance.py` |
 | The captain's agent limits: what his laptops send, and the notice before each weekly reset | `anton/quota.py` |
 | Bridge patch: url buttons, group events, shared history, group metadata, pairing | `anton/bridge/` |
 | Personality and skill (Spanish, what users read) | `anton/soul/` |

@@ -1,7 +1,7 @@
 """Anton's clock, a thread in the gateway: the turns it owes a conversation go back into it (ctx.inject_message), each
-quiet group with a role gets its round, reminders go out at their minute, the captain hears about agent limits about
-to reset unused, and the threads people launched in their T3 Code come back to the chat that asked (agent.py, on its
-own thread: a laptop that is off must not hold the rest)."""
+quiet group with a role gets its round, reminders go out at their minute, each finance group gets its notices and its
+Sunday summary, the captain hears about agent limits about to reset unused, and the threads people launched in their
+T3 Code come back to the chat that asked (agent.py, on its own thread: a laptop that is off must not hold the rest)."""
 
 from __future__ import annotations
 
@@ -9,12 +9,13 @@ import logging
 import threading
 import time
 
-from . import agent, bridge, group, quota, settings, store, watch
+from . import agent, bridge, finance, group, quota, settings, store, watch
 
 log = logging.getLogger("anton")
 TICK = 2
 ROUNDS_EVERY = 30
 QUOTA_EVERY = 60
+FINANCE_RETRY = 30
 
 
 def start(ctx) -> None:
@@ -24,7 +25,7 @@ def start(ctx) -> None:
 
 
 def _run(ctx) -> None:
-    last_rounds = last_quota = 0.0
+    last_rounds = last_quota = finance_from = 0.0
     while True:
         time.sleep(TICK)
         for step in (lambda: _turns(ctx), _reminders):
@@ -38,6 +39,15 @@ def _run(ctx) -> None:
                 group.rounds(settings.now())
             except Exception:
                 log.exception("anton-loop: rondas")
+        if time.monotonic() >= finance_from:
+            try:
+                finance.tick(settings.now())
+                delivered = finance.deliver(settings.now())
+            except Exception:
+                log.exception("anton-loop: finanzas")
+                delivered = False
+            if not delivered:
+                finance_from = time.monotonic() + settings.seconds("ANTON_FINANCE_RETRY", FINANCE_RETRY).total_seconds()
         if time.monotonic() - last_quota >= settings.seconds("ANTON_QUOTA_EVERY", QUOTA_EVERY).total_seconds():
             last_quota = time.monotonic()
             try:

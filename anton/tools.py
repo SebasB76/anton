@@ -9,6 +9,7 @@ import re
 from datetime import datetime, timedelta
 
 from . import agent, bridge, settings, watch
+from .finance import CATEGORIES, answer
 from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, clean_sections, config_page,
                     describe, dino_page, line, mine, open_box, page_url, send_poll)
 from .store import admins, aliases, connect, groups_of, human, is_admin, iso, jid, load, name_of, note_sent, plain, save
@@ -314,6 +315,10 @@ def x_watch(args: dict, t: Turn) -> dict:
                                "empiezo a vigilar apenas responda. Dilo en una línea."}
 
 
+def finance(args: dict, t: Turn) -> dict:
+    return answer(t.group(), args, t.ids, t.name, t.now)
+
+
 TEXT = {"type": "string"}
 TOOLS = [
     (group_history, "Lee el historial de este grupo (el chat exportado o compartido, y todo lo que se dijo desde que "
@@ -380,6 +385,17 @@ TOOLS = [
      "de Codex»). action list muestra lo que vigilas aquí; remove con «watch_id» deja de vigilar.",
      {"action": {"type": "string", "enum": ["add", "list", "remove"]}, "account": TEXT, "about": TEXT,
       "watch_id": {"type": "integer"}}, []),
+    (finance, "Las finanzas de una persona, en un grupo donde solo están ella y tú. Las lees de los avisos de su banco: no "
+     "anotas gastos. action start: empezar aquí («lleva mis finanzas»); status: cómo va, si llega a fin de mes; spent: "
+     "cuánto gastó en «period» y, si lo pide, en «what» (una categoría o un comercio); afford: si le alcanza para algo de "
+     "«amount» dólares; owed: quién le debe; balance: te dijo cuánto tiene en el banco («amount»); category: mover «what» "
+     "(un comercio) a «category»; not_fixed / not_split: «what» no es pago fijo o no se dividió; open: mandar su página "
+     "con gráficos; connect: volver a conectar los correos; stop: borrar todo, solo si lo pide claramente.",
+     {"action": {"type": "string", "enum": ["status", "spent", "afford", "owed", "balance", "category", "not_fixed",
+                                            "not_split", "open", "connect", "start", "stop"]},
+      "period": {"type": "string", "enum": ["today", "yesterday", "week", "last_week", "month", "last_month"]},
+      "what": TEXT, "category": {"type": "string", "enum": CATEGORIES}, "amount": {"type": "number"}},
+     ["action"]),
 ]
 
 

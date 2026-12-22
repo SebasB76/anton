@@ -30,12 +30,14 @@ from zoneinfo import ZoneInfo
 import pytest
 import yaml
 
+from tests.e2e.bank_mail import three_months
 from tests.e2e.fakes import FakeT3, FakeWhatsApp, FakeX, ScriptedLLM
-from tests.e2e.hermes_harness import bundled_locales, find_hermes
+from tests.e2e.hermes_harness import bundled_locales, find_hermes, share_installed_tools
 
 REPO = Path(__file__).resolve().parents[2]
 TZ = ZoneInfo("America/Guayaquil")
 GROUP, PASEO = "120363000000000077@g.us", "120363000000000088@g.us"
+FINANCE = "120363000000000055@g.us"
 MARTA, CAMILA, LEO, MATEO, CAPTAIN = (f"5939700000{i:02d}@s.whatsapp.net" for i in (1, 2, 3, 4, 9))
 ADMIN_KEY = "e2e-admin-key-0123456789abcdef"
 PUBLIC = "https://anton.test"
@@ -197,6 +199,17 @@ class Script:
                 return _call("agent_thread", request="Azul", follow_up=True)
             done = _json(results[-1])
             return {"content": done.get("error") or "Se lo pasé al hilo."}
+        if "me alcanza" in said or "lleva mis finanzas" in said or "borra mis finanzas" in said or "en qué gasto" in said:
+            if not called:
+                return _call("finance", **({"action": "afford", "amount": 45} if "alcanza" in said else
+                                           {"action": "start"} if "lleva" in said else
+                                           {"action": "stop"} if "borra" in said else {"action": "spent", "period": "month"}))
+            done = _json(results[-1])
+            return {"content": done.get("respuesta") or done.get("error") or "[SILENT]"}
+        if "busca en el historial" in said:
+            if not called:
+                return _call("group_history", query="plata")
+            return {"content": f"Bloqueado: {results[-1]}"}
         if "qué tengo" in said:
             if not called:
                 return _call("my_groups")
@@ -263,7 +276,6 @@ def world(tmp_path: Path, linked: bool = True):
     hermes_home = home / ".hermes"
     stand_in = tmp_path / "whatsapp-bridge"
     (stand_in / "node_modules").mkdir(parents=True)
-    (stand_in / "bridge.js").write_text("// E2E: FakeWhatsApp is the bridge\n")
     (stand_in / "package.json").write_text("{}\n")
     (stand_in / "node_modules" / ".hermes-pkg-hash").write_text(hashlib.sha256(b"{}\n").hexdigest()[:16])
     session = hermes_home / "platforms" / "whatsapp" / "session"
@@ -273,19 +285,20 @@ def world(tmp_path: Path, linked: bool = True):
                                                                "lid": FakeWhatsApp.BOT_LID.replace("@", ":7@")}}))
     else:
         (session / "creds.json").write_text(json.dumps({"registered": False}))
+    share_installed_tools(hermes_home)
     port = _free_port()
     with FakeWhatsApp(stand_in / "bridge.js") as wa, ScriptedLLM(Script()) as llm, FakeT3("lenovo") as t3, \
             FakeT3("hp") as spare, FakeX() as x:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HERMES_", "ANTON_", "XDG_", "PYTEST_"))}
         env.update({"HOME": str(home), "HERMES_HOME": str(hermes_home), "PYTHONPATH": str(REPO),
                     "ANTON_CAPTAIN": CAPTAIN.split("@")[0], "ANTON_PUBLIC_URL": PUBLIC, "ANTON_PORT": str(port),
-                    "ANTON_BRIDGE": wa.base, "ANTON_BRIDGE_PORT": wa.base.rsplit(":", 1)[1],
+                    "ANTON_BRIDGE": wa.base, "ANTON_BRIDGE_PORT": str(_free_port()),
                     "ANTON_BRIDGE_SCRIPT": str(stand_in / "bridge.js"), "ANTON_ADMIN_KEY_SHA256": hashlib.sha256(ADMIN_KEY.encode()).hexdigest(),
                     "ANTON_ROUND_QUIET": "3", "ANTON_ROUND_EVERY": "1", "ANTON_PROVIDER": "fakellm",
                     "ANTON_MODEL": "fake", "ANTON_AGENT_POLL": "1", "ANTON_X_API": x.base, "ANTON_X_POLL": "1",
                     "ANTON_X_DOWN": "3", "ANTON_QUOTA_EVERY": "1",
                     "ANTON_BAILEYS_DIR": str(REPO / "tests" / "e2e" / "fake_baileys"),
-                    "HERMES_STATE_DB_GUARD_BYPASS": "1",
+                    "HERMES_STATE_DB_GUARD_BYPASS": "1", "HERMES_GATEWAY_PLATFORM_CONNECT_TIMEOUT": "90",
                     "HERMES_LOCAL_STT_COMMAND": f"{sys.executable} {REPO / 'tests' / 'e2e' / 'fake_stt.py'} {{output_dir}}"})
         if locales := bundled_locales(hermes):
             env["HERMES_BUNDLED_LOCALES"] = locales  # Hermes refuses a home under a pytest ancestor
@@ -942,3 +955,138 @@ def test_pairing(tmp_path):
         assert w.wa.wait_for(lambda b: yaml.safe_load(config.read_text())["whatsapp"]["enabled"] is True, 30), \
             w.fail("vincular enciende WhatsApp")
         assert json.loads((session / "creds.json").read_text())["me"]["id"].startswith("593970000077")
+
+
+def _post(w, name: str, body: dict, cookie: str = "") -> tuple[int, dict, str]:
+    req = urllib.request.Request(f"http://127.0.0.1:{w.port}/g/api/finance/{name}", json.dumps(body).encode(),
+                                 {"Content-Type": "application/json", "Cookie": cookie})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return resp.status, json.loads(resp.read()), (resp.headers["Set-Cookie"] or "").split(";")[0]
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read()), ""
+
+
+def test_finance(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail = w.wa, w.say, w.fail
+        shift = w.home / "anton" / "clock-shift"
+        now = datetime.now(TZ)
+        box = three_months(now)
+        secret = box.add(now - timedelta(days=9), "Compra en línea", "Tu código de seguridad para la compra por $45.00 es:",
+                         "482913")
+        box.add(now - timedelta(days=8), "Aviso", "Movimiento registrado", "Transferencia", "Importe final 45.20 dolares",
+                "ZUTANO")
+        fake = box.add(now - timedelta(days=7), "Aviso de consumo", "Establecimiento: ESTAFA", "Valor: USD 900.00",
+                       sender="pichincha.com <avisos@pichincha-seguro.com>")
+        program, mailbox, google = tmp_path / "program.js", tmp_path / "mailbox.json", tmp_path / "google.json"
+
+        def run_google(entry: str = "forwardBankNotices") -> tuple[str, dict]:
+            mailbox.write_text(json.dumps(box.mails))
+            done = subprocess.run(["node", str(REPO / "tests" / "e2e" / "fake_gmail.mjs"), str(program), str(mailbox),
+                                   str(google), f"http://127.0.0.1:{w.port}", entry], capture_output=True, text=True,
+                                  timeout=60)
+            assert done.returncode == 0, done.stderr
+            return done.stdout, json.loads(google.read_text())
+
+        def told(mark: int, words: str, timeout: float = 30) -> dict:
+            hit = wa.wait_for(lambda b: [m for m in b.sent_to(FINANCE, mark) if words in m["message"]], timeout)
+            assert hit, fail(f"esperaba «{words}»: {wa.sent_to(FINANCE, mark)}")
+            return hit[0]
+
+        def ticket(button: dict, kind: str) -> str:
+            assert button["path"] == "send-url-button" and button["url"].startswith(f"{PUBLIC}/g/finance.html#{kind}="), button
+            return button["url"].split("=", 1)[1]
+
+        join(w)
+        crowded = text_of(say(GROUP, LEO, "@anton lleva mis finanzas", "Leo", group=True))
+        assert "hay más gente" in crowded, fail(f"en un grupo con más gente no empieza: {crowded}")
+
+        wa.admins[FINANCE], wa.subjects[FINANCE] = {LEO}, "Finanzas"
+        wa.event(FINANCE, LEO, "anton_added", "[anton added]")
+        hello = told(0, "Aquí llevo tus cuentas", 60)
+        connect = {"ticket": ticket(hello, "connect")}
+        state = _post(w, "connect", {**connect, "key": True})[1]
+        assert state["url"] == f"{PUBLIC}/g/api/finance/mail" and not state["arrived"], state
+        source = urllib.request.urlopen(f"http://127.0.0.1:{w.port}/g/gmail.js", timeout=20).read().decode()
+        program.write_text(source.replace("__SERVER__", state["url"]).replace("__KEY__", state["key"])
+                           .replace("__SENDERS__", ""))
+
+        mark = len(wa.sent)
+        output, script = run_google("connect")
+        assert "Listo" in output and script["triggers"] == [{"name": "forwardBankNotices", "minutes": 5}], output
+        assert secret not in script["posts"] and fake not in script["posts"], "un código o un banco falso no salen de Gmail"
+        intro = told(mark, "Ya leí los correos de tu banco")
+        assert "De este sueldo te sobrarán" in intro["message"] and "En efectivo gastas unos $35" in intro["message"], intro
+        assert _post(w, "connect", connect)[1]["synced"], "la página de conexión ve que terminó"
+        stored = w.db.read_bytes()
+        assert b"Estimado cliente" not in stored and b"482913" not in stored and b"ZUTANO" not in stored, \
+            "del correo solo quedan monto, comercio y fecha"
+
+        opened = {"ticket": ticket(intro, "page")}
+        status, page, cookie = _post(w, "open", opened)
+        assert status == 200 and page["tab"] == "found" and cookie, page
+        assert _post(w, "open", opened)[0] == 403 and _post(w, "page", {})[0] == 403, "un enlace abre un solo teléfono"
+        assert [f["label"] for f in page["fixed"]] == ["Netflix", "Claro"] and page["payday"]["days"] == [15, 31], page["fixed"]
+        assert [(s["people"], s["paid"][0]["name"]) for s in page["splits"]] == [(3, "Ana")], page["splits"]
+        assert "XXXXXX" in page["unread"][0]["shape"] and page["skipped"] == 1, page["unread"]
+        page = _post(w, "balance", {"amount": 200}, cookie)[1]
+        assert page["balance"] == 200 and page["forecast"]["from_balance"], page["forecast"]
+        page = _post(w, "category", {"label": "KFC", "category": "Ocio"}, cookie)[1]
+        assert {m["category"] for m in page["moves"] if m["label"] == "KFC"} == {"Ocio"}
+        assert _post(w, "category", {"label": "KFC", "category": "Nada"}, cookie)[0] == 400
+        page = _post(w, "ignore", {"key": "fixed:Netflix"}, cookie)[1]
+        assert [f["label"] for f in page["fixed"]] == ["Claro"]
+        page = _post(w, "restore", {"key": "fixed:Netflix"}, cookie)[1]
+        assert len(page["fixed"]) == 2
+        mark = len(wa.sent)
+        assert _post(w, "renew", {**opened, "kind": "page"})[0] == 200
+        told(mark, "enlace nuevo")
+
+        shift.write_text("1800")
+        later = datetime.now(TZ) + timedelta(minutes=30)
+        mark = len(wa.sent)
+        box.card(later - timedelta(minutes=9), "UBER *TRIP", 6.4)
+        run_google()
+        time.sleep(4)
+        assert not wa.sent_to(FINANCE, mark), "un gasto normal no se avisa"
+        box.card(later - timedelta(minutes=7), "UBER *TRIP", 6.4)
+        box.card(later - timedelta(minutes=5), "DE PRATI CENTRO", 280)
+        run_google()
+        alert = told(mark, "Uber te cobró 2 veces *$6.40*, con 2 minutos de diferencia")
+        assert "por los $280 de De Prati" in alert["message"] and "200" not in alert["message"], alert
+
+        answer = text_of(say(FINANCE, LEO, "me alcanza para unos zapatos de $45?", "Leo", group=True))
+        assert "Todavía no" in answer, fail(f"responde sin que lo mencionen: {answer}")
+        assert "sobre todo en" in text_of(say(FINANCE, LEO, "en qué gasto?", "Leo", group=True))
+        blocked = text_of(say(FINANCE, LEO, "busca en el historial", "Leo", group=True))
+        assert "solo usas `finance`" in blocked, fail(f"las otras herramientas no corren ahí: {blocked}")
+        groups = text_of(say(LEO, LEO, "qué tengo", "Leo"))
+        assert "Curso de prueba" in groups and "Finanzas" not in groups, fail(f"no sale del grupo: {groups}")
+
+        sunday = (now + timedelta(days=3)).replace(hour=19, minute=5)
+        sunday += timedelta(days=6 - sunday.weekday())
+        mark = len(wa.sent)
+        shift.write_text(str((sunday - now).total_seconds()))
+        assert "Conectar correos" == told(mark, "no recibo tus correos")["buttonText"]
+        box.card(sunday - timedelta(days=1), "SUPERMAXI CENTRO", 60)
+        run_google()
+        week = told(mark, "esta semana")
+        assert week["buttonText"] == "Abrir Bolsillos" and "Gastaste *$" in week["message"], week
+
+        wa.admins[FINANCE].add(MARTA)
+        mark = len(wa.sent)
+        for minutes in (6, 4):
+            box.card(sunday - timedelta(minutes=minutes), "KFC URDESA", 9.9)
+        run_google()
+        told(mark, "Hay alguien más en el grupo")
+        assert "9.90" not in text_of(wa.sent_to(FINANCE, mark)), "con alguien más en el grupo no habla de plata"
+        wa.admins[FINANCE].discard(MARTA)
+
+        assert "Borré tus movimientos" in text_of(say(FINANCE, LEO, "borra mis finanzas", "Leo", group=True))
+        with sqlite3.connect(w.db) as conn:
+            left = [conn.execute(f"SELECT COUNT(*) FROM {t} WHERE chat = ?", (FINANCE,)).fetchone()[0]
+                    for t in ("finance", "finance_keys", "finance_mails", "finance_moves", "finance_notes")]
+        assert left == [0] * 5 and _post(w, "page", {}, cookie)[0] == 403, left
+        output, script = run_google()
+        assert "se apagó" in output and script["triggers"] == [], output

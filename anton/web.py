@@ -2,7 +2,9 @@
 
 - /g/: the pages Anton sends as WhatsApp buttons (anton/web/), their data in the URL fragment, so the server never
   sees it; a config page saves to POST /g/api/save/<box>, a one-time mailbox for one admin and one group; the dino
-  reads and saves its group's ranking at /g/api/dino/<board>.
+  reads and saves its group's ranking at /g/api/dino/<board>; the finance page carries no data in its link: it trades a
+  single-use ticket for a cookie at /g/api/finance/open and reads from there (finance.py).
+- /g/api/finance/mail: the bank notices a person's own Gmail script sends, with that group's key as a Bearer token.
 - /agent/callback: where a person's T3 Code sends them back after they approve Anton (agent.py).
 - /health for Docker.
 - /admin/* for the captain's agent, with the admin key as a Bearer token (ANTON_ADMIN_KEY_SHA256 holds its hash): pairing the WhatsApp number with a code
@@ -26,9 +28,10 @@ import threading
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html import escape
+from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlsplit
 
-from . import agent, bridge, group, quota, settings, store, watch
+from . import agent, bridge, finance, group, quota, settings, store, watch
 from .setup import write_config, write_env
 
 log = logging.getLogger("anton")
@@ -56,26 +59,44 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def _send(self, status: int, body: bytes, kind: str = "application/json; charset=utf-8") -> None:
+    def _send(self, status: int, body: bytes, kind: str = "application/json; charset=utf-8", cookie: str = "") -> None:
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store" if kind.startswith("application/json") else "public, max-age=300")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(body)
 
-    def _json(self, status: int, data) -> None:
-        self._send(status, json.dumps(data, ensure_ascii=False).encode())
+    def _json(self, status: int, data, cookie: str = "") -> None:
+        self._send(status, json.dumps(data, ensure_ascii=False).encode(), cookie=cookie)
+
+    def _bearer(self) -> str:
+        return self.headers.get("Authorization", "").removeprefix("Bearer ").strip()
 
     def _admin(self) -> bool:
         want = settings.admin_key_hash()
-        given = self.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        given = self._bearer()
         return bool(want and given) and hmac.compare_digest(hashlib.sha256(given.encode()).hexdigest(), want)
 
-    def _body(self) -> dict:
+    def _finance(self, name: str) -> None:
+        sent = SimpleCookie(self.headers.get("Cookie") or "").get(finance.COOKIE)
+        try:
+            if name == "mail":
+                return self._json(200, finance.receive(self._bearer(), self._body(finance.MAX_MAIL_BODY), settings.now()))
+            data, device = finance.serve(name, self._body(), sent.value if sent else "", settings.now())
+        except finance.Denied as exc:
+            return self._json(410 if name == "mail" else 403, {"error": str(exc)})
+        except group.GroupError as exc:
+            return self._json(400, {"error": str(exc)})
+        return self._json(200, data, f"{finance.COOKIE}={device}; Max-Age={int(finance.DEVICE_TTL.total_seconds())}; "
+                                     "Path=/g/api/finance; HttpOnly; Secure; SameSite=Strict" if device else "")
+
+    def _body(self, limit: int = MAX_BODY) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
-        if not 0 < length <= MAX_BODY:
+        if not 0 < length <= limit:
             return {}
         try:
             data = json.loads(self.rfile.read(length))
@@ -148,6 +169,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True})
         if m := DINO.fullmatch(path):
             return self._dino(m[1], self._body())
+        if m := re.fullmatch(r"/g/api/finance/(\w{1,20})", path):
+            return self._finance(m[1])
         if path == "/admin/pair" and self._admin():
             body = self._body()
             return self._json(200, pair(re.sub(r"\D", "", str(body.get("number") or "")), bool(body.get("force"))))
@@ -282,7 +305,8 @@ def status() -> dict:
             count = conn.execute("SELECT COUNT(*) n FROM messages WHERE chat = ?", (row["chat"],)).fetchone()["n"]
             groups.append({"name": data.get("name"), "messages": count, "mode": data.get("mode"),
                            "roles": [f"{r['title']} ({r['state']})" for r in data.get("roles") or []],
-                           "history": data.get("history"), "left": bool(data.get("left_at"))})
+                           "history": data.get("history"), "left": bool(data.get("left_at")),
+                           "finance": finance.status(conn, row["chat"])})
         turns = conn.execute("SELECT COUNT(*) n FROM turns").fetchone()["n"]
         agents = [{"t3": urlsplit(r["base"]).netloc, "computer": r["label"], "linked": bool(r["token"]), "waiting_approval": bool(r["state"]),
                    "asked": bool(r["asked"])} for r in conn.execute(

@@ -15,7 +15,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import group, settings, store
+from . import finance, group, settings, store
 from .store import aliases, bare
 
 log = logging.getLogger("anton")
@@ -51,12 +51,14 @@ def wire(_native, adapter) -> None:
             with store.connect() as conn:
                 at = datetime.fromtimestamp(int(data.get("timestamp") or 0) or settings.now().timestamp(), timezone.utc)
                 store.add_message(conn, chat, at, f"[{placeholder[1]}]" if placeholder else
-                                  store.named(conn, chat, body, _own_ids()),
+                                  store.named(conn, chat, body, store.own_ids()),
                                   sender=bare(data.get("senderId")), name=str(data.get("senderName") or ""),
                                   kind=kind or "text", key=str(data.get("messageId") or "") or None)
         except Exception:
             log.exception("no pude anotar un mensaje del grupo")
         if kind in AUDIO or (kind == "document" and store.EXPORT_NAME.search(str(data.get("fileName") or ""))):
+            return True
+        if finance.on(chat):
             return True
         return should(data)
 
@@ -66,7 +68,7 @@ def wire(_native, adapter) -> None:
                 content = ""
             elif store.MENTION.search(content):
                 with store.connect() as conn:
-                    content = store.named(conn, str(chat_id), content, _own_ids())
+                    content = store.named(conn, str(chat_id), content, store.own_ids())
         result = await send(chat_id, content, reply_to=reply_to, metadata=metadata, **kwargs)
         if isinstance(content, str) and content.strip():
             store.note_sent(str(chat_id), content)
@@ -182,6 +184,7 @@ async def _sort(event, source, gateway):
         return _skip("agregado a un grupo")
     if kind == "anton_removed":
         group.removed(chat, settings.now())
+        finance.stop(chat)
         return _skip("sacado de un grupo")
     if kind == "anton_history" or kind == "document":
         path = text.split("] ", 1)[1] if kind == "anton_history" else str((event.media_urls or [""])[0])
@@ -201,12 +204,12 @@ async def _sort(event, source, gateway):
                                   kind="audio", key=f"{event.message_id}:heard")
         quoted = bare((getattr(event, "raw_message", None) or {}).get("quotedParticipant"))
         if not getattr(event, "reply_to_is_own_message", False) and not CALLS_ANTON.search(store.plain(heard)) \
-                and quoted not in _own_ids():
+                and quoted not in store.own_ids() and not finance.on(chat):
             return _skip("audio que no llama a Anton")
         text = f'"{heard}"' if heard else text
     _remember(gateway, source, chat)
     with store.connect() as conn:
-        text = store.named(conn, chat, text, _own_ids())
+        text = store.named(conn, chat, text, store.own_ids())
     return {"action": "rewrite", "text": f"{HEADER.format(name=who or 'Alguien')}\n{text}"}
 
 
@@ -246,15 +249,6 @@ def _silence_notice() -> str:
         return ""
 
 
-def _own_ids() -> set[str]:
-    try:
-        import json
-        creds = json.loads((settings.whatsapp_session() / "creds.json").read_text("utf-8"))
-        return {bare((creds.get("me") or {}).get(k)) for k in ("id", "lid")} - {""}
-    except (OSError, ValueError):
-        return set()
-
-
 def _remember(gateway, source, chat: str) -> None:
     """The conversation's Hermes session key: a vote, a round or a saved page later comes back to it."""
     try:
@@ -268,7 +262,7 @@ def _remember(gateway, source, chat: str) -> None:
 async def _greet(chat: str, ids: list[str]) -> None:
     await asyncio.sleep(ADDED_WAIT)
     try:
-        intro = await asyncio.to_thread(group.added, chat, ids, settings.now())
+        intro = await asyncio.to_thread(finance.add_to_group, chat, ids, settings.now())
         if intro:
             await asyncio.to_thread(group.notify, chat, intro)
     except Exception:
@@ -282,8 +276,9 @@ def context(**_):
             return None
         ids = [i for i in (get_session_env("HERMES_SESSION_USER_ID", ""),
                            get_session_env("HERMES_SESSION_USER_ID_ALT", "")) if i]
-        text = group.context(get_session_env("HERMES_SESSION_CHAT_ID", ""), ids,
-                             get_session_env("HERMES_SESSION_USER_NAME", ""), settings.now())
+        chat, name = get_session_env("HERMES_SESSION_CHAT_ID", ""), get_session_env("HERMES_SESSION_USER_NAME", "")
+        text = finance.context(chat, name, settings.now()) if finance.on(chat) else group.context(
+            chat, ids, name, settings.now())
         return {"context": text}
     except Exception:  # the turn goes on without it
         log.exception("contexto del turno")
