@@ -1,0 +1,21 @@
+{
+  "terms": {
+    "cargo": ["rol", "función"],
+    "pedido": ["encargo"],
+    "página": ["sitio web"],
+    "enlace": ["link", "URL"],
+    "chat exportado": ["historial exportado"],
+    "mensajes anteriores": ["historial compartido"],
+    "compu": ["computadora", "computador", "ordenador"],
+    "vincular": ["enlazar"],
+    "aprobar": ["autorizar"],
+    "prender": ["activar", "encender", "habilitar"],
+    "apagar": ["desactivar", "deshabilitar"],
+    "encuesta": ["votación"],
+    "puntaje": ["puntuación", "marcador"],
+    "ranking": ["clasificación", "tabla de posiciones"],
+    "internet": ["conexión a internet"]
+  },
+  "names": ["Anton", "WhatsApp", "T3 Code", "T3 Connect", "Claude Code", "Codex", "Gmail"],
+  "ignore": ["tests", "playground/.data", ".agents"]
+}
