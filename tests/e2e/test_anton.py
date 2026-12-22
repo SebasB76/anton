@@ -132,10 +132,14 @@ class Script:
                 return _call("group_page", kind="page", title="Calendario del curso", sections=[
                     {"type": "calendar", "title": "Fechas", "items": [{"date": "2026-12-14", "text": "Examen"}]}])
             return {"content": "Ahí está el calendario."}
-        if "pon el dino" in said:
+        if "mándanos un juego" in said:
             if not called:
                 return _call("group_page", kind="dino")
             return {"content": "Suerte."}
+        if "pon el dino en el arcade" in said:
+            return {"content": "Eso va al arcade."}
+        if "el dino" in said and "va ganando" not in said:
+            return {"content": "Ya va en camino: el hilo está terminando el juego."}
         if "quién va ganando" in said:
             return {"content": text.split("Ranking del dino en este grupo:\n")[1].split("\n\n")[0]}
         if "cuánto saqué" in said:
@@ -626,11 +630,20 @@ def test_dino(tmp_path):
         join(w)
         wa.subjects[PASEO] = "Paseo de fin de año"
 
-        def play(chat: str) -> dict:
-            got = say(chat, LEO, "@anton pon el dino", "Leo", group=True, expect=2)
-            return next(m for m in got if m["path"] == "send-url-button")
+        def play(chat: str, text: str = "@anton pon el dino") -> dict:
+            asked = len(w.llm.requests)
+            got = say(chat, LEO, text, "Leo", group=True)
+            assert [m["path"] for m in got] == ["send-url-button"], fail(f"«{text}» manda el juego: {got}")
+            assert len(w.llm.requests) == asked, f"«{text}» no pasa por el modelo"
+            return got[0]
 
         button = play(GROUP)
+        for text in ("Anton, manda el dino porfa", f"@{wa.BOT_LID.split('@')[0]} pon el dino", "@anton Pon el juego del dino 🦖"):
+            assert _page(play(GROUP, text)["url"]) == _page(button["url"]), text
+        other_ask = text_of(say(GROUP, LEO, "@anton pon el dino en el arcade", "Leo", group=True))
+        assert other_ask == "Eso va al arcade.", fail(f"otro encargo sobre el dino sí lo piensa el modelo: {other_ask}")
+        chosen = say(GROUP, LEO, "@anton mándanos un juego", "Leo", group=True, expect=2)
+        assert _page(next(m for m in chosen if m["path"] == "send-url-button")["url"]) == _page(button["url"])
         game = _page(button["url"])
         assert game["k"] == "dino" and game["g"] == "Curso de prueba" and "ranking" in button["message"], button
         web, loaded, pending = f"http://127.0.0.1:{w.port}/g/", set(), {"app.js"}

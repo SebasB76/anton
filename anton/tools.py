@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from . import agent, bridge, settings, watch
 from .finance import CATEGORIES, answer
 from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, clean_sections, config_page,
-                    describe, dino_page, line, mine, open_box, page_url, send_poll)
+                    describe, line, mine, open_box, page_url, send_dino, send_poll)
 from .store import admins, aliases, connect, groups_of, human, is_admin, iso, jid, load, name_of, note_sent, plain, save
 
 log = logging.getLogger("anton")
@@ -136,8 +136,6 @@ def _button(wanted, page: dict) -> str:
     label = str(wanted or "").strip()
     if 0 < len(label) <= 20:
         return label
-    if page["k"] == "dino":
-        return "🦖 Jugar"
     return next((PAGE_BUTTONS[s["type"]] for s in page.get("s") or [] if s["type"] in PAGE_BUTTONS), "📄 Abrir la página")
 
 
@@ -160,12 +158,7 @@ def group_page(args: dict, t: Turn) -> dict:
             for ids in targets:
                 person = min(ids, key=len)  # the phone number when Baileys gave both
                 boxes.append((person, open_box(conn, chat, person, name_of(conn, chat, ids), t.now)))
-        elif args.get("kind") == "dino":
-            title, target, label = "Dino", chat, None
-            page = dino_page(conn, chat, data)
-            args = {"text": "🦖 A ver quién llega más lejos. El ranking es solo de este grupo.", "button": "🦖 Jugar",
-                    **{k: v for k, v in args.items() if v}}
-        else:
+        elif args.get("kind") != "dino":
             title = str(args.get("title") or "").strip()
             if not title:
                 raise GroupError("falta «title».")
@@ -176,6 +169,10 @@ def group_page(args: dict, t: Turn) -> dict:
                 person, label = _person(conn, chat, str(args["to"]))
                 target = jid(person)
     try:
+        if args.get("kind") == "dino":
+            send_dino(chat, t.now, str(args.get("text") or "")[:1000], str(args.get("button") or "").strip())
+            return {"message": "El juego ya está en el grupo como un botón. No repitas su contenido; di en una línea "
+                               "qué trae."}
         if args.get("kind") == "config":
             sent = []
             for person, box in boxes:
