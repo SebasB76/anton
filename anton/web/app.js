@@ -1,8 +1,10 @@
 // A WhatsApp group's pages (src/espol_bot/groups.py). The data rides in the URL's fragment (#d=<base64url of raw
-// DEFLATE JSON>): the page asks no server for anything. k "config": a group admin turns Anton's roles on or off,
+// DEFLATE JSON>), so the server never sees it. k "config": a group admin turns Anton's roles on or off,
 // adds others, corrects what it understood and picks its mode and color; «Guardar» posts that to /api/save/<box> on
 // this same server, and Anton tells the group. k "page": a page Anton built for the group (calendar, list, checklist,
-// quiz, table, text, people).
+// quiz, table, text, people). k "dino": the game (dino.js), with the group's ranking at /api/dino/<board>.
+
+import { dino } from "./dino.js?v=6";
 
 const COLORS = ["#346BF1", "#CDB98A", "#D4A28C", "#C99AAE", "#B5A8D6", "#9FB4CC", "#9CBFA6", "#D9D3CA"];
 const app = document.getElementById("app");
@@ -185,7 +187,8 @@ async function main() {
   try {
     const d = await decode(payload);
     accent(d.c);
-    (d.k === "config" ? config : page)(d);
+    if (d.k === "dino") dino(d, { el, show, head });
+    else (d.k === "config" ? config : page)(d);
   } catch {
     app.replaceChildren(el("section", { class: "card done-msg" }, el("h2", {}, "No pude abrir esta página"), el("p", {}, "Pídele a Anton que te la mande otra vez.")));
   }

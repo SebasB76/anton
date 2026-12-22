@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 
 from . import agent, bridge, settings, watch
 from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, clean_sections, config_page,
-                    describe, line, mine, open_box, page_url, send_poll)
+                    describe, dino_page, line, mine, open_box, page_url, send_poll)
 from .store import admins, aliases, connect, groups_of, human, is_admin, iso, jid, load, name_of, note_sent, plain, save
 
 log = logging.getLogger("anton")
@@ -146,6 +146,11 @@ def group_page(args: dict, t: Turn) -> dict:
             for ids in targets:
                 person = min(ids, key=len)  # the phone number when Baileys gave both
                 boxes.append((person, open_box(conn, chat, person, name_of(conn, chat, ids), t.now)))
+        elif args.get("kind") == "dino":
+            title, target, label = "Dino", chat, None
+            page = dino_page(conn, chat, data)
+            args = {"text": "🦖 A ver quién llega más lejos. El ranking es solo de este grupo.", "button": "🦖 Jugar",
+                    **{k: v for k, v in args.items() if v}}
         else:
             title = str(args.get("title") or "").strip()
             if not title:
@@ -338,8 +343,8 @@ TOOLS = [
      "«sections»: cada una {type, title, items}. type list: items [{text, detail?}]; calendar: [{date YYYY-MM-DD, "
      "time?, text, detail?}]; checklist: [{text, who?, done?}]; quiz: [{question, options[2-6], answer (índice), why?}]; "
      "table: {columns[], rows[[]]}; text: {text}; people: [{name, note}]. «to»: alguien del grupo para mandársela por "
-     "privado.",
-     {"kind": {"type": "string", "enum": ["config", "page"]}, "title": TEXT, "intro": TEXT, "text": TEXT,
+     "privado. kind «dino»: el juego del dinosaurio que salta cactus, con el ranking de este grupo; no lleva nada más.",
+     {"kind": {"type": "string", "enum": ["config", "page", "dino"]}, "title": TEXT, "intro": TEXT, "text": TEXT,
       "button": TEXT, "to": TEXT, "sections": {"type": "array", "items": {"type": "object"}}}, ["kind"]),
     (group_dm, "Escríbele por privado a alguien del grupo (lo delicado nunca va al grupo: notas, deudas, salud, algo "
      "personal). Desde un chat privado, a alguien de un grupo donde estás con quien te escribe, de su parte. "

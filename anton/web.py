@@ -1,7 +1,8 @@
 """Anton's web server, on the port Coolify publishes (ANTON_PUBLIC_URL):
 
 - /g/: the pages Anton sends as WhatsApp buttons (anton/web/), their data in the URL fragment, so the server never
-  sees it; a config page saves to POST /g/api/save/<box>, a one-time mailbox for one admin and one group.
+  sees it; a config page saves to POST /g/api/save/<box>, a one-time mailbox for one admin and one group; the dino
+  reads and saves its group's ranking at /g/api/dino/<board>.
 - /agent/callback: where a person's T3 Code sends them back after they approve Anton (agent.py).
 - /health for Docker.
 - /admin/* for the captain's agent, with the admin key as a Bearer token (ANTON_ADMIN_KEY_SHA256 holds its hash): pairing the WhatsApp number with a code
@@ -33,6 +34,7 @@ from .setup import write_config, write_env
 log = logging.getLogger("anton")
 WEB = settings.PACKAGE / "web"
 MAX_BODY = 16 * 1024
+DINO = re.compile(r"/g/api/dino/([\w-]{10,64})")
 _PAIRING: dict = {}
 AGENT_PAGE = ("<!doctype html><html lang=\"es\"><meta charset=\"utf-8\"><meta name=\"viewport\" "
               "content=\"width=device-width, initial-scale=1\"><title>Anton</title><link rel=\"stylesheet\" "
@@ -92,6 +94,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", "/g/")
             self.end_headers()
             return None
+        if m := DINO.fullmatch(path):
+            return self._dino(m[1])
         if path.startswith("/g/"):
             name = path[3:] or "index.html"
             file = (WEB / name).resolve()
@@ -105,6 +109,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/admin/status" and self._admin():
             return self._json(200, status())
         return self._json(404, {"error": "no existe"})
+
+    def _dino(self, board: str, played: dict | None = None) -> None:
+        try:
+            return self._json(200, {"rows": group.dino_board(board, settings.now(), played)})
+        except group.GroupError as exc:
+            return self._json(400, {"error": str(exc)})
 
     def _agent_callback(self) -> None:
         query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
@@ -136,6 +146,8 @@ class Handler(BaseHTTPRequestHandler):
             except bridge.BridgeError as exc:
                 log.warning("guardado de la página sin aviso al grupo: %s", exc)
             return self._json(200, {"ok": True})
+        if m := DINO.fullmatch(path):
+            return self._dino(m[1], self._body())
         if path == "/admin/pair" and self._admin():
             body = self._body()
             return self._json(200, pair(re.sub(r"\D", "", str(body.get("number") or "")), bool(body.get("force"))))

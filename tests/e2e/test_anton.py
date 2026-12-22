@@ -129,6 +129,12 @@ class Script:
                 return _call("group_page", kind="page", title="Calendario del curso", sections=[
                     {"type": "calendar", "title": "Fechas", "items": [{"date": "2026-12-14", "text": "Examen"}]}])
             return {"content": "Ahí está el calendario."}
+        if "pon el dino" in said:
+            if not called:
+                return _call("group_page", kind="dino")
+            return {"content": "Suerte."}
+        if "quién va ganando" in said:
+            return {"content": text.split("Ranking del dino en este grupo:\n")[1].split("\n\n")[0]}
         if "cuánto saqué" in said:
             if not called:
                 return _call("group_dm", person="Mateo", text="Tu nota del taller 3 es 8/10.")
@@ -577,6 +583,38 @@ def test_reminders(tmp_path):
         assert ring and "cuota" in ring[0]["message"], fail(f"el recordatorio sale a su hora: {ring}")
         mine_ring = wa.wait_for(lambda b: [m for m in b.sent_to(LEO, mark) if m["message"].startswith("⏰")], 30)
         assert mine_ring and "ya pagaste" in mine_ring[0]["message"], fail(f"el recordatorio privado: {mine_ring}")
+
+
+def test_dino(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail = w.wa, w.say, w.fail
+        join(w)
+        wa.subjects[PASEO] = "Paseo de fin de año"
+
+        def play(chat: str) -> dict:
+            got = say(chat, LEO, "@anton pon el dino", "Leo", group=True, expect=2)
+            return next(m for m in got if m["path"] == "send-url-button")
+
+        button = play(GROUP)
+        game = _page(button["url"])
+        assert game["k"] == "dino" and game["g"] == "Curso de prueba" and "ranking" in button["message"], button
+        ranking = f"http://127.0.0.1:{w.port}/g/api/dino/{game['board']}"
+        assert _http("GET", ranking) == (200, {"rows": []})
+        for name, score in (("Leo", 120), ("Camila", 300), ("  LEO ", 450), ("Leo", 90)):
+            assert _http("POST", ranking, {"name": name, "score": score})[0] == 200
+        top = [{"name": "LEO", "score": 450}, {"name": "Camila", "score": 300}]
+        assert _http("GET", ranking) == (200, {"rows": top}), "queda el mejor puntaje de cada quien"
+        for bad in ({"name": "Leo"}, {"name": " ", "score": 5}, {"name": "Leo", "score": 100000},
+                    {"name": "Leo", "score": True}, {"name": "Leo", "score": "9"}):
+            assert _http("POST", ranking, bad)[0] == 400, bad
+        assert _http("GET", ranking[:-4] + "nope")[0] == 400
+
+        told = text_of(say(GROUP, MARTA, "@anton quién va ganando en el dino?", "Marta", group=True))
+        assert told == "1. LEO: 450\n2. Camila: 300", fail(f"Anton sabe el ranking: {told}")
+        assert _page(play(GROUP)["url"])["board"] == game["board"], "el grupo conserva su ranking"
+        other = _page(play(PASEO)["url"])["board"]
+        assert _http("GET", f"http://127.0.0.1:{w.port}/g/api/dino/{other}") == (200, {"rows": []}), \
+            "cada grupo tiene su ranking"
 
 
 def test_threads(tmp_path):
