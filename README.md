@@ -18,6 +18,8 @@ reads the group's history instead of interviewing anyone, and it's configured fr
 - **Sensitive things go privately.** A grade or a debt goes to that person's chat, and the group only reads that it
   was sent.
 - **Pages** inside WhatsApp in the group's color: calendars, quizzes, checklists, tables.
+- **A game.** «@anton pon el dino» sends a button that opens a dinosaur runner inside WhatsApp, with one ranking per
+  group. Each player types a name once and their best score stays; «¿quién va ganando?» works in the chat.
 - **Hears everything, speaks little.** It answers whoever mentions it. Every hour it answers a question nobody
   answered, or stays silent.
 - **Across groups.** «@anton avísale al grupo del paseo…» passes a notice on. A private chat with Anton gathers
@@ -55,7 +57,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Tools the model calls | `anton/tools.py` |
 | WhatsApp wiring: journal everything, votes, events, dispatch | `anton/hooks.py` |
 | Turns back into a conversation, rounds, reminders | `anton/loop.py` |
-| Pages (`/g/`), their saves, the T3 Code sign-in callback, `/health`, admin API (`/admin/*`) | `anton/web.py`, `anton/web/` |
+| Pages (`/g/`), their saves, the dino game and its ranking, the T3 Code sign-in callback, `/health`, admin API (`/admin/*`) | `anton/web.py`, `anton/web/` |
 | Each person's T3 Code: OAuth link, MCP calls, threads watched until they finish | `anton/agent.py` |
 | X accounts a chat watches: their new posts (FxTwitter, else vxTwitter) come back as a turn | `anton/watch.py` |
 | The captain's agent limits: what his laptops send, and the notice before each weekly reset | `anton/quota.py` |

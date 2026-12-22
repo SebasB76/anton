@@ -28,6 +28,7 @@ COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 TURN_TTL = timedelta(minutes=30)
 PAGE_TTL = timedelta(days=2)
 MAX_OPTIONS = 12
+MAX_SCORE = 99999
 CHANGE_KINDS = ("role_propose", "role_on", "role_off", "role_add", "goal_add", "goal_done", "correction", "mode",
                 "color", "brain")
 FREE_KINDS = ("role_propose", "brain")  # Anton's own notes and proposals: they change nothing until an admin says so
@@ -304,6 +305,37 @@ def apply_page(box: str, body: dict, now: datetime) -> tuple[str, str]:
     return chat, text
 
 
+# -- the dino: a game page with one ranking per group ----------------------------------------------------------
+
+
+def dino_page(conn: sqlite3.Connection, chat: str, data: dict) -> dict:
+    conn.execute("INSERT OR IGNORE INTO dino_boards(chat, id) VALUES (?, ?)", (chat, secrets.token_urlsafe(18)))
+    board = conn.execute("SELECT id FROM dino_boards WHERE chat = ?", (chat,)).fetchone()["id"]
+    return {"k": "dino", "g": data.get("name") or "", "c": data.get("color"), "t": "Dino", "board": board}
+
+
+def dino_ranking(conn: sqlite3.Connection, chat: str) -> list[dict]:
+    return [dict(r) for r in conn.execute("SELECT name, score FROM dino_scores WHERE chat = ? "
+                                          "ORDER BY score DESC, at LIMIT 10", (chat,))]
+
+
+def dino_board(board: str, now: datetime, played: dict | None = None) -> list[dict]:
+    with connect() as conn:
+        row = conn.execute("SELECT chat FROM dino_boards WHERE id = ?", (board,)).fetchone()
+        if row is None:
+            raise GroupError("este juego no tiene ranking.")
+        if played is not None:
+            printable = "".join(c for c in str(played.get("name") or "") if c.isprintable())
+            name, score = " ".join(printable.split())[:24], played.get("score")
+            if not name or type(score) is not int or not 0 < score <= MAX_SCORE:
+                raise GroupError("faltan «name» y «score».")
+            conn.execute("INSERT INTO dino_scores(chat, player, name, score, at) VALUES (?, ?, ?, ?, ?) "
+                         "ON CONFLICT(chat, player) DO UPDATE SET name = excluded.name, score = excluded.score, "
+                         "at = excluded.at WHERE excluded.score > dino_scores.score",
+                         (row["chat"], plain(name) or name, name, score, iso(now)))
+        return dino_ranking(conn, row["chat"])
+
+
 # -- what a turn needs to know ---------------------------------------------------------------------------------
 
 
@@ -340,6 +372,7 @@ def context(chat: str, ids: list[str], name: str, now: datetime) -> str:
             "SELECT data FROM decisions WHERE chat = ? ORDER BY at DESC LIMIT 5", (chat,))]
         admin_names = [name_of(conn, chat, p["ids"]) or "+" + min(p["ids"], key=len)
                        for p in data.get("participants") or [] if p.get("admin")]
+        ranking = dino_ranking(conn, chat)
     roles = [f"- {r['title']} ({r['state']})" + (f": {r['note']}" if r.get("note") else "") for r in data["roles"]]
     goals = [f"- {g['text']} (puesta por {g.get('by', '?')})" for g in data["goals"] if g.get("state") == "activa"]
     fixes = [f"- «{c['text']}» ({c.get('by', '?')})" for c in data["corrections"][-10:]]
@@ -365,6 +398,9 @@ def context(chat: str, ids: list[str], name: str, now: datetime) -> str:
         parts.append("Encuestas tuyas abiertas:\n" + "\n".join(
             f"- «{p['question']}»" + (f" votos: {_tally(p)}" if p.get("kind") == "tally" else " (esperando)")
             for p in open_polls))
+    if ranking:
+        parts.append("Ranking del dino en este grupo:\n" + "\n".join(
+            f"{i}. {r['name']}: {r['score']}" for i, r in enumerate(ranking, 1)))
     if rows:
         parts.append("Lo que se dijo en el grupo desde tu último mensaje (lo oíste aunque no te llamaran):\n"
                      + "\n".join(line(r) for r in reversed(rows)))
