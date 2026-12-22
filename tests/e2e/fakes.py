@@ -263,7 +263,7 @@ class FakeT3(_Server):
         with self.lock:
             t = self.threads[thread]
             t["items"].append({"type": "assistant_message", "text": text, "runId": t["run"],
-                               "position": len(t["items"])})
+                               "position": len(t["items"]), "itemId": f"item-{len(t['items'])}"})
             t.update(status="completed", question=None)
 
 
@@ -356,10 +356,18 @@ class _T3Handler(_Quiet):
                                                       "options": [{"label": "Azul", "description": ""},
                                                                   {"label": "Verde", "description": ""}]}]}
         waiting = t["question"] is not None
+        offset, size = args.get("textOffset", 0), args.get("maxCharsPerItem", 500)
+        items = [self._cut(i, offset, size) for i in t["items"] if args.get("itemId") in (None, i.get("itemId"))]
         return {"thread": {"threadId": args["threadId"], "status": t["status"], "latestRunId": t["run"],
                            "pendingRequestCount": int(waiting), **({"pendingQuestionRequestIds": ["q1"]} if waiting
                                                                    else {})},
-                "items": list(reversed(t["items"]))}
+                "items": list(reversed(items))}
+
+    def _cut(self, item: dict, offset: int, size: int) -> dict:
+        units = item["text"].encode("utf-16-le")
+        cut = len(units) > 2 * (offset + size)
+        text = units[2 * offset:2 * (offset + size)].decode("utf-16-le", "surrogatepass")
+        return {**item, "text": text, "textTruncated": cut, **({"nextTextOffset": offset + size} if cut else {})}
 
     def _answer(self, msg: dict, result: dict, session: str = "", stream: bool = False) -> None:
         body = json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result})

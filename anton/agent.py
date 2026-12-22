@@ -495,9 +495,21 @@ def _mark(thread_id: str, **values) -> None:
 
 def _say(row, text: str) -> None:
     try:
-        group.notify(row["chat"] if row["chat"].endswith("@g.us") else jid(row["asker"]), text[:3800])
+        group.notify(row["chat"] if row["chat"].endswith("@g.us") else jid(row["asker"]), text)
     except bridge.BridgeError as exc:
         log.warning("aviso de un hilo sin enviar: %s", exc)
+
+
+def _full_text(row, item: dict) -> str:
+    text = item["text"]
+    while item.get("textTruncated"):
+        rest = call(row, "t3_thread_read", {"threadId": row["id"], "itemId": item.get("itemId"),
+                                            "textOffset": item.get("nextTextOffset"), "maxCharsPerItem": 20000})
+        item = next(iter(rest.get("items") or []), {})
+        if not item.get("text"):
+            raise AgentError("T3 Code no entregó el mensaje completo de un hilo")
+        text += item["text"]
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
 def _check(row) -> None:
@@ -530,7 +542,8 @@ def _check(row) -> None:
         return
     items = [i for i in read.get("items") or [] if i.get("type") == "assistant_message" and i.get("text")]
     items.sort(key=lambda i: i.get("position") or 0)
-    last = next((i["text"] for i in reversed(items) if i.get("runId") == run), "")
+    result = next((i for i in reversed(items) if i.get("runId") == run), None)
+    last = _full_text(row, result) if result else ""
     if not last and info.get("status") != "failed":
         return
     if not last:
