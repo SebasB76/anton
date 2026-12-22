@@ -26,6 +26,7 @@ AUDIO = ("ptt", "audio")
 PLACEHOLDER = re.compile(r"^\[(\w+) received\]$")
 CALLS_ANTON = re.compile(r"\banton\b")
 EXPORTED = re.compile(r"(?i)^(?:whatsapp chat (?:-|with) |chat de whatsapp con )(.+?)\.(?:zip|txt)$")
+ASKS_DINO = re.compile(r"(?:anton )?(?:pon|manda|pasa|abre)(?:me|nos)? (?:el )?(?:juego del )?dino(?: porfa| por favor)?")
 ADDED_WAIT = 8  # seconds: the group's metadata (subject, admins) settles on WhatsApp's side first
 _TASKS: set = set()
 _VOTES = asyncio.Lock()
@@ -79,12 +80,16 @@ def wire(_native, adapter) -> None:
     def enqueue_text(event):
         if _kind(event) == "poll_update":
             _spawn(_vote(event))
+        elif _asks_dino(event):
+            _spawn(_dino(event, handle))
         else:
             enqueue(event)
 
     async def handle_message(event):
         if _kind(event) == "poll_update":
             _spawn(_vote(event))
+        elif _asks_dino(event):
+            _spawn(_dino(event, handle))
         else:
             await handle(event)
 
@@ -101,6 +106,19 @@ def _spawn(coro) -> None:
 
 def _kind(event) -> str:
     return str((getattr(event, "raw_message", None) or {}).get("mediaType") or "")
+
+
+def _asks_dino(event) -> bool:
+    return (str(event.source.chat_id or "").endswith("@g.us") and bool(settings.public_url())
+            and bool(ASKS_DINO.fullmatch(store.plain(event.text))))
+
+
+async def _dino(event, handle) -> None:
+    try:
+        await asyncio.to_thread(group.send_dino, str(event.source.chat_id), settings.now())
+    except Exception:
+        log.exception("no pude mandar el dino")
+        await handle(event)
 
 
 def _ids(source) -> list[str]:

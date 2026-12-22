@@ -327,6 +327,14 @@ def dino_page(conn: sqlite3.Connection, chat: str, data: dict) -> dict:
     return {"k": "dino", "g": data.get("name") or "", "c": data.get("color"), "t": "Dino", "board": board}
 
 
+def send_dino(chat: str, now: datetime, text: str = "", button: str = "") -> None:
+    with connect() as conn:
+        page = dino_page(conn, chat, load(conn, chat))
+    text = text or "🦖 A ver quién llega más lejos. El ranking es solo de este grupo."
+    bridge.page(chat, text, button if 0 < len(button) <= 20 else "🦖 Jugar", page_url(page))
+    note_sent(chat, f"{text} [página: Dino]", now)
+
+
 def dino_ranking(conn: sqlite3.Connection, chat: str) -> list[dict]:
     return [dict(r) for r in conn.execute("SELECT name, score FROM dino_scores WHERE chat = ? "
                                           "ORDER BY score DESC, at LIMIT 10", (chat,))]

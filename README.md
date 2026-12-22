@@ -21,7 +21,7 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   quizzes with one question at a time and a retry of the missed ones, checklists, tables, who is who. Links work and a
   reload keeps the page.
 - **A game.** «@anton pon el dino» sends a button that opens a dinosaur runner inside WhatsApp, with one ranking per
-  group. Each player types a name once and their best score stays; «¿quién va ganando?» works in the chat.
+  group. That request skips the model (`hooks.py`), so nothing said before in the chat can change the answer. Each player types a name once and their best score stays; «¿quién va ganando?» works in the chat.
 - **Hears everything, speaks little.** It answers whoever mentions it. Every hour it answers a question nobody
   answered, or stays silent.
 - **Across groups.** «@anton avísale al grupo del paseo…» passes a notice on. A private chat with Anton gathers
