@@ -1,5 +1,7 @@
-const SCALE = 3, PIXEL = 2, EDGE = 1;
+export const SCALE = 3;
+const PIXEL = 2, EDGE = 1;
 export const W = 400, H = 250, GROUND = 212, DINO_X = 24;
+const VIEW = { w: W, h: H, ground: GROUND };
 const PHASE = 400, FADE = 60, COLUMN = 4;
 
 const BODY = [
@@ -8,7 +10,7 @@ const BODY = [
   "##....#########.....", "###..########.#.....", "#############.......", ".############.......",
   ".###########........", "..##########........", "...########.........", "....######..........",
 ];
-const STAND = [...BODY, "....###.##..........", "....##...#..........", "....#....#..........", "....##...##........."];
+export const STAND = [...BODY, "....###.##..........", "....##...#..........", "....#....#..........", "....##...##........."];
 const RUN = [
   [...BODY, "....###.##..........", ".....##..#..........", ".........#..........", ".........##........."],
   [...BODY, "....###.##..........", "....##...##.........", "....#...............", "....##.............."],
@@ -38,7 +40,7 @@ export const BIRD = [
     "....#########...", "....#######.....", "....####........", "....##..........", "....#..........."],
 ];
 
-const PHASES = [
+export const PHASES = [
   { top: "#2f1b57", low: "#f58f52", far: "#a14a70", near: "#642f63", ground: "#35203f", grain: "#7a4a72", cloud: "#ffb98a",
     disc: "#ffe0a3", discY: 128, stars: 0.15 },
   { top: "#070b1f", low: "#243063", far: "#1c2650", near: "#141b3c", ground: "#0d1229", grain: "#39457a", cloud: "#34407a",
@@ -48,7 +50,7 @@ const PHASES = [
   { top: "#4aa3df", low: "#d6f0f2", far: "#9cc9c4", near: "#6fab9b", ground: "#d9b77e", grain: "#a98550", cloud: "#ffffff",
     disc: "#fff3b8", discY: 46, stars: 0 },
 ];
-const DARK = "#14101f", CACTUS_GREEN = "#3fb871", BIRD_CREAM = "#f3e6cf", FLAG_INK = "#ffffff";
+export const DARK = "#14101f", CACTUS_GREEN = "#3fb871", BIRD_CREAM = "#f3e6cf", FLAG_INK = "#ffffff";
 const STARS = Array.from({ length: 34 }, (_, i) => ({ x: (i * 97) % W, y: 6 + ((i * 53) % 110), size: i % 5 ? 1 : 2 }));
 const CLOUD = ["....#####.......", "..#########.###.", "################"];
 const STILL = matchMedia("(prefers-reduced-motion: reduce)");
@@ -59,17 +61,26 @@ const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)
 const snap = (v) => Math.round(v * SCALE) / SCALE;
 const wrap = (v, size) => ((v % size) + size) % size;
 
-function mix(a, b, t) {
+export function mix(a, b, t) {
   const to = channels(b);
   return `#${channels(a).map((v, i) => Math.round(v + (to[i] - v) * t).toString(16).padStart(2, "0")).join("")}`;
+}
+
+export function blend(from, to, t) {
+  return Object.fromEntries(Object.keys(from).map((key) => [key,
+    typeof from[key] === "string" ? mix(from[key], to[key], t) : from[key] + (to[key] - from[key]) * t]));
+}
+
+export function surround(colors) {
+  document.body.style.setProperty("--above", colors.top);
+  document.body.style.setProperty("--below", colors.ground);
 }
 
 function sky(points) {
   const at = Math.floor(points / PHASE), into = points % PHASE;
   const now = PHASES[at % PHASES.length], next = PHASES[(at + 1) % PHASES.length];
   const t = Math.max(0, (into - (PHASE - FADE)) / FADE);
-  return Object.fromEntries(Object.keys(now).map((key) => [key,
-    typeof now[key] === "string" ? mix(now[key], next[key], t) : now[key] + (next[key] - now[key]) * t]));
+  return blend(now, next, t);
 }
 
 function cut(sprite, color) {
@@ -89,6 +100,51 @@ function cut(sprite, color) {
   return canvas;
 }
 
+function hills(ctx, view, distance, color, base, tall, stretch) {
+  ctx.fillStyle = color;
+  const first = Math.floor(distance / COLUMN);
+  for (let i = 0; i <= view.w / COLUMN + 1; i++) {
+    const at = (first + i) * COLUMN / stretch;
+    const top = Math.round((base + tall * (Math.sin(at) + 0.6 * Math.sin(at * 2.3 + 1) + 0.3 * Math.sin(at * 5.1))) / COLUMN) * COLUMN;
+    ctx.fillRect(snap(i * COLUMN - (distance % COLUMN)), view.ground - top, COLUMN + 0.4, top);
+  }
+}
+
+export function backdrop(ctx, view, distance, colors, now) {
+  const air = ctx.createLinearGradient(0, 0, 0, view.ground);
+  air.addColorStop(0, colors.top);
+  air.addColorStop(1, colors.low);
+  ctx.fillStyle = air;
+  ctx.fillRect(-8, -8, view.w + 16, view.h + 16);
+  ctx.fillStyle = "#ffffff";
+  STARS.forEach((star, i) => {
+    ctx.globalAlpha = colors.stars * (0.45 + 0.4 * Math.sin(now / 700 + i));
+    ctx.fillRect(star.x, star.y, star.size, star.size);
+  });
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = colors.disc;
+  for (let y = -20; y < 20; y += PIXEL) {
+    const half = Math.round(Math.sqrt(400 - (y + 1) ** 2) / PIXEL) * PIXEL;
+    ctx.fillRect(Math.round(colors.discX ?? 300) - half, Math.round(colors.discY) + y, half * 2, PIXEL);
+  }
+  ctx.fillStyle = colors.cloud;
+  ctx.globalAlpha = 0.55;
+  for (let i = 0; i < 4; i++) {
+    const x = snap(wrap(i * 131 + 40 - distance * 0.06, view.w + 60) - 50), y = 34 + ((i * 37) % 62);
+    CLOUD.forEach((row, r) => [...row].forEach((cell, c) => { if (cell === "#") ctx.fillRect(x + c * 3, y + r * 3, 3, 3); }));
+  }
+  ctx.globalAlpha = 1;
+  hills(ctx, view, distance * 0.12, colors.far, 46, 13, 58);
+  hills(ctx, view, distance * 0.3 + 500, colors.near, 22, 9, 36);
+  ctx.fillStyle = colors.ground;
+  ctx.fillRect(-8, view.ground - 1, view.w + 16, view.h - view.ground + 9);
+  ctx.fillStyle = colors.grain;
+  ctx.fillRect(-8, view.ground - 1, view.w + 16, 1);
+  for (let i = 0; i < 18; i++) {
+    ctx.fillRect(snap(wrap(i * 47 - distance, view.w + 40) - 20), view.ground + 5 + ((i * 11) % 28), 3 + (i % 4) * 3, 1);
+  }
+}
+
 export function createScene(canvas) {
   canvas.width = W * SCALE;
   canvas.height = H * SCALE;
@@ -103,51 +159,6 @@ export function createScene(canvas) {
     ctx.drawImage(cuts.get(sprite), snap(x) - EDGE, snap(GROUND - lift - height(sprite)) - EDGE,
       width(sprite) + EDGE * 2, height(sprite) + EDGE * 2);
   };
-
-  function hills(distance, color, base, tall, stretch) {
-    ctx.fillStyle = color;
-    const first = Math.floor(distance / COLUMN);
-    for (let i = 0; i <= W / COLUMN + 1; i++) {
-      const at = (first + i) * COLUMN / stretch;
-      const top = Math.round((base + tall * (Math.sin(at) + 0.6 * Math.sin(at * 2.3 + 1) + 0.3 * Math.sin(at * 5.1))) / COLUMN) * COLUMN;
-      ctx.fillRect(snap(i * COLUMN - (distance % COLUMN)), GROUND - top, COLUMN + 0.4, top);
-    }
-  }
-
-  function backdrop(distance, colors) {
-    const air = ctx.createLinearGradient(0, 0, 0, GROUND);
-    air.addColorStop(0, colors.top);
-    air.addColorStop(1, colors.low);
-    ctx.fillStyle = air;
-    ctx.fillRect(-8, -8, W + 16, H + 16);
-    ctx.fillStyle = "#ffffff";
-    STARS.forEach((star, i) => {
-      ctx.globalAlpha = colors.stars * (0.45 + 0.4 * Math.sin(last / 700 + i));
-      ctx.fillRect(star.x, star.y, star.size, star.size);
-    });
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = colors.disc;
-    for (let y = -20; y < 20; y += PIXEL) {
-      const half = Math.round(Math.sqrt(400 - (y + 1) ** 2) / PIXEL) * PIXEL;
-      ctx.fillRect(300 - half, Math.round(colors.discY) + y, half * 2, PIXEL);
-    }
-    ctx.fillStyle = colors.cloud;
-    ctx.globalAlpha = 0.55;
-    for (let i = 0; i < 4; i++) {
-      const x = snap(wrap(i * 131 + 40 - distance * 0.06, W + 60) - 50), y = 34 + ((i * 37) % 62);
-      CLOUD.forEach((row, r) => [...row].forEach((cell, c) => { if (cell === "#") ctx.fillRect(x + c * 3, y + r * 3, 3, 3); }));
-    }
-    ctx.globalAlpha = 1;
-    hills(distance * 0.12, colors.far, 46, 13, 58);
-    hills(distance * 0.3 + 500, colors.near, 22, 9, 36);
-    ctx.fillStyle = colors.ground;
-    ctx.fillRect(-8, GROUND - 1, W + 16, H - GROUND + 9);
-    ctx.fillStyle = colors.grain;
-    ctx.fillRect(-8, GROUND - 1, W + 16, 1);
-    for (let i = 0; i < 18; i++) {
-      ctx.fillRect(snap(wrap(i * 47 - distance, W + 40) - 20), GROUND + 5 + ((i * 11) % 28), 3 + (i % 4) * 3, 1);
-    }
-  }
 
   function flags(distance, rivals) {
     ctx.font = `600 17px ${font}`;
@@ -206,7 +217,8 @@ export function createScene(canvas) {
       shake = Math.max(0, shake - seconds);
       const swing = () => (Math.random() - 0.5) * shake * 26;
       ctx.setTransform(SCALE, 0, 0, SCALE, swing() * SCALE, swing() * SCALE);
-      backdrop(run.distance, colors);
+      backdrop(ctx, VIEW, run.distance, colors, now);
+      surround(colors);
       if (state !== "ready") flags(run.distance, rivals);
       run.obstacles.forEach((o) => {
         if (o.bird) return stamp(BIRD[Math.floor(run.distance / 60) % 2], o.x, o.lift, BIRD_CREAM);

@@ -168,10 +168,6 @@ html:has(.savebar) { scroll-padding-bottom: 104px; }
   .opt, .tg, .tg::after, .choice, .colors input, .tally .bar i, .ring .fill, .calendar .more summary svg, .reveal svg { transition: none; }
   .enter, .loading { animation: none; }
 }
-.game { padding: 8px; border-radius: 20px; touch-action: manipulation; }
-.hud { display: flex; align-items: center; gap: 10px; padding: 4px 8px 8px; font-size: 14px; color: var(--ink-2); }
-.goal { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hud b { font-size: 20px; color: var(--ink); }
 .stage { position: relative; }
 .track { display: block; width: 100%; aspect-ratio: 400 / 250; border-radius: var(--r-sm); background: var(--paper);
   touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; }
@@ -189,10 +185,9 @@ html:has(.savebar) { scroll-padding-bottom: 104px; }
 .track-cheer { top: 8%; padding: 6px 14px; font-weight: 500; font-size: 15px; animation: cheer 220ms var(--ease-out); }
 .mute { width: 44px; height: 44px; margin: -8px -6px -8px 0; border: 0; background: none; color: var(--ink-2); display: grid; place-items: center; cursor: pointer; }
 .mute svg { width: 21px; height: 21px; }
-.hud .pop { animation: pop 420ms var(--ease-out); }
 @keyframes cheer { from { opacity: 0; transform: translateY(6px); } }
 @keyframes pop { 30% { transform: scale(1.25); color: var(--accent); } }
-@media (prefers-reduced-motion: reduce) { .track-cheer, .track-note.over, .hud .pop { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .track-cheer, .track-note.over, .points.pop { animation: none; } }
 .pad { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 .pad .btn { height: 64px; border-radius: var(--r-sm); touch-action: none; }
 .places { list-style: none; margin: 0; padding: 0; }

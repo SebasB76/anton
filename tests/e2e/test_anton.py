@@ -139,14 +139,14 @@ class Script:
             return {"content": "Ahí está el calendario."}
         if "mándanos un juego" in said:
             if not called:
-                return _call("group_page", kind="dino")
+                return _call("group_page", kind="games")
             return {"content": "Suerte."}
         if "pon el dino en el arcade" in said:
             return {"content": "Eso va al arcade."}
         if "el dino" in said and "va ganando" not in said:
             return {"content": "Ya va en camino: el hilo está terminando el juego."}
         if "quién va ganando" in said:
-            return {"content": text.split("Ranking del dino en este grupo:\n")[1].split("\n\n")[0]}
+            return {"content": "Ranking de " + text.split("Ranking de ", 1)[1].split("\n\nLo que se dijo")[0]}
         if "cuánto saqué" in said:
             if not called:
                 return _call("group_dm", person="Mateo", text="Tu nota del taller 3 es 8/10.")
@@ -834,39 +834,54 @@ def test_reminders(tmp_path):
         assert mine_ring and "ya pagaste" in mine_ring[0]["message"], fail(f"el recordatorio privado: {mine_ring}")
 
 
-def test_dino(tmp_path):
+def test_games(tmp_path):
     with world(tmp_path) as w:
         wa, say, fail = w.wa, w.say, w.fail
         join(w)
         wa.subjects[PASEO] = "Paseo de fin de año"
+        web = f"http://127.0.0.1:{w.port}/g/"
 
-        def play(chat: str, text: str = "@anton pon el dino") -> dict:
+        def play(chat: str, text: str) -> dict:
             asked = len(w.llm.requests)
             got = say(chat, LEO, text, "Leo", group=True)
             assert [m["path"] for m in got] == ["send-url-button"], fail(f"«{text}» manda el juego: {got}")
             assert len(w.llm.requests) == asked, f"«{text}» no pasa por el modelo"
             return got[0]
 
-        button = play(GROUP)
+        button = play(GROUP, "@anton pon el dino")
+        dino = _page(button["url"])
+        assert dino["k"] == "dino" and dino["g"] == "Curso de prueba" and "ranking" in button["message"], button
         for text in ("Anton, manda el dino porfa", f"@{wa.BOT_LID.split('@')[0]} pon el dino", "@anton Pon el juego del dino 🦖"):
-            assert _page(play(GROUP, text)["url"]) == _page(button["url"]), text
+            assert _page(play(GROUP, text)["url"]) == dino, text
+        older = _page(play(GROUP, "@anton pon el de ¿qué fue primero?")["url"])
+        rather = _page(play(GROUP, "@anton pon qué prefieres")["url"])
+        spicy = _page(play(GROUP, "@anton pon qué prefieres lámpara")["url"])
+        assert [older["k"], rather["k"], rather["deck"], spicy["k"], spicy["deck"]] == ["older", "rather", "normal", "rather", "spicy"]
+        menu = _page(play(GROUP, "@anton pon los minijuegos")["url"])
+        assert [(g["k"], g.get("deck"), g["board"]) for g in menu["games"]] == [
+            ("dino", None, dino["board"]), ("older", None, older["board"]), ("rather", "normal", rather["board"])], \
+            f"el menú lleva los juegos de este grupo y no la versión lámpara: {menu}"
+
         other_ask = text_of(say(GROUP, LEO, "@anton pon el dino en el arcade", "Leo", group=True))
         assert other_ask == "Eso va al arcade.", fail(f"otro encargo sobre el dino sí lo piensa el modelo: {other_ask}")
         chosen = say(GROUP, LEO, "@anton mándanos un juego", "Leo", group=True, expect=2)
-        assert _page(next(m for m in chosen if m["path"] == "send-url-button")["url"]) == _page(button["url"])
-        game = _page(button["url"])
-        assert game["k"] == "dino" and game["g"] == "Curso de prueba" and "ranking" in button["message"], button
-        web, loaded, pending = f"http://127.0.0.1:{w.port}/g/", set(), {"app.js"}
+        assert _page(next(m for m in chosen if m["path"] == "send-url-button")["url"]) == menu
+
+        loaded, pending = set(), {"app.js"}
         while pending:
             script = pending.pop()
             status, body = _http("GET", web + script)
             assert status == 200, script
             loaded.add(script)
             pending |= set(re.findall(r'from "\./([\w-]+\.js)', body["text"])) - loaded
-        assert {"ui.js", "page.js", "quiz.js", "config.js", "dino.js"} <= loaded, f"la página carga sus pantallas: {loaded}"
+        assert {"ui.js", "page.js", "quiz.js", "config.js", "dino.js", "older.js", "rather.js", "games.js"} <= loaded, \
+            f"la página carga sus pantallas: {loaded}"
         for face in ("anton", "anton-happy", "anton-oops"):
             assert "<svg" in _http("GET", f"{web}{face}.svg")[1]["text"], face
-        ranking = f"http://127.0.0.1:{w.port}/g/api/dino/{game['board']}"
+        cards = _http("GET", f"{web}older.json")[1]
+        assert len(cards) > 300 and all(len(c) in (4, 5) and type(c[3]) is int for c in cards)
+
+        ranking = f"{web}api/scores/{dino['board']}"
         assert _http("GET", ranking) == (200, {"rows": []})
         for name, score in (("Leo", 120), ("Camila", 300), ("  LEO ", 450), ("Leo", 90)):
             assert _http("POST", ranking, {"name": name, "score": score})[0] == 200
@@ -877,12 +892,38 @@ def test_dino(tmp_path):
             assert _http("POST", ranking, bad)[0] == 400, bad
         assert _http("GET", ranking[:-4] + "nope")[0] == 400
 
+        streaks = f"{web}api/scores/{older['board']}"
+        assert _http("GET", streaks) == (200, {"rows": []}), "cada juego tiene su ranking"
+        assert _http("POST", streaks, {"name": "Camila", "score": 12}) == (200, {"rows": [{"name": "Camila", "score": 12}]})
+        assert _http("POST", streaks, {"name": "Camila", "score": 1000})[0] == 400
         told = text_of(say(GROUP, MARTA, "@anton quién va ganando en el dino?", "Marta", group=True))
-        assert told == "1. LEO: 450\n2. Camila: 300", fail(f"Anton sabe el ranking: {told}")
-        assert _page(play(GROUP)["url"])["board"] == game["board"], "el grupo conserva su ranking"
-        other = _page(play(PASEO)["url"])["board"]
-        assert _http("GET", f"http://127.0.0.1:{w.port}/g/api/dino/{other}") == (200, {"rows": []}), \
-            "cada grupo tiene su ranking"
+        assert told == ("Ranking de «Dino» en este grupo:\n1. LEO: 450\n2. Camila: 300\n\n"
+                        "Ranking de «¿Qué fue primero?» en este grupo:\n1. Camila: 12"), fail(f"Anton sabe los rankings: {told}")
+
+        votes = f"{web}api/picks/{rather['board']}"
+        assert _http("GET", votes) == (200, {"picks": {}})
+        for name, pick in (("Leo", 0), ("Camila", 1), ("leo", 1)):
+            assert _http("POST", votes, {"name": name, "question": "fly-invisible", "pick": pick})[0] == 200
+        assert _http("GET", votes) == (200, {"picks": {"fly-invisible": {"names": [[], ["Camila", "leo"]]}}}), \
+            "cada quien tiene un voto, el último, y se ve quién eligió qué"
+        for bad in ({"name": "Leo", "question": "cake", "pick": 0}, {"name": "Leo", "question": "fly-invisible", "pick": 2},
+                    {"name": "", "question": "fly-invisible", "pick": 0}, {"name": "Leo", "question": "fly-invisible", "pick": True}):
+            assert _http("POST", votes, bad)[0] == 400, bad
+        assert _http("GET", votes.replace("picks", "scores"))[0] == 400 and _http("GET", ranking.replace("scores", "picks"))[0] == 400
+
+        secret = f"{web}api/picks/{spicy['board']}"
+        for device, pick in (("a1", 0), ("b2", 1)):
+            assert _http("POST", secret, {"name": "Leo", "device": device, "question": "cake", "pick": pick}) == (
+                200, {"picks": {}}), "con menos de 3 votos no se dice nada"
+        assert _http("POST", secret, {"device": "c3", "question": "cake", "pick": 0}) == (
+            200, {"picks": {"cake": {"counts": [2, 1]}}}), "la versión lámpara solo cuenta"
+        with sqlite3.connect(w.db) as conn:
+            assert not conn.execute("SELECT 1 FROM game_picks WHERE game = 'rather_spicy' AND name <> ''").fetchone(), \
+                "ni la base guarda de quién es un voto lámpara"
+
+        assert _page(play(GROUP, "@anton pon el dino")["url"])["board"] == dino["board"], "el grupo conserva su ranking"
+        elsewhere = _page(play(PASEO, "@anton pon el dino")["url"])["board"]
+        assert _http("GET", f"{web}api/scores/{elsewhere}") == (200, {"rows": []}), "cada grupo tiene su ranking"
 
 
 def test_deploy(tmp_path):
@@ -897,6 +938,14 @@ def test_deploy(tmp_path):
             data["admins"] = {"ids": sorted([MARTA.split("@")[0], *own]), "at": datetime.now(TZ).isoformat()}
             data["participants"] = [{"ids": own, "admin": True}, {"ids": [MARTA.split("@")[0]], "admin": True}]
             conn.execute("UPDATE groups SET data = ? WHERE chat = ?", (json.dumps(data), GROUP))
+            conn.executescript("""
+                DROP TABLE game_boards; DROP TABLE game_scores; DROP TABLE game_picks;
+                CREATE TABLE dino_boards (chat TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE);
+                CREATE TABLE dino_scores (chat TEXT NOT NULL, player TEXT NOT NULL, name TEXT NOT NULL,
+                  score INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY(chat, player));
+                PRAGMA user_version = 1;""")
+            conn.execute("INSERT INTO dino_boards VALUES (?, 'board-from-before')", (GROUP,))
+            conn.execute("INSERT INTO dino_scores VALUES (?, 'leo', 'Leo', 777, '2026-12-20T00:00:00+00:00')", (GROUP,))
 
         newer = tmp_path / "newer"
         shutil.copytree(REPO / "anton", newer / "anton", ignore=shutil.ignore_patterns("__pycache__"))
@@ -922,6 +971,11 @@ def test_deploy(tmp_path):
         shown = next(g for g in _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)[1]["groups"]
                      if g["name"] == "Curso de prueba")
         assert "group_admin" in sent and shown["model_tools"] == sent and shown["anton_is_admin"] is True, shown
+
+        kept = f"http://127.0.0.1:{w.port}/g/api/scores/board-from-before"
+        assert _http("GET", kept) == (200, {"rows": [{"name": "Leo", "score": 777}]}), "el ranking del dino de antes sigue"
+        button = w.say(GROUP, LEO, "@anton pon el dino", "Leo", group=True)[0]
+        assert _page(button["url"])["board"] == "board-from-before", "los botones del dino ya enviados siguen sirviendo"
 
 
 def test_threads(tmp_path):

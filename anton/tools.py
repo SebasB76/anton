@@ -8,11 +8,11 @@ import logging
 import re
 from datetime import datetime, timedelta
 
-from . import agent, bridge, moderation, settings, watch
+from . import agent, bridge, games, moderation, settings, watch
 from .github import about, read
 from .finance import CATEGORIES, answer
 from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, clean_sections, config_page,
-                    describe, line, mine, open_box, page_url, send_dino, send_poll)
+                    describe, line, mine, open_box, page_url, send_game, send_poll)
 from .store import MONTHS, admins, aliases, connect, groups_of, human, is_admin, iso, jid, load, name_of, note_sent, plain, save
 
 log = logging.getLogger("anton")
@@ -160,7 +160,7 @@ def group_page(args: dict, t: Turn) -> dict:
             for ids in targets:
                 person = min(ids, key=len)  # the phone number when Baileys gave both
                 boxes.append((person, open_box(conn, chat, person, name_of(conn, chat, ids), t.now)))
-        elif args.get("kind") != "dino":
+        elif args.get("kind") not in games.GAMES:
             title = str(args.get("title") or "").strip()
             if not title:
                 raise GroupError("falta «title».")
@@ -171,8 +171,8 @@ def group_page(args: dict, t: Turn) -> dict:
                 person, label = _person(conn, chat, str(args["to"]))
                 target = jid(person)
     try:
-        if args.get("kind") == "dino":
-            send_dino(chat, t.now, str(args.get("text") or "")[:1000], str(args.get("button") or "").strip())
+        if args.get("kind") in games.GAMES:
+            send_game(chat, args["kind"], t.now, str(args.get("text") or "")[:1000], str(args.get("button") or "").strip())
             return {"message": "El juego ya está en el grupo como un botón. No repitas su contenido; di en una línea "
                                "qué trae."}
         if args.get("kind") == "config":
@@ -370,8 +370,11 @@ TOOLS = [
      "«sections»: cada una {type, title, items}. type list: items [{text, detail?}]; calendar: [{date YYYY-MM-DD, "
      "time?, text, detail?}]; checklist: [{text, who?, done?}]; quiz: [{question, options[2-6], answer (índice), why?}]; "
      "table: {columns[], rows[[]]}; text: {text}; people: [{name, note}]. «to»: alguien del grupo para mandársela por "
-     "privado. kind «dino»: el juego del dinosaurio que salta cactus, con el ranking de este grupo; no lleva nada más.",
-     {"kind": {"type": "string", "enum": ["config", "page", "dino"]}, "title": TEXT, "intro": TEXT, "text": TEXT,
+     "privado. Los juegos listos no llevan nada más, cada uno con lo de este grupo: kind «games» (el menú con todos, cuando "
+     "no dicen cuál), «dino» (el dinosaurio que salta cactus), «older» (¿Qué fue primero?: toca lo más antiguo), «rather» "
+     "(¿Qué prefieres?: dos opciones y qué eligió cada quien) y «rather_spicy» (lo mismo con preguntas lámparas, de "
+     "doble sentido): esa solo cuando la piden con esas palabras, nunca la propones tú.",
+     {"kind": {"type": "string", "enum": ["config", "page", *games.GAMES]}, "title": TEXT, "intro": TEXT, "text": TEXT,
       "button": TEXT, "to": TEXT, "sections": {"type": "array", "items": {"type": "object"}}}, ["kind"]),
     (group_dm, "Escríbele por privado a alguien del grupo (lo delicado nunca va al grupo: notas, deudas, salud, algo "
      "personal). Desde un chat privado, a alguien de un grupo donde estás con quien te escribe, de su parte. "

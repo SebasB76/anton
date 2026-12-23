@@ -1,9 +1,20 @@
-import { config } from "./config.js?v=9";
-import { dino } from "./dino.js?v=9";
-import { page } from "./page.js?v=9";
-import { accent, keep, kept, message } from "./ui.js?v=9";
+import { config } from "./config.js?v=10";
+import { dino } from "./dino.js?v=10";
+import { games } from "./games.js?v=10";
+import { older } from "./older.js?v=10";
+import { page } from "./page.js?v=10";
+import { rather } from "./rather.js?v=10";
+import { accent, keep, kept, message } from "./ui.js?v=10";
 
-const SCREENS = { config, dino, page };
+const SCREENS = { config, dino, games, older, page, rather };
+
+function open(data, game) {
+  const shown = game ? { ...data, ...game } : data;
+  (SCREENS[shown.k] || page)(shown, (chosen) => {
+    history.pushState({ game: chosen }, "", location.pathname);
+    open(data, chosen);
+  });
+}
 
 async function decode(payload) {
   const b64 = payload.replace(/-/g, "+").replace(/_/g, "/");
@@ -14,7 +25,7 @@ async function decode(payload) {
 
 async function main() {
   const sent = new URLSearchParams(location.hash.slice(1)).get("d");
-  history.replaceState(null, "", location.pathname);
+  if (sent) history.replaceState(null, "", location.pathname);
   const payload = sent || kept();
   if (!payload) {
     return message("anton", "Hola, soy Anton", "Abre esta página con el botón que te mandé por WhatsApp.");
@@ -26,7 +37,7 @@ async function main() {
     const data = await decode(payload);
     keep(payload);
     accent(data.c);
-    (SCREENS[data.k] || page)(data);
+    open(data, history.state?.game);
   } catch {
     message("anton-oops", "No pude abrir esta página", "Pídemela otra vez por WhatsApp.");
   }
@@ -38,4 +49,5 @@ addEventListener("hashchange", () => {
   history.replaceState(null, "", location.pathname);
   location.reload();
 });
+addEventListener("popstate", () => { if (!location.hash) location.reload(); });
 main();
