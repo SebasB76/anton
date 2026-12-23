@@ -844,8 +844,12 @@ def answer(chat: str, args: dict, ids: list[str], name: str, now: datetime) -> d
         if action in ("category", "not_fixed", "not_split", "paid"):
             done = _correct(p, data, action, str(args.get("what") or ""), str(args.get("category") or ""))
             _save(conn, chat, data)
-            return {"respuesta": done}
-    return {"respuesta": _reply(p, action, args), "nota": "Dilo así, sin agregar números ni consejos."}
+            return {"respuesta": _in_markdown(done)}
+    return {"respuesta": _in_markdown(_reply(p, action, args)), "nota": "Dilo así, sin agregar números ni consejos."}
+
+
+def _in_markdown(text: str) -> str:
+    return text.replace("*", "**")
 
 
 def _correct(p: Picture, data: dict, action: str, what: str, category: str) -> str:
