@@ -72,7 +72,11 @@ def write_config(path: Path, managed: dict) -> None:
     current = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
     merged = _merge(current if isinstance(current, dict) else {}, managed)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(merged, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    fresh = path.with_name(f"{path.name}.new")
+    fresh.write_text(yaml.safe_dump(merged, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    if path.exists():
+        shutil.copymode(path, fresh)
+    os.replace(fresh, path)
 
 
 def write_env(path: Path, values: dict, drop: tuple = ()) -> None:
