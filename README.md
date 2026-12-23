@@ -113,9 +113,8 @@ until then, and the page compares months instead.
 
 The reader knows the formats of Pichincha, Deuna, Produbanco, Diners and the usual ways to word a purchase, a withdrawal
 or a transfer. For a new bank, copy the masked shape the page shows under «Avisos que no entendí», teach `anton/bank.py`
-and raise its `READER`: Anton then asks each script for the notices it could not read.
-When the reader improves, Anton asks the Gmail script again for every notice an older version read, 100 per run, and
-replaces what it had stored; `older_reader` in `/admin/status` counts the ones left.
+and raise its `READER`: Anton then asks each script again for every notice an older version read, 100 per run, and
+replaces what it had stored. `older_reader` in `/admin/status` counts the ones left.
 
 ## Group admin actions
 
