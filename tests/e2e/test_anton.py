@@ -940,6 +940,7 @@ def test_deploy(tmp_path):
             conn.execute("UPDATE groups SET data = ? WHERE chat = ?", (json.dumps(data), GROUP))
             conn.executescript("""
                 DROP TABLE game_boards; DROP TABLE game_scores; DROP TABLE game_picks;
+                ALTER TABLE finance_mails DROP COLUMN reader; ALTER TABLE finance_mails DROP COLUMN asked;
                 CREATE TABLE dino_boards (chat TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE);
                 CREATE TABLE dino_scores (chat TEXT NOT NULL, player TEXT NOT NULL, name TEXT NOT NULL,
                   score INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY(chat, player));
@@ -1549,6 +1550,21 @@ def test_finance(tmp_path):
         assert page["passing"][0]["name"] == "Fondo", page["passing"]
         page = _post(w, "balance", {"cash": 10}, cookie)[1]
         assert page["wallet"] == 10, page["wallet"]
+        with sqlite3.connect(w.db) as conn:
+            conn.execute("UPDATE finance_moves SET label = 'Otro Banco', person = 0 WHERE label LIKE '%Elena%'")
+            stored = conn.execute("UPDATE finance_mails SET reader = 0").rowcount
+        page = _post(w, "page", {}, cookie)[1]
+        assert page["passing"][0]["to"] is None and "Otro Banco" in {m["label"] for m in page["moves"]}, page["passing"]
+        mark = len(wa.sent)
+        for _ in range(stored // 100 + 1):
+            run_google()
+        page = _post(w, "page", {}, cookie)[1]
+        assert "Otro Banco" not in {m["label"] for m in page["moves"]}, "lo que leyó una versión anterior se lee de nuevo"
+        assert [(each["to"], each["times"]) for each in page["passing"]] == [("Elena Rios", 3)], page["passing"]
+        with sqlite3.connect(w.db) as conn:
+            assert not conn.execute("SELECT COUNT(*) FROM finance_mails WHERE reader = 0").fetchone()[0], stored
+        time.sleep(2)
+        assert not wa.sent_to(FINANCE, mark), "leer de nuevo no manda avisos"
         split = page["splits"][0]
         assert split["missing"] == 1
         page = _post(w, "ignore", {"key": f"paid:{split['id']}"}, cookie)[1]

@@ -26,7 +26,7 @@ WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "do
 MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
           "noviembre", "diciembre")
 
-VERSION = 2
+VERSION = 3
 GAME_TABLES = (
     """CREATE TABLE IF NOT EXISTS game_boards (chat TEXT NOT NULL, game TEXT NOT NULL, id TEXT NOT NULL UNIQUE,
   PRIMARY KEY(chat, game))""",
@@ -82,7 +82,8 @@ CREATE TABLE IF NOT EXISTS finance (chat TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS finance_keys (hash TEXT PRIMARY KEY, chat TEXT NOT NULL, kind TEXT NOT NULL,
   tab TEXT NOT NULL DEFAULT '', expires TEXT NOT NULL, used TEXT);
 CREATE TABLE IF NOT EXISTS finance_mails (chat TEXT NOT NULL, id TEXT NOT NULL, at TEXT NOT NULL, result TEXT NOT NULL,
-  shape TEXT NOT NULL DEFAULT '', PRIMARY KEY(chat, id));
+  shape TEXT NOT NULL DEFAULT '', reader INTEGER NOT NULL DEFAULT 0, asked INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(chat, id));
 CREATE TABLE IF NOT EXISTS finance_moves (chat TEXT NOT NULL, id TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL,
   amount REAL NOT NULL, label TEXT NOT NULL, category TEXT NOT NULL, person INTEGER NOT NULL, salary INTEGER NOT NULL,
   via TEXT NOT NULL, balance REAL, ref TEXT NOT NULL, exact INTEGER NOT NULL, PRIMARY KEY(chat, id));
@@ -114,6 +115,9 @@ def _upgrade(conn: sqlite3.Connection) -> None:
                      "SELECT chat, 'dino', player, name, score, at FROM dino_scores")
         conn.execute("DROP TABLE dino_boards")
         conn.execute("DROP TABLE dino_scores")
+    if version < 3 and conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'finance_mails'").fetchone():
+        for column in ("reader", "asked"):
+            conn.execute(f"ALTER TABLE finance_mails ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
     conn.execute(f"PRAGMA user_version = {VERSION}")
     conn.commit()
 

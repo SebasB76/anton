@@ -28,6 +28,7 @@ DEVICE_TTL = timedelta(days=30)
 MAIL_KEY_TTL = timedelta(days=3650)
 NOTE_TTL = timedelta(hours=12)
 FRESH = timedelta(hours=36)
+MAILS_PER_ASK = 100
 SILENT_AFTER = timedelta(days=2)
 QUIET_AFTER = timedelta(days=10)
 SORT_AGAIN = 3600
@@ -175,7 +176,7 @@ def start(chat: str, ids: list[str], name: str, now: datetime) -> None:
     _check_alone(chat, ids)
     with connect() as conn:
         _save(conn, chat, {"owner": aliases(ids), "name": name or name_of(conn, chat, ids), "since": iso(now),
-                           "reader": bank.READER, "fixes": {"ignored": [], "categories": {}}})
+                           "fixes": {"ignored": [], "categories": {}}})
     ask_to_connect(chat, HELLO, now)
 
 
@@ -211,18 +212,13 @@ def receive(key: str, body: dict, now: datetime) -> dict:
         if not row["used"]:
             conn.execute("DELETE FROM finance_keys WHERE chat = ? AND kind = 'mail' AND hash <> ?", (chat, row["hash"]))
             conn.execute("UPDATE finance_keys SET used = ? WHERE hash = ?", (iso(now), row["hash"]))
-        fresh = []
+        fresh, resent = [], False
         for mail in [m for m in body.get("mails") or [] if isinstance(m, dict)][:100]:
-            move = _take(conn, chat, mail, now)
-            if move and data.get("synced") and now - move.at < FRESH:
+            known, move = _take(conn, chat, mail, now)
+            resent = resent or known
+            if move and not known and data.get("synced") and now - move.at < FRESH:
                 fresh.append(move.id)
-        again = []
-        if data.get("reader") != bank.READER:
-            data["reader"] = bank.READER
-            again = [r["id"] for r in conn.execute("SELECT id FROM finance_mails WHERE chat = ? AND shape <> ''", (chat,))]
-            for mail_id in again:
-                conn.execute("DELETE FROM finance_mails WHERE chat = ? AND id = ?", (chat, mail_id))
-                conn.execute("DELETE FROM finance_moves WHERE chat = ? AND id = ?", (chat, mail_id))
+        again = [] if resent else _read_by_older(conn, chat)
         skipped = body.get("skipped")
         data.update(mail_at=iso(now), silent=False,
                     skipped=data.get("skipped", 0) + (skipped if type(skipped) is int and 0 < skipped < 1000 else 0))
@@ -239,30 +235,42 @@ def receive(key: str, body: dict, now: datetime) -> dict:
     return {"ok": True, "again": again}
 
 
-def _take(conn: sqlite3.Connection, chat: str, mail: dict, now: datetime) -> Move | None:
+def _read_by_older(conn: sqlite3.Connection, chat: str) -> list[str]:
+    ids = [r["id"] for r in conn.execute(
+        "SELECT id FROM finance_mails WHERE chat = ? AND reader < ? AND asked < ? ORDER BY at DESC LIMIT ?",
+        (chat, bank.READER, bank.READER, MAILS_PER_ASK))]
+    conn.executemany("UPDATE finance_mails SET asked = ? WHERE chat = ? AND id = ?",
+                     [(bank.READER, chat, mail_id) for mail_id in ids])
+    return ids
+
+
+def _take(conn: sqlite3.Connection, chat: str, mail: dict, now: datetime) -> tuple[bool, Move | None]:
     mail_id = str(mail.get("id") or "")[:64]
-    if not mail_id or conn.execute("SELECT 1 FROM finance_mails WHERE chat = ? AND id = ?", (chat, mail_id)).fetchone():
-        return None
+    row = conn.execute("SELECT reader FROM finance_mails WHERE chat = ? AND id = ?", (chat, mail_id)).fetchone()
+    known = row is not None
+    if not mail_id or known and row["reader"] >= bank.READER:
+        return known, None
     try:
         sent = min(datetime.fromtimestamp(float(mail.get("at") or 0) / 1000, timezone.utc), now)
     except (TypeError, ValueError, OverflowError, OSError):
-        return None
+        return known, None
     try:
         result, read = bank.read(str(mail.get("subject") or "")[:300], str(mail.get("body") or "")[:60_000], sent,
                                  settings.tz())
     except Exception as exc:
         log.error("un aviso del banco no se pudo leer (%s)", exc.__class__.__name__)
         result, read = "error", {}
-    conn.execute("INSERT INTO finance_mails(chat, id, at, result, shape) VALUES (?, ?, ?, ?, ?)",
-                 (chat, mail_id, iso(sent), result, read.get("shape", "")))
+    conn.execute("INSERT OR REPLACE INTO finance_mails(chat, id, at, result, shape, reader) VALUES (?, ?, ?, ?, ?, ?)",
+                 (chat, mail_id, iso(sent), result, read.get("shape", ""), bank.READER))
+    conn.execute("DELETE FROM finance_moves WHERE chat = ? AND id = ?", (chat, mail_id))
     if result != "move":
-        return None
+        return known, None
     move = Move(mail_id, read["at"], read["kind"], read["amount"], read["label"], read["category"], read["person"],
                 read["salary"], read["via"], read["balance"], read["ref"], read["exact"])
     conn.execute("INSERT INTO finance_moves VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                  (chat, move.id, iso(move.at), move.kind, move.amount, move.label, move.category, move.person,
                   move.salary, move.via, move.balance, move.ref, move.exact))
-    return move
+    return known, move
 
 
 def _new_shops(conn: sqlite3.Connection, chat: str, data: dict) -> list[str]:
@@ -1037,7 +1045,9 @@ def status(conn: sqlite3.Connection, chat: str) -> dict | None:
     results = dict(conn.execute("SELECT result, COUNT(*) FROM finance_mails WHERE chat = ? GROUP BY result", (chat,)).fetchall())
     p = picture(conn, chat, data, settings.now())
     spends = p.spends(p.now - 120 * DAY, p.now + DAY)
-    return {"mail_at": data.get("mail_at"), "synced": data.get("synced"), "mails": results, "spends": len(spends),
+    older = conn.execute("SELECT COUNT(*) n FROM finance_mails WHERE chat = ? AND reader < ?", (chat, bank.READER)).fetchone()["n"]
+    return {"mail_at": data.get("mail_at"), "synced": data.get("synced"), "mails": results, "older_reader": older,
+            "set_aside": sum(len(each.deposits) for each in p.passing), "spends": len(spends),
             "unsorted": sum(m.category in money.UNSORTED for m in spends), "learned": len(data.get("learned", {}))}
 
 
