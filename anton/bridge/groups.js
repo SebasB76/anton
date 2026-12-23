@@ -2,7 +2,8 @@
 //
 // GET /anton/group/:id   the group's subject and participants, each with its phone, LID and admin flag.
 // A synthetic event on the bridge's queue when someone adds Anton to a group (mediaType anton_added) or removes it
-//   (anton_removed), so the plugin greets the group with no one having to call Anton.
+//   (anton_removed), so the plugin greets the group with no one having to call Anton. Another (anton_admins) when an
+//   admin is made or removed, so the plugin reads the group's admins again.
 // The recent messages a group admin shares with a new member (WhatsApp's «share chat history» when adding someone):
 //   they arrive as a messageHistoryBundle, an encrypted file like any media. Decoded here into a JSON list
 //   [{ts, sender, name, text}] and handed over as a anton_history event whose body ends with that file's path.
@@ -124,6 +125,10 @@ export function registerGroups(app, { getSock, messageQueue, maxQueue, sessionDi
 
   function attach(sock) {
     sock.ev.on('group-participants.update', ({ id, author, authorPn, participants, action }) => {
+      if (action === 'promote' || action === 'demote') {
+        enqueue({ chatId: id, senderId: authorPn || author || '', mediaType: 'anton_admins', body: '[anton admins]' });
+        return;
+      }
       const mine = ownIds(sock);
       const ids = (participants || []).flatMap((p) => (typeof p === 'string' ? [p] : [p.id, p.phoneNumber, p.lid]));
       if (!ids.some((p) => mine.has(bareId(p)))) return;

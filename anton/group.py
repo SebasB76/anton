@@ -404,7 +404,7 @@ def context(chat: str, ids: list[str], name: str, now: datetime) -> str:
              f"({'actúas solo y avisas después' if data['mode'] == 'yolo' else 'propones y esperas un sí'}).",
              f"Te escribe: {name or 'alguien'} ({'admin' if admin else 'no es admin'}). "
              f"Admins: {', '.join(admin_names) or 'no sé'}. "
-             f"Tú {'también eres' if data.get('anton_admin') else 'no eres'} admin.",
+             f"Tú {'eres' if (data.get('admins') or {}).get('anton') else 'no eres'} admin.",
              "Lo que entendiste del grupo:\n" + (data["brain"] or (
                  "(todavía nada guardado: lee el historial con group_history antes de opinar)" if history else
                  "(todavía nada: nadie te pasó el historial. Pídelo una vez, sin insistir.)"))]

@@ -143,7 +143,7 @@ class FakeWhatsApp(_Server):
                           quotedRemoteJid=chat, quotedMediaUrls=[str(path)], quotedMediaType="ptt")
 
     def event(self, chat: str, sender: str, kind: str, body: str) -> None:
-        """What anton/bridge/groups.js puts on the queue: anton_added, anton_removed or anton_history."""
+        """What anton/bridge/groups.js puts on the queue: anton_added, anton_removed, anton_admins or anton_history."""
         self._push(chat, sender, True, messageId=f"anton:{kind}:{next(self._ids)}", body=body, mediaType=kind,
                    senderName="", botIds=[])
 
@@ -190,9 +190,10 @@ class _WhatsAppHandler(_Quiet):
             chat = unquote(path[len("/anton/group/"):])
             with bridge.lock:
                 admins = bridge.admins.get(chat, set())
-                inside = sorted(bridge.members.get(chat, set()) | admins)
+                inside = sorted((bridge.members.get(chat, set()) | admins) - {bridge.BOT})
             return self._json(200, {"subject": bridge.subjects.get(chat, "Grupo"), "participants": [
-                {"id": p, "phone": p, "lid": "", "admin": p in admins} for p in inside]})
+                {"id": p, "phone": p, "lid": "", "admin": p in admins} for p in inside] + [
+                {"id": bridge.BOT_LID, "phone": bridge.BOT, "lid": bridge.BOT_LID, "admin": bridge.BOT in admins}]})
         if path.startswith("/chat/"):
             chat = unquote(path[len("/chat/"):])
             with bridge.lock:

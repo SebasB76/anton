@@ -727,7 +727,20 @@ def test_group_admin(tmp_path):
         assert told and "no soy admin de este grupo" in told[0]["message"] and not wa.polls_to(GROUP, mark), \
             fail(f"sin ser admin lo dice: {told}")
 
+        def told_about_admins(sender: str, name: str, text: str) -> str:
+            mark = len(w.llm.requests)
+            say(GROUP, sender, text, name, group=True)
+            asked = next(r for r in w.llm.requests[mark:] if text in flatten(r["messages"][-1]["content"]))
+            return next(ln for ln in flatten(asked["messages"][-1]["content"]).splitlines() if ln.startswith("Te escribe:"))
+
+        assert "Tú no eres admin." in told_about_admins(MARTA, "Marta", "@anton sigues ahí?")
         wa.admins[GROUP] |= {FakeWhatsApp.BOT}
+        mark = len(wa.sent)
+        wa.event(GROUP, MARTA, "anton_admins", "[anton admins]")
+        time.sleep(3)
+        assert not wa.sent[mark:], fail(f"un cambio de admins no se comenta: {wa.sent[mark:]}")
+        line = told_about_admins(MARTA, "Marta", "@anton y ahora?")
+        assert "Tú eres admin." in line and "+" not in line, fail(f"apenas lo hacen admin lo sabe: {line}")
         poll = ask(MARTA, "Marta", "@anton borra este mensaje", reply_to=(first[0], LEO, "otro texto falsificado"))
         assert all(part in poll["question"] for part in ("Marta, ¿confirmas?", "borrar para todos", "Leo", "gana plata fácil",
                                                          "«Curso de prueba»", "Caduca en 10 min")), poll
@@ -862,6 +875,14 @@ def test_deploy(tmp_path):
         join(w)
         assert "Aquí estoy" in text_of(w.say(GROUP, LEO, "@anton hola", "Leo", group=True))
 
+        w.wa.admins[GROUP] |= {FakeWhatsApp.BOT}
+        with sqlite3.connect(w.db) as conn:
+            data = json.loads(conn.execute("SELECT data FROM groups WHERE chat = ?", (GROUP,)).fetchone()[0])
+            own = [FakeWhatsApp.BOT.split("@")[0], FakeWhatsApp.BOT_LID.split("@")[0]]
+            data["admins"] = {"ids": sorted([MARTA.split("@")[0], *own]), "at": datetime.now(TZ).isoformat()}
+            data["participants"] = [{"ids": own, "admin": True}, {"ids": [MARTA.split("@")[0]], "admin": True}]
+            conn.execute("UPDATE groups SET data = ? WHERE chat = ?", (json.dumps(data), GROUP))
+
         newer = tmp_path / "newer"
         shutil.copytree(REPO / "anton", newer / "anton", ignore=shutil.ignore_patterns("__pycache__"))
         for file, old, new in (("soul/SKILL.md", "# Anton en un grupo", "# Anton en un grupo\n\nInstrucción recién publicada."),
@@ -880,6 +901,12 @@ def test_deploy(tmp_path):
             w.fail("el chat abierto sigue con las herramientas viejas")
         assert any("hola" in flatten(m["content"]) for m in asked["messages"] if m["role"] == "user"), \
             w.fail("el chat abierto perdió lo conversado")
+        now = flatten(asked["messages"][-1]["content"])
+        assert "Tú eres admin." in now and own[0] not in now, w.fail(f"los admins que guardó la versión anterior: {now}")
+        sent = sorted(tool["function"]["name"] for tool in asked["tools"])
+        shown = next(g for g in _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)[1]["groups"]
+                     if g["name"] == "Curso de prueba")
+        assert "group_admin" in sent and shown["model_tools"] == sent and shown["anton_is_admin"] is True, shown
 
 
 def test_threads(tmp_path):
