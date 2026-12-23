@@ -1181,7 +1181,7 @@ def test_finance(tmp_path):
             box.income(arrived, "FONDO DE PRUEBA UNO", 150, "aporte")
             for n, part in enumerate(parts):
                 box.sent(arrived + timedelta(hours=2, minutes=n), ("RIOS PAZ ELENA RUTH", "ELENA RUTH RIOS PAZ")[n], part, "pago")
-        box.sent(now - timedelta(days=9), "ELENA RUTH RIOS PAZ", 20, "pago")
+        box.sent(now - timedelta(days=9), "ELENA RUTH RIOS PAZ", 17, "pago")
         box.add(now - timedelta(days=8), "Aviso", "Movimiento registrado", "Transferencia", "Importe final 45.20 dolares",
                 "ZUTANO")
         fake = box.add(now - timedelta(days=7), "Aviso de consumo", "Establecimiento: ESTAFA", "Valor: USD 900.00",
@@ -1258,10 +1258,10 @@ def test_finance(tmp_path):
         sorted_as = {m["label"]: m["category"] for m in page["moves"]}
         assert sorted_as["Comercial Prueba"] == "Supermercado" and sorted_as["Mora Vera Luis Alberto"] == "Comida fuera", sorted_as
         assert [(u["name"], u["total"]) for u in page["unsorted"]] == [
-            ("Maria Soto", 21), ("Elena Rios", 20), ("Zx9 Ventas", 3.1)], page["unsorted"]
+            ("Maria Soto", 21), ("Elena Rios", 17), ("Zx9 Ventas", 3.1)], page["unsorted"]
         assert [(each["name"], each["to"], each["times"]) for each in page["passing"]] == [
             ("Fondo de Prueba Uno", "Elena Rios", 3)], page["passing"]
-        assert [m["amount"] for m in page["moves"] if m["name"] == "Elena Rios" and m["spend"]] == [20], "lo que pasa no es gasto"
+        assert [m["amount"] for m in page["moves"] if m["name"] == "Elena Rios" and m["spend"]] == [17], "lo que pasa no es gasto"
         label = page["passing"][0]["label"]
         page = _post(w, "mine", {"label": label, "mine": True}, cookie)[1]
         assert not page["passing"] and sum(m["spend"] for m in page["moves"] if m["name"] == "Elena Rios") == 5, page["passing"]
