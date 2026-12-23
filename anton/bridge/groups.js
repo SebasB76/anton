@@ -91,12 +91,12 @@ export function registerGroups(app, { getSock, messageQueue, maxQueue, sessionDi
   };
   const ownIds = (sock) => new Set([bareId(sock.user?.id), bareId(sock.user?.lid)].filter(Boolean));
 
-  const notices = [];
+  let notice = { chatId: '', at: 0 };
   const groupOf = (msg, bundle) => {
     const direct = [msg.key.remoteJid, bundle.contextInfo?.remoteJid].find((jid) => String(jid || '').endsWith('@g.us'));
     if (direct) return direct;
     const since = Date.now() - 15 * 60 * 1000;
-    return notices.filter((n) => n.at > since).pop()?.chatId || '';
+    return notice.at > since ? notice.chatId : '';
   };
 
   async function onBundle(sock, msg, bundle) {
@@ -142,7 +142,7 @@ export function registerGroups(app, { getSock, messageQueue, maxQueue, sessionDi
         const m = normalizeMessageContent(msg.message) || {};
         if (m.messageHistoryNotice) {
           const chatId = msg.key.remoteJid;
-          if (String(chatId).endsWith('@g.us')) notices.push({ chatId, at: Date.now() });
+          if (String(chatId).endsWith('@g.us')) notice = { chatId, at: Date.now() };
           console.log(`[anton] group history notice in ${chatId}: `
             + JSON.stringify(m.messageHistoryNotice.messageHistoryMetadata || {}));
         }

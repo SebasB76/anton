@@ -22,6 +22,7 @@ const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTVWXYZ';
 const code = Array.from(randomBytes(8), (b) => ALPHABET[b % 32]).join('');
 const { version } = await fetchLatestBaileysVersion();
 let shown = false;
+process.stdin.on('end', () => process.exit(1)).resume();
 
 async function start() {
   const { state, saveCreds } = await useMultiFileAuthState(session);

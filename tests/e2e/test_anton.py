@@ -313,7 +313,7 @@ def world(tmp_path: Path, linked: bool = True):
                     "ANTON_BRIDGE_SCRIPT": str(stand_in / "bridge.js"), "ANTON_ADMIN_KEY_SHA256": hashlib.sha256(ADMIN_KEY.encode()).hexdigest(),
                     "ANTON_ROUND_QUIET": "3", "ANTON_ROUND_EVERY": "1", "ANTON_PROVIDER": "fakellm",
                     "ANTON_MODEL": "fake", "ANTON_AGENT_POLL": "1", "ANTON_X_API": x.base, "ANTON_X_POLL": "1",
-                    "ANTON_X_DOWN": "3", "ANTON_QUOTA_EVERY": "1",
+                    "ANTON_X_DOWN": "3", "ANTON_QUOTA_EVERY": "1", "ANTON_WEB_TIMEOUT": "3",
                     "ANTON_BAILEYS_DIR": str(REPO / "tests" / "e2e" / "fake_baileys"),
                     "HERMES_STATE_DB_GUARD_BYPASS": "1", "HERMES_GATEWAY_PLATFORM_CONNECT_TIMEOUT": "90",
                     "GROQ_API_KEY": "e2e-groq", "ANTON_GROQ_API": groq.base, "WHISPER_PROVIDER": "auto",
@@ -811,6 +811,7 @@ def test_threads(tmp_path):
             fail(f"la pregunta del hilo llega al grupo: {asked}")
         time.sleep(3)
         assert len(wa.sent_to(GROUP, mark)) == 1, "la pregunta llega una sola vez"
+        assert len(t3.sessions) <= 1, fail(f"Anton cierra cada sesión que abre en T3 Code: {len(t3.sessions)} abiertas")
         say(GROUP, MARTA, "@anton dile al hilo que azul", "Marta", group=True)
         assert ("t3_thread_send", {"threadId": thread, "message": "Azul"}) in t3.calls, t3.calls
         mark = len(wa.sent)
@@ -1096,6 +1097,58 @@ def test_pairing(tmp_path):
         assert w.wa.wait_for(lambda b: yaml.safe_load(config.read_text())["whatsapp"]["enabled"] is True, 30), \
             w.fail("vincular enciende WhatsApp")
         assert json.loads((session / "creds.json").read_text())["me"]["id"].startswith("593970000077")
+
+
+def _threads(pid: int) -> list[str]:
+    try:
+        return [(task / "comm").read_text().strip() for task in Path(f"/proc/{pid}/task").iterdir()]
+    except OSError:
+        return []
+
+
+def _running(session: int) -> dict[int, str]:
+    found = {}
+    for folder in Path("/proc").glob("[0-9]*"):
+        with contextlib.suppress(OSError):
+            if os.getsid(int(folder.name)) == session and (command := (folder / "cmdline").read_bytes()):
+                found[int(folder.name)] = command.replace(b"\0", b" ").decode(errors="replace")
+    return found
+
+
+def _reload_plugins(home: Path) -> dict:
+    pointer = home / "gateway.sock.path"
+    with socket.socket(socket.AF_UNIX) as gateway:
+        gateway.settimeout(120)
+        gateway.connect(pointer.read_text().strip() if pointer.exists() else str(home / "gateway.sock"))
+        gateway.sendall(json.dumps({"verb": "reload-plugins", "id": 1, "protocol": 1,
+                                    "params": {"home": str(home)}}).encode() + b"\n")
+        return json.loads(gateway.makefile().readline())["result"]
+
+
+def test_nothing_piles_up(tmp_path):
+    with world(tmp_path, linked=False) as w:
+        gateway = next(pid for pid in _running(w.proc.pid) if "anton-loop" in _threads(pid))
+
+        def clocks() -> list[str]:
+            return sorted(name for name in _threads(gateway) if name in ("anton-loop", "anton-agents", "anton-x"))
+        assert clocks() == ["anton-agents", "anton-loop", "anton-x"]
+        assert w.wa.wait_for(lambda b: list(w.home.glob("gateway.sock*")), 60), w.fail("el gateway no abrió su control")
+        for _ in range(2):
+            assert "anton" in _reload_plugins(w.home)["plugins"], w.fail("el gateway no volvió a cargar el plugin")
+        assert w.wa.wait_for(lambda b: clocks() == ["anton-agents", "anton-loop", "anton-x"], 30), \
+            w.fail(f"volver a cargar el plugin deja un solo juego de relojes: {clocks()}")
+
+        silent, half = (socket.create_connection(("127.0.0.1", w.port), timeout=30) for _ in range(2))
+        with silent, half:
+            half.sendall(b"POST /g/api/save/aaaaaaaaaaaa HTTP/1.1\r\nHost: anton\r\nContent-Length: 100\r\n\r\n{")
+            assert silent.recv(1) == half.recv(1) == b"", "una conexión que no termina su pedido no retiene un hilo"
+
+        code = _http("POST", f"http://127.0.0.1:{w.port}/admin/pair", {"number": "593970000077"}, key=ADMIN_KEY)[1]
+        assert code["code"], w.fail(f"código para vincular: {code}")
+        pairing = next(pid for pid, command in _running(w.proc.pid).items() if "pair.mjs" in command)
+        os.kill(gateway, signal.SIGKILL)
+        assert w.wa.wait_for(lambda b: pairing not in _running(w.proc.pid), 30), \
+            "si el gateway muere, el proceso que espera el código no queda huérfano"
 
 
 def _post(w, name: str, body: dict, cookie: str = "") -> tuple[int, dict, str]:

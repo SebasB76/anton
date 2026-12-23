@@ -360,6 +360,17 @@ class _T3Handler(_Quiet):
         return self._answer(msg, {"content": [{"type": "text", "text": json.dumps(result)}]},
                             stream=name == "t3_thread_read")
 
+    def do_DELETE(self):
+        t3: FakeT3 = self.server.owner
+        if t3.down:
+            return self._json(530, {"error": "tunnel"})
+        if urlsplit(self.path).path != "/mcp" or self.headers.get("Authorization") != f"Bearer {FakeT3.TOKEN}":
+            return self._json(404, {"error": "not found"})
+        t3.sessions.discard(self.headers.get("Mcp-Session-Id"))
+        self.send_response(204)
+        self.end_headers()
+        return None
+
     def _tool(self, t3: FakeT3, name: str, args: dict) -> dict:
         if name == "t3_environment_read":
             return {"environmentId": f"env-{t3.label}", "label": t3.label}

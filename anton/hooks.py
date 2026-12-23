@@ -12,10 +12,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
+from weakref import WeakValueDictionary
 
 from . import finance, group, settings, store, voice
 from .store import aliases, bare
@@ -33,7 +33,7 @@ ADDED_WAIT = 8  # seconds: the group's metadata (subject, admins) settles on Wha
 _TASKS: set = set()
 _VOTES = asyncio.Lock()
 _EARS = ThreadPoolExecutor(max_workers=3, thread_name_prefix="anton-voice")
-_VOICE_ORDER: defaultdict = defaultdict(asyncio.Lock)
+_VOICE_ORDER: WeakValueDictionary = WeakValueDictionary()
 PENDING_AUDIO = "[audio todavía sin transcribir]"
 
 
@@ -178,7 +178,8 @@ async def _hear(path: str) -> voice.Heard:
 
 async def _listen(event, handle) -> None:
     chat = str(event.source.chat_id or "")
-    async with _VOICE_ORDER[chat]:
+    turn = _VOICE_ORDER.setdefault(chat, asyncio.Lock())
+    async with turn:
         try:
             await _write_audio(event, chat)
         except Exception:
