@@ -93,6 +93,7 @@ class FakeWhatsApp(_Server):
         self.members: dict[str, set[str]] = {}
         self.admins: dict[str, set[str]] = {}
         self.subjects: dict[str, str] = {}
+        self.refusal: dict | None = None
         self.served = 0  # how many times Hermes polled /messages
         self.lock = threading.Lock()
         self._ids = itertools.count(1)
@@ -113,9 +114,12 @@ class FakeWhatsApp(_Server):
         return message_id
 
     def say(self, chat: str, sender: str, text: str, *, name: str = "", group: bool = False,
-            quote: str | None = None) -> str:
-        """A message someone writes; with `quote`, a reply to a message of Anton's with that text."""
-        quoted = ({"hasQuotedMessage": True, "quotedMessageId": f"BOT{next(self._ids):06d}", "quotedText": quote,
+            quote: str | None = None, reply_to: tuple[str, str, str] | None = None) -> str:
+        """A message someone writes; with `quote`, a reply to a message of Anton's with that text; with `reply_to`, a
+        reply to the message (id, author, text)."""
+        quoted = ({"hasQuotedMessage": True, "quotedMessageId": reply_to[0], "quotedParticipant": reply_to[1],
+                   "quotedText": reply_to[2], "quotedRemoteJid": None} if reply_to else
+                  {"hasQuotedMessage": True, "quotedMessageId": f"BOT{next(self._ids):06d}", "quotedText": quote,
                    "quotedParticipant": self.BOT, "quotedRemoteJid": chat} if quote else {})
         return self._push(chat, sender, group, body=text, senderName=name or sender.split("@")[0],
                           chatName="Grupo" if group else name, **quoted)
@@ -209,7 +213,8 @@ class _WhatsAppHandler(_Quiet):
         with bridge.lock:
             message_id = f"OUT{len(bridge.sent) + 1:06d}"
             bridge.sent.append({"path": path, **payload, "messageId": message_id})
-        return self._json(200, {"success": True, "messageId": message_id})
+            refusal = bridge.refusal if path == "anton/moderate" else None
+        return self._json(200, {"success": False, **refusal} if refusal else {"success": True, "messageId": message_id})
 
 
 class ScriptedLLM(_Server):

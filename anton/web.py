@@ -9,8 +9,8 @@
 - /health for Docker.
 - /admin/* for the captain's agent, with the admin key as a Bearer token (ANTON_ADMIN_KEY_SHA256 holds its hash): pairing the WhatsApp number with a code
   typed on the phone, the number's WhatsApp name and photo (anton/avatar.jpg), the X accounts a group or the captain
-  has watched, the weekly limits of the captain's coding agents his laptops send, and Anton's state with the end of
-  its logs.
+  has watched, the weekly limits of the captain's coding agents his laptops send, what Anton was asked to do as a group
+  admin (/admin/actions), and Anton's state with the end of its logs.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from html import escape
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlsplit
 
-from . import agent, bridge, finance, group, quota, settings, store, voice, watch
+from . import agent, bridge, finance, group, moderation, quota, settings, store, voice, watch
 from .setup import write_config, write_env
 
 log = logging.getLogger("anton")
@@ -149,6 +149,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._agent_callback()
         if path == "/admin/status" and self._admin():
             return self._json(200, status())
+        if path == "/admin/actions" and self._admin():
+            return self._json(200, {"actions": moderation.audit()})
         return self._json(404, {"error": "no existe"})
 
     def _dino(self, board: str, played: dict | None = None) -> None:
