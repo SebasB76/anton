@@ -20,4 +20,4 @@ jobs:
       - run: >-
           docker run --rm --user "$(id -u)" -e HOME=/tmp/home --entrypoint bash -v "$PWD:/repo" -v "$(command -v uv):/usr/local/bin/uv:ro" -w /repo
           -e HERMES_BIN=/opt/hermes/.venv/bin/hermes "$(sed -n 's/^FROM //p' Dockerfile | head -1)"
-          -c "uv run pytest -q -rs"
+          -c "uv run pytest -rs"

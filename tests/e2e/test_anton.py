@@ -284,6 +284,7 @@ def _page(url: str) -> dict:
 def world(tmp_path: Path, linked: bool = True):
     hermes = find_hermes(tmp_path / "probe")
     if not hermes:
+        assert not os.environ.get("HERMES_BIN"), "el Hermes de HERMES_BIN no arranca"
         pytest.skip("Hermes no está instalado aquí")
     home = tmp_path / "home"
     hermes_home = home / ".hermes"

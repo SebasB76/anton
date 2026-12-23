@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -11,7 +12,7 @@ CASH, SAVED = "Efectivo", "Ahorro"
 SHAREABLE = ("Comida fuera", "Ocio", "Transporte", "Supermercado", "Café y snacks", "Suscripciones", "Casa")
 UNNAMED = ("Compra con tarjeta", "Débito", "Débito automático", "Pago", "Transferencia")
 UNSORTED = ("Otros", "Transferencias")
-MANY_SHOPS = ("Deuna",)
+MANY_PAYEES = re.compile(r"^deuna$|banco|cooperativa", re.I)
 LAST_DAY = 31
 ONE_OFF = 8
 
@@ -178,7 +179,8 @@ class Picture:
     def unsorted(self, since: datetime) -> list[list[Move]]:
         groups = defaultdict(list)
         for m in self.spends(since, self.now + DAY):
-            if m.category in UNSORTED and m.label not in (*UNNAMED, *MANY_SHOPS, *self.categories):
+            if m.category in UNSORTED and not MANY_PAYEES.search(m.label) \
+                    and m.label not in (*UNNAMED, *self.categories):
                 groups[m.label].append(m)
         return sorted(groups.values(), key=lambda g: -sum(self.cost(m) for m in g))
 
