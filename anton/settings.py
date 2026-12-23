@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -76,6 +77,26 @@ def agent_callback() -> str:
 
 def x_api(default: str) -> str:
     return (os.environ.get("ANTON_X_API") or default).rstrip("/")
+
+
+def groq_key() -> str:
+    return os.environ.get("GROQ_API_KEY", "").strip()
+
+
+def groq_api(default: str) -> str:
+    return (os.environ.get("ANTON_GROQ_API") or default).rstrip("/")
+
+
+def whisper_provider() -> str:
+    return os.environ.get("WHISPER_PROVIDER", "").strip().lower() or "auto"
+
+
+def whisper_model() -> str:
+    return os.environ.get("WHISPER_MODEL", "").strip() or "small"
+
+
+def whisper_python() -> str:
+    return os.environ.get("ANTON_WHISPER_PYTHON") or sys.executable
 
 
 def seconds(name: str, default: float) -> timedelta:

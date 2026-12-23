@@ -269,7 +269,6 @@ class World:
             config["providers"] = {"playground": {"api": f"{self.rec.base}/v1", "api_key": "playground",
                                                   "discover_models": False, "models": MODELS}}
             config["model"]["context_length"] = 64_000
-            config["stt"] = {"enabled": False}
             config_file.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
             self.start()
 

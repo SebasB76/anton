@@ -126,10 +126,17 @@ class FakeWhatsApp(_Server):
                           mime=mimetypes.guess_type(path.name)[0] or "application/octet-stream",
                           fileName=path.name.split("_", 2)[-1], nativeType="documentMessage", mediaUrls=[str(path)])
 
-    def voice(self, chat: str, sender: str, path: Path, *, name: str = "", group: bool = False) -> str:
+    def voice(self, chat: str, sender: str, path: Path, *, name: str = "", group: bool = False,
+              kind: str = "ptt") -> str:
         """A voice note as bridge.js reports it: already in Hermes' audio cache, with the bridge's placeholder body."""
-        return self._push(chat, sender, group, senderName=name, hasMedia=True, mediaType="ptt", mime="audio/wav",
-                          body="[ptt received]", nativeType="audioMessage", mediaUrls=[str(path)])
+        return self._push(chat, sender, group, senderName=name, hasMedia=True, mediaType=kind, mime="audio/ogg",
+                          body=f"[{kind} received]", nativeType="audioMessage", mediaUrls=[str(path)])
+
+    def about_voice(self, chat: str, sender: str, text: str, author: str, voice_id: str, path: Path, *,
+                    name: str = "") -> str:
+        return self._push(chat, sender, True, body=text, senderName=name, hasQuotedMessage=True,
+                          quotedMessageId=voice_id, quotedText="sent a voice message", quotedParticipant=author,
+                          quotedRemoteJid=chat, quotedMediaUrls=[str(path)], quotedMediaType="ptt")
 
     def event(self, chat: str, sender: str, kind: str, body: str) -> None:
         """What anton/bridge/groups.js puts on the queue: anton_added, anton_removed or anton_history."""
@@ -403,6 +410,26 @@ class _T3Handler(_Quiet):
 
 
 _T3_IDS = itertools.count(1)
+
+
+class FakeGroq(_Server):
+    def __init__(self):
+        super().__init__(_GroqHandler)
+        self.says = ""
+        self.down = False
+        self.uploads: list[dict] = []
+
+
+class _GroqHandler(_Quiet):
+    def do_POST(self):
+        groq: FakeGroq = self.server.owner
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        groq.uploads.append({"path": self.path, "key": self.headers["Authorization"], "body": body})
+        if groq.down:
+            return self._json(429, {"error": {"message": "Rate limit reached"}})
+        return self._json(200, {"text": groq.says, "language": "Spanish", "segments": [
+            {"text": f" {groq.says}", "no_speech_prob": 0.01, "avg_logprob": -0.2},
+            {"text": " Gracias por ver.", "no_speech_prob": 0.95, "avg_logprob": -1.4}]})
 
 
 class FakeX(_Server):

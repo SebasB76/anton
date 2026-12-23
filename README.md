@@ -24,6 +24,8 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   group. That request skips the model (`hooks.py`), so nothing said before in the chat can change the answer. Each player types a name once and their best score stays; «¿quién va ganando?» works in the chat.
 - **Hears everything, speaks little.** It answers whoever mentions it. Every hour it answers a question nobody
   answered, or stays silent.
+- **Listens to voice notes.** A voice note, a forwarded audio or an audio someone replies to reaches Anton as text:
+  «[audio transcrito, 0:12] …». See [Voice notes](#voice-notes).
 - **Across groups.** «@anton avísale al grupo del paseo…» passes a notice on. A private chat with Anton gathers
   everything from your groups.
 - **Watches X accounts.** «@anton avísame cuando @thsottiaux anuncie un reset de Codex» makes Anton read that
@@ -86,6 +88,38 @@ The reader knows the formats of Pichincha, Deuna, Produbanco, Diners and the usu
 or a transfer. For a new bank, copy the masked shape the page shows under «Avisos que no entendí», teach `anton/bank.py`
 and raise its `READER`: Anton then asks each script for the notices it could not read.
 
+## Voice notes
+
+Audio becomes text before the model sees the message, at no cost and with nothing to turn on:
+
+1. With `GROQ_API_KEY` set, Groq's `whisper-large-v3-turbo` transcribes it on the free tier.
+2. Without the key, or when Groq fails or is over its limit, `faster-whisper` transcribes it on the server's own CPU. The
+   Docker image ships it with the `small` model.
+
+| Variable | What |
+|---|---|
+| `GROQ_API_KEY` | optional: a free key from console.groq.com |
+| `WHISPER_PROVIDER` | `auto` (default: Groq, then local), `groq` or `local` (audio never leaves the server) |
+| `WHISPER_MODEL` | the local model, default `small`; `base` needs half the memory and writes worse. Any other than `small` downloads on first use |
+
+- The language is detected. A short audio the local model is unsure about counts as Spanish.
+- The model reads `[audio transcrito, 0:12, en inglés] …`, `[audio citado transcrito, 0:12] …` for the audio a message
+  replies to, or `[audio sin transcribir: <reason>]`. In a group, an audio that doesn't say «Anton» goes to the journal
+  and gets no answer.
+- An audio over 5 minutes is not transcribed. While one is transcribed the chat's other messages go on; the audios of one
+  chat keep their order.
+- The local model runs one audio at a time in its own low-priority process: 10 to 15 seconds for a voice note of up
+  to half a minute, with two cores, and up to 850 MB of memory that is freed when it ends.
+- Another service is one more function in `anton/voice.py`, listed in `PROVIDERS`.
+
+To try it: send Anton a voice note in private, then read `voice` in `GET /admin/status` (whether it has the key, and what
+transcribed the last audio, how long it took and why it failed, never its text). On a computer, with ffmpeg and
+faster-whisper:
+
+```bash
+uv run --with faster-whisper python -c "from anton import voice; print(voice.hear('note.ogg').written())"
+```
+
 ## How it is built
 
 Anton is one [Hermes Agent](https://github.com/NousResearch/hermes-agent) plugin (`anton/`, Python standard library
@@ -98,6 +132,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Roles, changes, polls, pages, turn context, rounds | `anton/group.py` |
 | Tools the model calls | `anton/tools.py` |
 | WhatsApp wiring: journal everything, votes, events, dispatch | `anton/hooks.py` |
+| Voice notes to text: Groq, or `faster-whisper` in its own process | `anton/voice.py`, `anton/local_whisper.py` |
 | Turns back into a conversation, rounds, reminders | `anton/loop.py` |
 | Pages (`/g/`), their saves, the dino game and its ranking, the T3 Code sign-in callback, `/health`, admin API (`/admin/*`) | `anton/web.py`, `anton/web/` |
 | Each person's T3 Code: OAuth link, MCP calls, threads watched until they finish | `anton/agent.py` |
@@ -131,6 +166,7 @@ Anton, with what was said intact.
    | `ANTON_ADMIN_KEY_SHA256` | the sha256 hex of a long random key you keep; `/admin/*` takes the key itself as a Bearer token |
    | `ANTON_PROVIDER`, `ANTON_MODEL` | the Hermes model provider and model, e.g. `deepseek` / `deepseek-flash` |
    | the provider's key | e.g. `DEEPSEEK_API_KEY` |
+   | `GROQ_API_KEY` | optional and free: better and faster [voice notes](#voice-notes) |
    | `ANTON_TZ` | optional, default `America/Guayaquil` |
 
 3. Pair the number: `POST /admin/pair {"number": "<Anton's number>"}` with the admin key returns an 8-character

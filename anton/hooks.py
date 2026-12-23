@@ -12,10 +12,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import finance, group, settings, store
+from . import finance, group, settings, store, voice
 from .store import aliases, bare
 
 log = logging.getLogger("anton")
@@ -30,7 +32,9 @@ ASKS_DINO = re.compile(r"(?:anton )?(?:pon|manda|pasa|abre)(?:me|nos)? (?:el )?(
 ADDED_WAIT = 8  # seconds: the group's metadata (subject, admins) settles on WhatsApp's side first
 _TASKS: set = set()
 _VOTES = asyncio.Lock()
-_HEARD: dict = {}
+_EARS = ThreadPoolExecutor(max_workers=3, thread_name_prefix="anton-voice")
+_VOICE_ORDER: defaultdict = defaultdict(asyncio.Lock)
+PENDING_AUDIO = "[audio todavía sin transcribir]"
 
 
 def wire(_native, adapter) -> None:
@@ -51,7 +55,8 @@ def wire(_native, adapter) -> None:
         try:
             with store.connect() as conn:
                 at = datetime.fromtimestamp(int(data.get("timestamp") or 0) or settings.now().timestamp(), timezone.utc)
-                store.add_message(conn, chat, at, f"[{placeholder[1]}]" if placeholder else
+                store.add_message(conn, chat, at, PENDING_AUDIO if kind in AUDIO else
+                                  f"[{placeholder[1]}]" if placeholder else
                                   store.named(conn, chat, body, store.own_ids()),
                                   sender=bare(data.get("senderId")), name=str(data.get("senderName") or ""),
                                   kind=kind or "text", key=str(data.get("messageId") or "") or None)
@@ -82,6 +87,8 @@ def wire(_native, adapter) -> None:
             _spawn(_vote(event))
         elif _asks_dino(event):
             _spawn(_dino(event, handle))
+        elif _has_audio(event):
+            _spawn(_listen(event, handle))
         else:
             enqueue(event)
 
@@ -90,6 +97,8 @@ def wire(_native, adapter) -> None:
             _spawn(_vote(event))
         elif _asks_dino(event):
             _spawn(_dino(event, handle))
+        elif _has_audio(event):
+            _spawn(_listen(event, handle))
         else:
             await handle(event)
 
@@ -150,14 +159,49 @@ async def _vote(event) -> None:
         log.exception("no pude contar un voto")
 
 
-async def _hear(path: str) -> str:
-    """Its transcript with Hermes' own speech-to-text, or '' when it could not."""
-    if path not in _HEARD:
-        from tools.transcription_tools import transcribe_audio
-        result = await asyncio.to_thread(transcribe_audio, path, None, "gateway")
-        _HEARD.clear()
-        _HEARD[path] = str(result.get("transcript") or "").strip() if result.get("success") else ""
-    return _HEARD[path]
+def _quoted_audio(event) -> list[str]:
+    raw = getattr(event, "raw_message", None) or {}
+    if raw.get("quotedMediaType") not in AUDIO:
+        return []
+    quoted = set(raw.get("quotedMediaUrls") or [])
+    return [path for path in event.media_urls or [] if path in quoted]
+
+
+def _has_audio(event) -> bool:
+    return event.message_type.value in ("voice", "audio") or bool(_quoted_audio(event))
+
+
+async def _hear(path: str) -> voice.Heard:
+    return await asyncio.get_running_loop().run_in_executor(_EARS, voice.hear, path)
+
+
+async def _listen(event, handle) -> None:
+    chat = str(event.source.chat_id or "")
+    async with _VOICE_ORDER[chat]:
+        try:
+            await _write_audio(event, chat)
+        except Exception:
+            log.exception("no pude escribir un audio")
+    await handle(event)
+
+
+async def _write_audio(event, chat: str) -> None:
+    quoted, said = _quoted_audio(event), str(event.text or "").strip()
+    media = [(path, mime) for path, mime in zip(event.media_urls or [], event.media_types or []) if path not in quoted]
+    own = event.message_type.value in ("voice", "audio")
+    if own:
+        said = (await _hear(media[0][0] if media else "")).written()
+        media = media[1:]
+    event.message_type = type(event.message_type).TEXT if own else event.message_type
+    event.media_urls, event.media_types = [path for path, _ in media], [mime for _, mime in media]
+    event.text = said
+    if own:
+        with store.connect() as conn:
+            store.write_heard(conn, chat, str(event.message_id or ""), said)
+    if quoted:
+        before = store.heard_before(chat, str(event.reply_to_message_id or ""))
+        event.text = f"{said}\n" + (before.replace("[audio transcrito", "[audio citado transcrito", 1) if before
+                                    else (await _hear(quoted[0])).written("audio citado"))
 
 
 def _skip(reason: str) -> dict:
@@ -214,17 +258,11 @@ async def _sort(event, source, gateway):
             return _skip("historial ilegible")
         _remember(gateway, source, chat)
         return {"action": "rewrite", "text": group.history_turn(result, who or "Alguien")}
-    if kind in AUDIO and event.media_urls:
-        heard = await _hear(str(event.media_urls[0]))
-        if heard:
-            with store.connect() as conn:
-                store.add_message(conn, chat, settings.now(), f"🎙️ {heard}", sender=bare(source.user_id), name=who,
-                                  kind="audio", key=f"{event.message_id}:heard")
+    if kind in AUDIO:
         quoted = bare((getattr(event, "raw_message", None) or {}).get("quotedParticipant"))
-        if not getattr(event, "reply_to_is_own_message", False) and not CALLS_ANTON.search(store.plain(heard)) \
+        if not getattr(event, "reply_to_is_own_message", False) and not CALLS_ANTON.search(store.plain(text)) \
                 and quoted not in store.own_ids() and not finance.on(chat):
             return _skip("audio que no llama a Anton")
-        text = f'"{heard}"' if heard else text
     _remember(gateway, source, chat)
     with store.connect() as conn:
         text = store.named(conn, chat, text, store.own_ids())

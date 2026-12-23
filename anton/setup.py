@@ -144,7 +144,7 @@ def main() -> int:
         "auxiliary": {"background_review": {"enabled": False}},
         "approvals": {"destructive_slash_confirm": False},
         "curator": {"enabled": False},
-        "stt": {"language": "es", "echo_transcripts": False},
+        "stt": {"enabled": False, "echo_transcripts": False},
         "onboarding": {"profile_build": "off"},
         "whatsapp": whatsapp,
         "plugins": {"enabled": ["anton"], "entries": {"anton": {"allow_gateway_injection": True}}},
