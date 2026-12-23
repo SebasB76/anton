@@ -127,7 +127,8 @@ def _reach(name: str, link: str, chat: str, ids: list[str], by: str) -> dict:
         return repo
     login = account()
     if not login:
-        raise GitHubError(f"{name} no existe o es privado, y todavía no tengo cuenta de GitHub: solo leo repos públicos.")
+        raise GitHubError(f"{name} no existe o es privado, y todavía no tengo cuenta de GitHub: solo leo repos "
+                          "públicos hasta que el capitán me conecte una.")
     with connect() as conn:
         if repo and _may_open(conn, repo, chat, ids):
             return repo
@@ -149,7 +150,7 @@ def _reach(name: str, link: str, chat: str, ids: list[str], by: str) -> dict:
 def about(chat: str) -> dict:
     login = account()
     if not login:
-        raise GitHubError("todavía no tengo cuenta de GitHub: solo leo repos públicos.")
+        raise GitHubError("todavía no tengo cuenta de GitHub: solo leo repos públicos hasta que el capitán me conecte una.")
     with connect() as conn:
         opened = [r["name"] for r in conn.execute("SELECT name FROM github_repos WHERE chat = ? ORDER BY name", (chat,))]
     return {"account": f"@{login}", "private_repos_in_this_chat": opened}
