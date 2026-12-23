@@ -1,17 +1,34 @@
-import { config } from "./config.js?v=10";
-import { dino } from "./dino.js?v=10";
-import { games } from "./games.js?v=10";
-import { older } from "./older.js?v=10";
-import { page } from "./page.js?v=10";
-import { rather } from "./rather.js?v=10";
-import { accent, keep, kept, message } from "./ui.js?v=10";
+import { config } from "./config.js?v=11";
+import { dino } from "./dino.js?v=11";
+import { games } from "./games.js?v=11";
+import { older } from "./older.js?v=11";
+import { page } from "./page.js?v=11";
+import { rather } from "./rather.js?v=11";
+import { accent, el, icon, keep, kept, message } from "./ui.js?v=11";
 
 const SCREENS = { config, dino, games, older, page, rather };
+const MENU = { k: "games", t: "Minijuegos" };
+
+function leaveGame() {
+  if (history.state?.game) return history.back();
+  history.replaceState({ game: MENU }, "", location.pathname);
+  location.reload();
+}
+
+function exit() {
+  const button = el("button", { type: "button", "aria-label": "Volver a los juegos", onclick: () => {
+    button.disabled = true;
+    leaveGame();
+  } }, icon("back"), "Juegos");
+  return el("nav", { class: "exit" }, button);
+}
 
 function open(data, game) {
   const shown = game ? { ...data, ...game } : data;
+  if (shown.games && shown.k !== MENU.k) document.body.prepend(exit());
   (SCREENS[shown.k] || page)(shown, (chosen) => {
     history.pushState({ game: chosen }, "", location.pathname);
+    scrollTo(0, 0);
     open(data, chosen);
   });
 }

@@ -1,7 +1,7 @@
-import { PHASES, STAND } from "./dino-scene.js?v=10";
-import { call, world } from "./game.js?v=10";
-import { lettering, lettersReady, pixelEmoji, sprite, strip } from "./pixels.js?v=10";
-import { el, show } from "./ui.js?v=10";
+import { PHASES, STAND } from "./dino-scene.js?v=11";
+import { call, world } from "./game.js?v=11";
+import { lettering, lettersReady, pixelEmoji, sprite, strip } from "./pixels.js?v=11";
+import { el, show } from "./ui.js?v=11";
 
 const [DUSK, NIGHT, DAWN] = PHASES, STAGE = 190;
 const accent = () => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();

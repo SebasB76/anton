@@ -1,5 +1,5 @@
-import { DARK, SCALE, backdrop, mix, surround } from "./dino-scene.js?v=10";
-import { el } from "./ui.js?v=10";
+import { DARK, SCALE, backdrop, mix, surround } from "./dino-scene.js?v=11";
+import { el } from "./ui.js?v=11";
 
 const FACE = "800 16px 'Google Sans Flex'", CELL = 2, SAMPLE = 6, SOLID = 110, TONES = 20;
 const CREAM = "#ffe9cf";

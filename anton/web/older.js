@@ -1,7 +1,7 @@
-import { PHASES, blend } from "./dino-scene.js?v=10";
-import { scoreboard, speaker, world } from "./game.js?v=10";
-import { lettering, lettersReady, livingScene, pixelEmoji } from "./pixels.js?v=10";
-import { count, el, message, show } from "./ui.js?v=10";
+import { PHASES, blend } from "./dino-scene.js?v=11";
+import { scoreboard, speaker, world } from "./game.js?v=11";
+import { lettering, lettersReady, livingScene, pixelEmoji } from "./pixels.js?v=11";
+import { count, el, message, show } from "./ui.js?v=11";
 
 const LEVELS = [
   { from: 0, near: 0.4, far: 1.5, seconds: 10 },

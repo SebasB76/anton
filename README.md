@@ -25,7 +25,8 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   reload keeps the page.
 - **Games.** «@anton pon los minijuegos» sends a button that opens a menu inside WhatsApp; each game also has its own words.
   Those requests skip the model (`games.py`), so nothing said before in the chat can change the answer. Each player types
-  a name once, for every game.
+  a name once, for every game. «Juegos», the bar on top of every game, goes back to the menu, also from a game opened by
+  its own button.
   - «pon el dino»: a dinosaur runner with one ranking per group.
   - «pon qué fue primero»: two signs, touch the older thing before the sun sets; one mistake ends the run, and pairs
     get closer in time. One ranking per group; «¿quién va ganando?» works in the chat for both.

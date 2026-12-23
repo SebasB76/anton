@@ -861,6 +861,8 @@ def test_games(tmp_path):
         assert [(g["k"], g.get("deck"), g["board"]) for g in menu["games"]] == [
             ("dino", None, dino["board"]), ("older", None, older["board"]), ("rather", "normal", rather["board"])], \
             f"el menú lleva los juegos de este grupo y no la versión lámpara: {menu}"
+        for game in (dino, older, rather, spicy):
+            assert game["games"] == menu["games"], f"desde cada juego se vuelve al menú: {game}"
 
         other_ask = text_of(say(GROUP, LEO, "@anton pon el dino en el arcade", "Leo", group=True))
         assert other_ask == "Eso va al arcade.", fail(f"otro encargo sobre el dino sí lo piensa el modelo: {other_ask}")

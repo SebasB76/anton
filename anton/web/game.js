@@ -1,5 +1,5 @@
-import { surround } from "./dino-scene.js?v=10";
-import { el, icon } from "./ui.js?v=10";
+import { surround } from "./dino-scene.js?v=11";
+import { el, icon } from "./ui.js?v=11";
 
 const REFRESH = 10000, CLIMB = 420, MEDALS = ["🥇", "🥈", "🥉"];
 
@@ -21,7 +21,7 @@ export const playerName = () => remembered("name") || remembered("dino-name");
 
 export async function call(path, body) {
   const res = await fetch(`api/${path}`, body
-    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+    ? { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
   if (!res.ok) throw new Error(res.status);
   return res.json();
 }
