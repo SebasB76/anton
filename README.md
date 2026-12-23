@@ -28,6 +28,9 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   «[audio transcrito, 0:12] …». See [Voice notes](#voice-notes).
 - **Across groups.** «@anton avísale al grupo del paseo…» passes a notice on. A private chat with Anton gathers
   everything from your groups.
+- **Reads GitHub.** «@anton revisa https://github.com/…/pull/12» makes Anton read the PR's description, comments, diff and
+  whole files with its own account. It also reads repos, files, issues and commits, and never writes. For a private repo
+  it says which account to invite, accepts the invitation and answers without being asked again. See [GitHub](#github).
 - **Watches X accounts.** «@anton avísame cuando @thsottiaux anuncie un reset de Codex» makes Anton read that
   account's posts every minute (FxTwitter's public API, or vxTwitter's when FxTwitter is down: free, no X login) and
   post in that chat only the ones about what was asked, with the time moved to local time.
@@ -134,6 +137,23 @@ faster-whisper:
 uv run --with faster-whisper python -c "from anton import voice; print(voice.hear('note.ogg').written())"
 ```
 
+## GitHub
+
+1. Create a GitHub account for Anton. In it, make a classic token (Settings → Developer settings → Personal access tokens →
+   Tokens (classic)) with the `repo` scope. A fine-grained token does not work: it cannot reach repos of other people that
+   invite the account.
+2. Set it as `ANTON_GITHUB_TOKEN` and redeploy. `GET /admin/status` shows the account under `github`.
+3. People invite that account to their repo (Settings → Collaborators), before or after asking Anton for it.
+
+Without the token, Anton reads public repos only.
+
+- One account serves every group, so each private repo is open only in the chats that may read it. The chat whose request
+  makes Anton accept the invitation gets it; when several asked, the last one. From there it opens in another chat only
+  when someone from a group that has it, or the captain, asks for it there.
+- Anton accepts only invitations to a repo someone asked for.
+- An invitation accepted by hand on github.com opens the repo in no chat: the captain asks for it once where it belongs.
+- `anton/github.py` only sends reads, plus the call that accepts an invitation. The `repo` scope itself allows writing.
+
 ## How it is built
 
 Anton is one [Hermes Agent](https://github.com/NousResearch/hermes-agent) plugin (`anton/`, Python standard library
@@ -150,6 +170,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Turns back into a conversation, rounds, reminders | `anton/loop.py` |
 | Pages (`/g/`), their saves, the dino game and its ranking, the T3 Code sign-in callback, `/health`, admin API (`/admin/*`) | `anton/web.py`, `anton/web/` |
 | Each person's T3 Code: OAuth link, MCP calls, threads watched until they finish | `anton/agent.py` |
+| GitHub with Anton's own account: repos, files, PRs, issues, commits; invitations, and which chat may read each private repo | `anton/github.py` |
 | X accounts a chat watches: their new posts (FxTwitter, else vxTwitter) come back as a turn | `anton/watch.py` |
 | Page screens: router (`app.js`), shared pieces (`ui.js`), built pages (`page.js`, `quiz.js`), roles (`config.js`), game (`dino.js`, `dino-scene.js`), Anton's face (`anton*.svg`) | `anton/web/` |
 | Bank notices to movements: amount, shop, date, category | `anton/bank.py` |
@@ -180,6 +201,7 @@ Anton, with what was said intact.
    | `ANTON_ADMIN_KEY_SHA256` | the sha256 hex of a long random key you keep; `/admin/*` takes the key itself as a Bearer token |
    | `ANTON_PROVIDER`, `ANTON_MODEL` | the Hermes model provider and model, e.g. `deepseek` / `deepseek-flash` |
    | the provider's key | e.g. `DEEPSEEK_API_KEY` |
+   | `ANTON_GITHUB_TOKEN` | optional: the token of Anton's own [GitHub](#github) account |
    | `GROQ_API_KEY` | optional and free: better and faster [voice notes](#voice-notes) |
    | `ANTON_TZ` | optional, default `America/Guayaquil` |
 

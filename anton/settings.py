@@ -79,6 +79,14 @@ def x_api(default: str) -> str:
     return (os.environ.get("ANTON_X_API") or default).rstrip("/")
 
 
+def github_token() -> str:
+    return os.environ.get("ANTON_GITHUB_TOKEN", "").strip()
+
+
+def github_api(default: str) -> str:
+    return (os.environ.get("ANTON_GITHUB_API") or default).rstrip("/")
+
+
 def groq_key() -> str:
     return os.environ.get("GROQ_API_KEY", "").strip()
 

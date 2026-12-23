@@ -9,6 +9,7 @@ import re
 from datetime import datetime, timedelta
 
 from . import agent, bridge, settings, watch
+from .github import read
 from .finance import CATEGORIES, answer
 from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, clean_sections, config_page,
                     describe, line, mine, open_box, page_url, send_dino, send_poll)
@@ -325,6 +326,10 @@ def x_watch(args: dict, t: Turn) -> dict:
                                "empiezo a vigilar apenas responda. Dilo en una línea."}
 
 
+def github(args: dict, t: Turn) -> dict:
+    return read(str(args.get("link") or ""), str(args.get("path") or ""), int(args.get("page") or 1), t.chat, t.ids, t.name)
+
+
 def finance(args: dict, t: Turn) -> dict:
     return answer(t.group(), args, t.ids, t.name, t.now)
 
@@ -395,6 +400,13 @@ TOOLS = [
      "de Codex»). action list muestra lo que vigilas aquí; remove con «watch_id» deja de vigilar.",
      {"action": {"type": "string", "enum": ["add", "list", "remove"]}, "account": TEXT, "about": TEXT,
       "watch_id": {"type": "integer"}}, []),
+    (github, "Lee GitHub con tu propia cuenta, también los repos privados donde te invitaron. Solo lee: no comenta ni "
+     "cambia nada. «link»: el enlace de un repo (o dueño/repo: descripción, PRs e issues abiertos y la lista de archivos), "
+     "de un archivo o carpeta, de un PR (descripción, comentarios y diff), de un issue o de un commit. «path»: un "
+     "archivo o carpeta del repo, en la versión del enlace; con el enlace de un PR lees el archivo entero como queda en "
+     "ese PR. Lo largo viene en páginas: pide la siguiente con «page». Si no puedes entrar, guarda el pedido, te dice a "
+     "qué cuenta invitar y lo retoma aquí cuando te inviten.",
+     {"link": TEXT, "path": TEXT, "page": {"type": "integer"}}, ["link"]),
     (finance, "Las finanzas de una persona, en un grupo donde solo están ella y tú. Las lees de los avisos de su banco: no "
      "anotas gastos. action start: empezar aquí («lleva mis finanzas»); status: cómo va, si llega a fin de mes; spent: "
      "cuánto gastó en «period» y, si lo pide, en «what» (una categoría, un comercio o una persona a la que le pasa plata); "
