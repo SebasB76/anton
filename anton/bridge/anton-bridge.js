@@ -5,17 +5,25 @@
 import { readFileSync, writeFileSync } from 'fs';
 
 const ANCHOR = '\n// Health check\n';
-const source = readFileSync(new URL('./bridge.js', import.meta.url), 'utf8');
+const ONE_VOTE_PER_OPTION = 'const dedupeId = `poll:${pollId}:${senderId}:';
+const ONE_VOTE_PER_PERSON_AND_OPTION = 'const dedupeId = `poll:${pollId}:'
+  + '${(aggregation || []).flatMap((option) => option.voters || [])[0] || senderId}:';
+let source = readFileSync(new URL('./bridge.js', import.meta.url), 'utf8');
+if (source.includes(ONE_VOTE_PER_OPTION)) source = source.replace(ONE_VOTE_PER_OPTION, () => ONE_VOTE_PER_PERSON_AND_OPTION);
+else console.warn('[anton] bridge.js counts votes another way: check that two people can pick the same option');
 const firstImport = source.indexOf('\nimport ');
 
 if (source.includes(ANCHOR) && firstImport !== -1) {
   const register = 'registerUrlButton(app, { getSock: () => sock, isConnected: () => !!sock && connectionState === '
     + "'connected', enqueueSend, trackSentMessageId, messageStore, timeoutMs: SEND_TIMEOUT_MS });\n"
     + 'registerGroups(app, { getSock: () => sock, messageQueue, maxQueue: MAX_QUEUE_SIZE, sessionDir: SESSION_DIR });\n'
-    + 'registerProfile(app, { getSock: () => sock });\n';
+    + 'registerProfile(app, { getSock: () => sock });\n'
+    + 'registerModeration(app, { getSock: () => sock, isConnected: () => !!sock && connectionState === '
+    + "'connected', enqueueSend, messageStore });\n";
   const patched = `${source.slice(0, firstImport)}\nimport { registerUrlButton } from './url_button.js';`
     + `\nimport { registerGroups } from './groups.js';`
     + `\nimport { registerProfile } from './profile.js';`
+    + `\nimport { registerModeration } from './moderation.js';`
     + source.slice(firstImport).replace(ANCHOR, `\n${register}${ANCHOR}`);
   const generated = new URL('./bridge.anton.generated.js', import.meta.url);
   writeFileSync(generated, patched);

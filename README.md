@@ -14,6 +14,9 @@ reads the group's history instead of interviewing anyone, and it's configured fr
 - **Asks first.** By default Anton proposes and waits for a yes. «@anton modo yolo» lets it act and report after.
 - **Admins decide.** Anyone can propose a change. It becomes a poll where only an admin's vote counts: WhatsApp's
   group admins plus whoever added Anton.
+- **Does an admin's work, after a yes.** Once a group makes Anton an admin, «@anton borra este mensaje» (as a reply to
+  it) deletes it for everyone. It also removes, adds, promotes and demotes people, and changes the group's name or
+  description. Each one waits for a confirmation. See [Group admin actions](#group-admin-actions).
 - **Goals, not just tasks.** Anton plans the steps toward a goal and reports on them, using scheduled jobs.
 - **Sensitive things go privately.** A grade or a debt goes to that person's chat, and the group only reads that it
   was sent.
@@ -102,6 +105,26 @@ The reader knows the formats of Pichincha, Deuna, Produbanco, Diners and the usu
 or a transfer. For a new bank, copy the masked shape the page shows under «Avisos que no entendí», teach `anton/bank.py`
 and raise its `READER`: Anton then asks each script for the notices it could not read.
 
+## Group admin actions
+
+To turn it on in a group, a WhatsApp admin makes Anton one: group info → Anton → «Designar como admin. del grupo». There is
+no variable to set. Without that, Anton answers how to do it. It can delete its own messages in any group.
+
+1. Someone asks. The model can only fill in the request (`group_admin`): it never runs it.
+2. Anton posts a WhatsApp poll with exactly what will happen: whose message, when, its text, and the group. Example:
+   «Marta, ¿confirmas? Voy a borrar para todos el mensaje de Leo (…0003) del 23/12 a las 12:08: «compren mi rifa» en
+   «Curso de prueba». Caduca en 10 min.»
+3. `anton/moderation.py` counts the vote. When an admin asked, only their own «Sí» counts. When anyone else asked, it takes
+   an admin's. The person who asked or any admin can cancel. Replying «sí» or «no» to the poll counts like a vote.
+4. Anton reads the group's admins from WhatsApp again, does it once, and says what it did, who asked and who confirmed.
+   After 10 minutes with no yes, nothing happens. Yolo mode does not skip any of this.
+
+- WhatsApp only deletes for everyone during two days, and Anton can only delete messages sent since it joined.
+- Deleting a message also deletes the poll that quotes it and its text in the group's journal.
+- Every request, vote, refusal and result stays in the tables `admin_actions` and `admin_log`, with the text the poll
+  showed. `GET /admin/actions` returns the last 100 with the admin key.
+- A new action is one entry in `moderation._plan` and one in `anton/bridge/moderation.js`.
+
 ## Voice notes
 
 Audio becomes text before the model sees the message, at no cost and with nothing to turn on:
@@ -144,6 +167,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Plugin entry: tools, hooks, web server, clock | `anton/__init__.py` |
 | Database: groups, journal with full-text search, polls, turns, reminders, page mailboxes | `anton/store.py` |
 | Roles, changes, polls, pages, turn context, rounds | `anton/group.py` |
+| Group admin actions: the poll, who may confirm, expiry, audit log | `anton/moderation.py` |
 | Tools the model calls | `anton/tools.py` |
 | WhatsApp wiring: journal everything, votes, events, dispatch | `anton/hooks.py` |
 | Voice notes to text: Groq, or `faster-whisper` in its own process | `anton/voice.py`, `anton/local_whisper.py` |
@@ -156,7 +180,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Movements to a picture: payday, monthly payments, cash, split purchases, forecast | `anton/money.py` |
 | Finance groups: mail intake, messages, page data, links, isolation | `anton/finance.py` |
 | The captain's agent limits: what his laptops send, and the notice before each weekly reset | `anton/quota.py` |
-| Bridge patch: url buttons, group events, shared history, group metadata, pairing | `anton/bridge/` |
+| Bridge patch: url buttons, group events, shared history, group metadata, admin actions, pairing | `anton/bridge/` |
 | Personality and skill (Spanish, what users read) | `anton/soul/` |
 | Words Anton uses for each thing, and the design skills agents follow here | `ux-writing.json`, `.agents/skills/` |
 | Hermes home setup, on every boot | `anton/setup.py`, `deploy/` |
@@ -211,6 +235,8 @@ Anton, with what was said intact.
 7. The captain's agent limits: his laptops `POST /admin/usage {"limits": [{"agent": "Claude", "name": "Weekly",
    "used": 0.23, "resets_at": "<ISO 8601>", "read_at": "<ISO 8601>"}]}` with the admin key (`used` from 0 to 1). The
    newest reading of each limit wins; `GET /admin/status` shows them under `quotas`.
+
+8. What Anton was asked to do as a group admin: `GET /admin/actions` with the admin key.
 
 ### On a volume another bot used
 
