@@ -111,7 +111,11 @@ and raise its `READER`: Anton then asks each script for the notices it could not
 ## Group admin actions
 
 To turn it on in a group, a WhatsApp admin makes Anton one: group info → Anton → «Designar como admin. del grupo». There is
-no variable to set. Without that, Anton answers how to do it. It can delete its own messages in any group.
+no variable to set, and Anton knows at once: WhatsApp's notice of a new admin makes it read the admins again. Without that,
+Anton answers how to do it. It can delete its own messages in any group.
+
+If it says it cannot, look at the group in `GET /admin/status`: `anton_is_admin` is what Anton read from WhatsApp, and
+`model_tools` the tools the model got in that chat's last conversation (`group_admin` has to be there).
 
 1. Someone asks. The model can only fill in the request (`group_admin`): it never runs it.
 2. Anton posts a WhatsApp poll with exactly what will happen: whose message, when, its text, and the group. Example:

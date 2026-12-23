@@ -338,15 +338,16 @@ def admins(conn: sqlite3.Connection, chat: str, now: datetime) -> set[str]:
     """Every id (number and LID) of the group's WhatsApp admins and of whoever added Anton; cached a few minutes."""
     data = load(conn, chat)
     cached = data.get("admins") or {}
-    if (parse(cached.get("at")) or datetime.min.replace(tzinfo=timezone.utc)) < now - ADMINS_FRESH:
+    if "anton" not in cached or parse(cached["at"]) < now - ADMINS_FRESH:
         meta = bridge.group(chat)
         if meta.get("participants"):
-            people, me = meta["participants"], own_ids()
+            people, me, anton = meta["participants"], set(aliases(own_ids())), {}
             for p in people:
                 if me & {bare(i) for i in (p.get("id"), p.get("phone"), p.get("lid"))}:
-                    data["anton_admin"], p["admin"] = bool(p.get("admin")), False
+                    anton, p["admin"] = {"anton": bool(p.get("admin"))}, False
             data["admins"] = {"ids": sorted({bare(i) for p in people if p.get("admin")
-                                             for i in (p.get("id"), p.get("phone"), p.get("lid")) if i}), "at": iso(now)}
+                                             for i in (p.get("id"), p.get("phone"), p.get("lid")) if i}), "at": iso(now),
+                              **anton}
             data["participants"] = [{"ids": sorted({bare(i) for i in (p.get("id"), p.get("phone"), p.get("lid")) if i}),
                                      "admin": bool(p.get("admin"))} for p in people]
             if meta.get("subject"):
@@ -354,6 +355,13 @@ def admins(conn: sqlite3.Connection, chat: str, now: datetime) -> set[str]:
             save(conn, chat, data)
             cached = data["admins"]
     return set(cached.get("ids") or []) | set(data.get("added_by") or [])
+
+
+def expire_admins(conn: sqlite3.Connection, chat: str) -> None:
+    data = load(conn, chat)
+    if data.get("admins"):
+        data["admins"]["at"] = iso(datetime.fromtimestamp(0, timezone.utc))
+        save(conn, chat, data)
 
 
 def is_admin(conn: sqlite3.Connection, chat: str, ids, now: datetime) -> bool:

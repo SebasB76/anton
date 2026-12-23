@@ -23,8 +23,10 @@ import mimetypes
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import threading
+from contextlib import closing
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html import escape
@@ -327,13 +329,30 @@ def _whatsapp_enabled(on: bool) -> None:
     write_env(settings.home() / ".env", {}, drop=("WHATSAPP_ENABLED",))
 
 
+def model_tools() -> dict[str, list[str]]:
+    state = settings.home() / "state.db"
+    if not state.exists():
+        return {}
+    try:
+        with closing(sqlite3.connect(f"file:{state}?mode=ro", uri=True, timeout=5)) as db:
+            rows = db.execute("SELECT s.chat_id, COALESCE(p.prompt, s.tool_names) FROM sessions s LEFT JOIN system_prompts p "
+                              "ON p.hash = s.tool_names WHERE s.source = 'whatsapp' AND s.tool_names IS NOT NULL "
+                              "ORDER BY COALESCE(s.last_activity_at, s.started_at)").fetchall()
+        return {chat: sorted(tool["function"]["name"] for tool in json.loads(pin)["tools"]) for chat, pin in rows}
+    except (sqlite3.Error, ValueError, KeyError, TypeError) as exc:
+        log.warning("no supe qué herramientas ve el modelo: %s", exc)
+        return {}
+
+
 def status() -> dict:
+    tools = model_tools()
     with store.connect() as conn:
         groups = []
         for row in conn.execute("SELECT chat, data FROM groups"):
             data = json.loads(row["data"])
             count = conn.execute("SELECT COUNT(*) n FROM messages WHERE chat = ?", (row["chat"],)).fetchone()["n"]
             groups.append({"name": data.get("name"), "messages": count, "mode": data.get("mode"),
+                           "anton_is_admin": (data.get("admins") or {}).get("anton"), "model_tools": tools.get(row["chat"]),
                            "roles": [f"{r['title']} ({r['state']})" for r in data.get("roles") or []],
                            "history": data.get("history"), "left": bool(data.get("left_at")),
                            "finance": finance.status(conn, row["chat"])})

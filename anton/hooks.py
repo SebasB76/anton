@@ -48,6 +48,10 @@ def wire(_native, adapter) -> None:
         kind = str(data.get("mediaType") or "")
         if not data.get("isGroup"):
             return should(data)
+        if kind == "anton_admins":
+            with store.connect() as conn:
+                store.expire_admins(conn, chat)
+            return False
         if kind in EVENTS or kind == "poll_update":
             return True
         body = str(data.get("body") or "").strip()
