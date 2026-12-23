@@ -754,7 +754,7 @@ def _connect(body: dict, now: datetime) -> tuple[dict, None]:
         chat, data = row["chat"], _data(conn, row["chat"])
         read = conn.execute("SELECT COUNT(*) n, SUM(result = 'move') m FROM finance_mails WHERE chat = ?", (chat,)).fetchone()
         since = parse(row["expires"]) - TICKET_TTL
-        arrived = (parse(data.get("mail_at")) or since - DAY) > since
+        arrived = (parse(data.get("mail_at")) or since - DAY) >= since
         out = {"arrived": arrived, "synced": arrived and bool(data.get("synced")), "read": read["n"], "moves": read["m"] or 0}
         if body.get("key"):
             out["key"] = _new_key(conn, chat, "mail", now, MAIL_KEY_TTL)
