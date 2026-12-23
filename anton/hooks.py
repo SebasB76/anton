@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from weakref import WeakValueDictionary
 
-from . import finance, group, moderation, settings, store, voice
+from . import finance, games, group, moderation, settings, store, voice
 from .store import aliases, bare
 
 log = logging.getLogger("anton")
@@ -28,7 +28,6 @@ AUDIO = ("ptt", "audio")
 PLACEHOLDER = re.compile(r"^\[(\w+) received\]$")
 CALLS_ANTON = re.compile(r"\banton\b")
 EXPORTED = re.compile(r"(?i)^(?:whatsapp chat (?:-|with) |chat de whatsapp con )(.+?)\.(?:zip|txt)$")
-ASKS_DINO = re.compile(r"(?:anton )?(?:pon|manda|pasa|abre)(?:me|nos)? (?:el )?(?:juego del )?dino(?: porfa| por favor)?")
 ADDED_WAIT = 8  # seconds: the group's metadata (subject, admins) settles on WhatsApp's side first
 _TASKS: set = set()
 _VOTES = asyncio.Lock()
@@ -94,8 +93,8 @@ def wire(_native, adapter) -> None:
             _spawn(_vote(event))
         elif _answers_moderation(event):
             _spawn(_moderate(event))
-        elif _asks_dino(event):
-            _spawn(_dino(event, handle))
+        elif _asks_game(event):
+            _spawn(_game(event, handle))
         elif _has_audio(event):
             _spawn(_listen(event, handle))
         else:
@@ -106,8 +105,8 @@ def wire(_native, adapter) -> None:
             _spawn(_vote(event))
         elif _answers_moderation(event):
             _spawn(_moderate(event))
-        elif _asks_dino(event):
-            _spawn(_dino(event, handle))
+        elif _asks_game(event):
+            _spawn(_game(event, handle))
         elif _has_audio(event):
             _spawn(_listen(event, handle))
         else:
@@ -145,16 +144,16 @@ async def _moderate(event) -> None:
         log.exception("no pude contar una confirmación")
 
 
-def _asks_dino(event) -> bool:
-    return (str(event.source.chat_id or "").endswith("@g.us") and bool(settings.public_url())
-            and bool(ASKS_DINO.fullmatch(store.plain(event.text))))
+def _asks_game(event) -> str:
+    in_group = str(event.source.chat_id or "").endswith("@g.us") and bool(settings.public_url())
+    return games.asked(event.text) if in_group else ""
 
 
-async def _dino(event, handle) -> None:
+async def _game(event, handle) -> None:
     try:
-        await asyncio.to_thread(group.send_dino, str(event.source.chat_id), settings.now())
+        await asyncio.to_thread(group.send_game, str(event.source.chat_id), games.asked(event.text), settings.now())
     except Exception:
-        log.exception("no pude mandar el dino")
+        log.exception("no pude mandar un juego")
         await handle(event)
 
 

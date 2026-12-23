@@ -23,8 +23,15 @@ reads the group's history instead of interviewing anyone, and it's configured fr
 - **Pages** inside WhatsApp in the group's color: calendars that put today first and fold what already happened,
   quizzes with one question at a time and a retry of the missed ones, checklists, tables, who is who. Links work and a
   reload keeps the page.
-- **A game.** «@anton pon el dino» sends a button that opens a dinosaur runner inside WhatsApp, with one ranking per
-  group. That request skips the model (`hooks.py`), so nothing said before in the chat can change the answer. Each player types a name once and their best score stays; «¿quién va ganando?» works in the chat.
+- **Games.** «@anton pon los minijuegos» sends a button that opens a menu inside WhatsApp; each game also has its own words.
+  Those requests skip the model (`games.py`), so nothing said before in the chat can change the answer. Each player types
+  a name once, for every game.
+  - «pon el dino»: a dinosaur runner with one ranking per group.
+  - «pon qué fue primero»: two signs, touch the older thing before the sun sets; one mistake ends the run, and pairs
+    get closer in time. One ranking per group; «¿quién va ganando?» works in the chat for both.
+  - «pon qué prefieres»: two options, and after choosing, what each person in the group chose and who agrees with you most.
+  - «pon qué prefieres lámpara»: the same with crude questions. It is not in the menu and Anton never offers it. Nobody's
+    choice is shown or stored with a name; percentages appear from three votes on.
 - **Hears everything, speaks little.** It answers whoever mentions it. Every hour it answers a question nobody
   answered, or stays silent.
 - **Listens to voice notes.** A voice note, a forwarded audio or an audio someone replies to reaches Anton as text:
@@ -191,16 +198,17 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Plugin entry: tools, hooks, web server, clock | `anton/__init__.py` |
 | Database: groups, journal with full-text search, polls, turns, reminders, page mailboxes | `anton/store.py` |
 | Roles, changes, polls, pages, turn context, rounds | `anton/group.py` |
+| Games: which exist, the words that ask for each, boards, scores, picks | `anton/games.py` |
 | Group admin actions: the poll, who may confirm, expiry, audit log | `anton/moderation.py` |
 | Tools the model calls | `anton/tools.py` |
 | WhatsApp wiring: journal everything, votes, events, dispatch | `anton/hooks.py` |
 | Voice notes to text: Groq, or `faster-whisper` in its own process | `anton/voice.py`, `anton/local_whisper.py` |
 | Turns back into a conversation, rounds, reminders | `anton/loop.py` |
-| Pages (`/g/`), their saves, the dino game and its ranking, the T3 Code sign-in callback, `/health`, admin API (`/admin/*`) | `anton/web.py`, `anton/web/` |
+| Pages (`/g/`), their saves, the games' scores and picks, the T3 Code sign-in callback, `/health`, admin API (`/admin/*`) | `anton/web.py`, `anton/web/` |
 | Each person's T3 Code: OAuth link, MCP calls, threads watched until they finish | `anton/agent.py` |
 | GitHub with Anton's own account: repos, files, PRs, issues, commits; invitations, and which chat may read each private repo | `anton/github.py` |
 | X accounts a chat watches: their new posts (FxTwitter, else vxTwitter) come back as a turn | `anton/watch.py` |
-| Page screens: router (`app.js`), shared pieces (`ui.js`), built pages (`page.js`, `quiz.js`), roles (`config.js`), game (`dino.js`, `dino-scene.js`), Anton's face (`anton*.svg`) | `anton/web/` |
+| Page screens: router (`app.js`), shared pieces (`ui.js`), built pages (`page.js`, `quiz.js`), roles (`config.js`), games (`games.js` the menu, `game.js` what they share, `pixels.js` and `worlds.css` their pixel look, `dino.js`, `dino-scene.js`, `older.js`, `rather.js`), their cards (`older.json`, `rather.json`), Anton's face (`anton*.svg`) | `anton/web/` |
 | Bank notices to movements: amount, shop, date, category | `anton/bank.py` |
 | Movements to a picture: payday, monthly payments, cash, split purchases, forecast | `anton/money.py` |
 | Finance groups: mail intake, messages, page data, links, isolation | `anton/finance.py` |

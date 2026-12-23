@@ -1,8 +1,8 @@
 """Anton's web server, on the port Coolify publishes (ANTON_PUBLIC_URL):
 
 - /g/: the pages Anton sends as WhatsApp buttons (anton/web/), their data in the URL fragment, so the server never
-  sees it; a config page saves to POST /g/api/save/<box>, a one-time mailbox for one admin and one group; the dino
-  reads and saves its group's ranking at /g/api/dino/<board>; the finance page carries no data in its link: it trades a
+  sees it; a config page saves to POST /g/api/save/<box>, a one-time mailbox for one admin and one group; a game
+  reads and saves its group's scores or picks at /g/api/{scores,picks}/<board> (games.py); the finance page carries no data in its link: it trades a
   single-use ticket for a cookie at /g/api/finance/open and reads from there (finance.py).
 - /g/api/finance/mail: the bank notices a person's own Gmail script sends, with that group's key as a Bearer token.
 - /agent/callback: where a person's T3 Code sends them back after they approve Anton (agent.py).
@@ -33,13 +33,13 @@ from html import escape
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlsplit
 
-from . import agent, bridge, finance, github, group, moderation, quota, settings, store, voice, watch
+from . import agent, bridge, finance, games, github, group, moderation, quota, settings, store, voice, watch
 from .setup import write_config, write_env
 
 log = logging.getLogger("anton")
 WEB = settings.PACKAGE / "web"
 MAX_BODY = 16 * 1024
-DINO = re.compile(r"/g/api/dino/([\w-]{10,64})")
+GAME = re.compile(r"/g/api/(scores|picks)/([\w-]{10,64})")
 _PAIRING: dict = {}
 AGENT_PAGE = """<!doctype html>
 <html lang="es">
@@ -49,8 +49,8 @@ AGENT_PAGE = """<!doctype html>
   <meta name="theme-color" content="#000000">
   <title>{title}</title>
   <link rel="icon" href="/g/anton.svg">
-  <link rel="stylesheet" href="/g/base.css?v=9">
-  <link rel="stylesheet" href="/g/app.css?v=9">
+  <link rel="stylesheet" href="/g/base.css?v=10">
+  <link rel="stylesheet" href="/g/app.css?v=10">
 </head>
 <body>
   <main>
@@ -137,8 +137,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", "/g/")
             self.end_headers()
             return None
-        if m := DINO.fullmatch(path):
-            return self._dino(m[1])
+        if m := GAME.fullmatch(path):
+            return self._game(m[1], m[2])
         if path.startswith("/g/"):
             name = path[3:] or "index.html"
             file = (WEB / name).resolve()
@@ -155,10 +155,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"actions": moderation.audit()})
         return self._json(404, {"error": "no existe"})
 
-    def _dino(self, board: str, played: dict | None = None) -> None:
+    def _game(self, what: str, board: str, played: dict | None = None) -> None:
         try:
-            return self._json(200, {"rows": group.dino_board(board, settings.now(), played)})
-        except group.GroupError as exc:
+            if what == "scores":
+                return self._json(200, {"rows": games.scores(board, settings.now(), played)})
+            return self._json(200, {"picks": games.picks(board, settings.now(), played)})
+        except games.GameError as exc:
             return self._json(400, {"error": str(exc)})
 
     def _agent_callback(self) -> None:
@@ -199,8 +201,8 @@ class Handler(BaseHTTPRequestHandler):
                 told = False
                 log.warning("guardado de la página sin aviso al grupo: %s", exc)
             return self._json(200, {"ok": True, "told": told})
-        if m := DINO.fullmatch(path):
-            return self._dino(m[1], self._body())
+        if m := GAME.fullmatch(path):
+            return self._game(m[1], m[2], self._body())
         if m := re.fullmatch(r"/g/api/finance/(\w{1,20})", path):
             return self._finance(m[1])
         if path == "/admin/pair" and self._admin():

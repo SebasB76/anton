@@ -17,7 +17,7 @@ import sqlite3
 import zlib
 from datetime import datetime, timedelta
 
-from . import bridge, moderation, settings
+from . import bridge, games, moderation, settings
 from .store import (DEFAULT_COLOR, aliases, bare, connect, groups_of, human, is_admin, iso, jid, known, load, name_of,
                     note_sent, parse, plain, save, add_message, admins)
 
@@ -28,7 +28,6 @@ COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 TURN_TTL = timedelta(minutes=30)
 PAGE_TTL = timedelta(days=2)
 MAX_OPTIONS = 12
-MAX_SCORE = 99999
 MAX_ADDED_ROLES = 20
 COLOR_NAMES = {"#346BF1": "azul", "#CDB98A": "arena", "#D4A28C": "terracota", "#C99AAE": "rosa", "#B5A8D6": "lila",
                "#9FB4CC": "celeste", "#9CBFA6": "verde", "#D9D3CA": "crema"}
@@ -318,43 +317,16 @@ def apply_page(box: str, body: dict, now: datetime) -> tuple[str, str]:
     return chat, text
 
 
-# -- the dino: a game page with one ranking per group ----------------------------------------------------------
+# -- games -----------------------------------------------------------------------------------------------------
 
 
-def dino_page(conn: sqlite3.Connection, chat: str, data: dict) -> dict:
-    conn.execute("INSERT OR IGNORE INTO dino_boards(chat, id) VALUES (?, ?)", (chat, secrets.token_urlsafe(18)))
-    board = conn.execute("SELECT id FROM dino_boards WHERE chat = ?", (chat,)).fetchone()["id"]
-    return {"k": "dino", "g": data.get("name") or "", "c": data.get("color"), "t": "Dino", "board": board}
-
-
-def send_dino(chat: str, now: datetime, text: str = "", button: str = "") -> None:
+def send_game(chat: str, kind: str, now: datetime, text: str = "", button: str = "") -> None:
+    game = games.GAMES[kind]
     with connect() as conn:
-        page = dino_page(conn, chat, load(conn, chat))
-    text = text or "🦖 A ver quién llega más lejos. El ranking es solo de este grupo."
-    bridge.page(chat, text, button if 0 < len(button) <= 20 else "🦖 Jugar", page_url(page))
-    note_sent(chat, f"{text} [página: Dino]", now)
-
-
-def dino_ranking(conn: sqlite3.Connection, chat: str) -> list[dict]:
-    return [dict(r) for r in conn.execute("SELECT name, score FROM dino_scores WHERE chat = ? "
-                                          "ORDER BY score DESC, at LIMIT 10", (chat,))]
-
-
-def dino_board(board: str, now: datetime, played: dict | None = None) -> list[dict]:
-    with connect() as conn:
-        row = conn.execute("SELECT chat FROM dino_boards WHERE id = ?", (board,)).fetchone()
-        if row is None:
-            raise GroupError("este juego no tiene ranking.")
-        if played is not None:
-            printable = "".join(c for c in str(played.get("name") or "") if c.isprintable())
-            name, score = " ".join(printable.split())[:24], played.get("score")
-            if not name or type(score) is not int or not 0 < score <= MAX_SCORE:
-                raise GroupError("faltan «name» y «score».")
-            conn.execute("INSERT INTO dino_scores(chat, player, name, score, at) VALUES (?, ?, ?, ?, ?) "
-                         "ON CONFLICT(chat, player) DO UPDATE SET name = excluded.name, score = excluded.score, "
-                         "at = excluded.at WHERE excluded.score > dino_scores.score",
-                         (row["chat"], plain(name) or name, name, score, iso(now)))
-        return dino_ranking(conn, row["chat"])
+        page = games.page(conn, chat, kind, load(conn, chat))
+    text = text or game.text
+    bridge.page(chat, text, button if 0 < len(button) <= 20 else game.button, page_url(page))
+    note_sent(chat, f"{text} [página: {game.title}]", now)
 
 
 # -- what a turn needs to know ---------------------------------------------------------------------------------
@@ -393,7 +365,7 @@ def context(chat: str, ids: list[str], name: str, now: datetime) -> str:
             "SELECT data FROM decisions WHERE chat = ? ORDER BY at DESC LIMIT 5", (chat,))]
         admin_names = [name_of(conn, chat, p["ids"]) or "+" + min(p["ids"], key=len)
                        for p in data.get("participants") or [] if p.get("admin")]
-        ranking = dino_ranking(conn, chat)
+        rankings = games.rankings(conn, chat)
         moderated = moderation.recent(conn, chat, now)
     roles = [f"- {r['title']} ({r['state']})" + (f": {r['note']}" if r.get("note") else "") for r in data["roles"]]
     goals = [f"- {g['text']} (puesta por {g.get('by', '?')})" for g in data["goals"] if g.get("state") == "activa"]
@@ -423,9 +395,7 @@ def context(chat: str, ids: list[str], name: str, now: datetime) -> str:
             for p in open_polls))
     if moderated:
         parts.append("Lo que te pidieron hacer como admin en las últimas 24 horas:\n" + "\n".join(moderated))
-    if ranking:
-        parts.append("Ranking del dino en este grupo:\n" + "\n".join(
-            f"{i}. {r['name']}: {r['score']}" for i, r in enumerate(ranking, 1)))
+    parts += rankings
     if rows:
         parts.append("Lo que se dijo en el grupo desde tu último mensaje (lo oíste aunque no te llamaran):\n"
                      + "\n".join(line(r) for r in reversed(rows)))

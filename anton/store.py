@@ -26,7 +26,16 @@ WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "do
 MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
           "noviembre", "diciembre")
 
-VERSION = 1
+VERSION = 2
+GAME_TABLES = (
+    """CREATE TABLE IF NOT EXISTS game_boards (chat TEXT NOT NULL, game TEXT NOT NULL, id TEXT NOT NULL UNIQUE,
+  PRIMARY KEY(chat, game))""",
+    """CREATE TABLE IF NOT EXISTS game_scores (chat TEXT NOT NULL, game TEXT NOT NULL, player TEXT NOT NULL,
+  name TEXT NOT NULL, score INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY(chat, game, player))""",
+    """CREATE TABLE IF NOT EXISTS game_picks (chat TEXT NOT NULL, game TEXT NOT NULL, question TEXT NOT NULL,
+  player TEXT NOT NULL, name TEXT NOT NULL, pick INTEGER NOT NULL, at TEXT NOT NULL,
+  PRIMARY KEY(chat, game, question, player))""",
+)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS groups (chat TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS messages (
@@ -50,9 +59,6 @@ CREATE TABLE IF NOT EXISTS reminders (id INTEGER PRIMARY KEY, chat TEXT NOT NULL
   by TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS boxes (id TEXT PRIMARY KEY, chat TEXT NOT NULL, person TEXT NOT NULL, name TEXT NOT NULL,
   expires TEXT NOT NULL, used TEXT);
-CREATE TABLE IF NOT EXISTS dino_boards (chat TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE);
-CREATE TABLE IF NOT EXISTS dino_scores (chat TEXT NOT NULL, player TEXT NOT NULL, name TEXT NOT NULL,
-  score INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY(chat, player));
 CREATE TABLE IF NOT EXISTS agents (person TEXT NOT NULL, base TEXT NOT NULL, rank INTEGER NOT NULL,
   label TEXT NOT NULL DEFAULT '', client TEXT NOT NULL DEFAULT '', token TEXT NOT NULL DEFAULT '',
   revoke TEXT NOT NULL DEFAULT '', token_url TEXT NOT NULL DEFAULT '', state TEXT, verifier TEXT, chat TEXT NOT NULL,
@@ -89,17 +95,26 @@ CREATE TABLE IF NOT EXISTS admin_actions (id INTEGER PRIMARY KEY, chat TEXT NOT 
   asker_admin INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'pending', at TEXT NOT NULL, expires TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS admin_log (id INTEGER PRIMARY KEY, action INTEGER NOT NULL, at TEXT NOT NULL,
   event TEXT NOT NULL, person TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '');
-"""
+""" + "".join(f"{table};\n" for table in GAME_TABLES)
 
 
 def _upgrade(conn: sqlite3.Connection) -> None:
     if conn.execute("PRAGMA user_version").fetchone()[0] >= VERSION:
         return
     conn.execute("BEGIN IMMEDIATE")
-    if conn.execute("PRAGMA user_version").fetchone()[0] < VERSION:
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version < 1:
         conn.execute("DROP TABLE IF EXISTS agents")
         conn.execute("DROP TABLE IF EXISTS agent_threads")
-        conn.execute(f"PRAGMA user_version = {VERSION}")
+    if version < 2 and conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'dino_boards'").fetchone():
+        for table in GAME_TABLES:
+            conn.execute(table)
+        conn.execute("INSERT INTO game_boards(chat, game, id) SELECT chat, 'dino', id FROM dino_boards")
+        conn.execute("INSERT INTO game_scores(chat, game, player, name, score, at) "
+                     "SELECT chat, 'dino', player, name, score, at FROM dino_scores")
+        conn.execute("DROP TABLE dino_boards")
+        conn.execute("DROP TABLE dino_scores")
+    conn.execute(f"PRAGMA user_version = {VERSION}")
     conn.commit()
 
 
