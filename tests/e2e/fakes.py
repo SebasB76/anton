@@ -12,6 +12,9 @@ FakeT3 stands in for a person's T3 Code reached over T3 Connect (OAuth and its M
 
 FakeX stands in for the two free readers of X: FxTwitter (GET /2/profile/<handle>/statuses) and vxTwitter
 (GET /<handle>?with_tweets=true, any letter case). `down` holds the ones that fail.
+
+FakeGitHub stands in for GitHub's REST API as one account sees it: a private repo is a 404 until its invitation is
+accepted.
 """
 
 from __future__ import annotations
@@ -446,6 +449,84 @@ class _GroqHandler(_Quiet):
         return self._json(200, {"text": groq.says, "language": "Spanish", "segments": [
             {"text": f" {groq.says}", "no_speech_prob": 0.01, "avg_logprob": -0.2},
             {"text": " Gracias por ver.", "no_speech_prob": 0.95, "avg_logprob": -1.4}]})
+
+
+_INVITATION_IDS = itertools.count(1)
+
+
+class FakeGitHub(_Server):
+    TOKEN, LOGIN = "e2e-github", "anton-bot"
+
+    def __init__(self):
+        super().__init__(_GitHubHandler)
+        self.repos: dict[str, dict] = {}
+        self.invitations: dict[int, str] = {}
+        self.calls: list[tuple[str, str]] = []
+
+    def repo(self, name: str, files: dict[str, dict[str, str]], *, private: bool = True, pulls: dict | None = None) -> None:
+        self.repos[name.lower()] = {"id": len(self.repos) + 1, "full_name": name, "private": private, "files": files,
+                                    "pulls": pulls or {}, "joined": not private}
+
+    def invite(self, name: str) -> None:
+        self.invitations[next(_INVITATION_IDS)] = name
+
+
+class _GitHubHandler(_Quiet):
+    def _known(self) -> bool:
+        gh: FakeGitHub = self.server.owner
+        gh.calls.append((self.command, self.path))
+        return self.headers.get("Authorization") == f"Bearer {gh.TOKEN}"
+
+    def do_PATCH(self):
+        gh: FakeGitHub = self.server.owner
+        name = gh.invitations.pop(int(self.path.rsplit("/", 1)[1]), "") if self._known() else ""
+        if not name:
+            return self._json(404, {"message": "Not Found"})
+        gh.repos[name.lower()]["joined"] = True
+        self.send_response(204)
+        self.end_headers()
+        return None
+
+    def do_GET(self):
+        gh: FakeGitHub = self.server.owner
+        if not self._known():
+            return self._json(401, {"message": "Bad credentials"})
+        url = urlsplit(self.path)
+        query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        parts = unquote(url.path).strip("/").split("/")
+        if parts == ["user"]:
+            return self._json(200, {"login": gh.LOGIN})
+        if parts == ["user", "repository_invitations"]:
+            return self._json(200, [{"id": i, "expired": False, "repository": {"full_name": n}}
+                                    for i, n in gh.invitations.items()])
+        repo = gh.repos.get("/".join(parts[1:3]).lower())
+        if parts[0] != "repos" or not repo or not repo["joined"]:
+            return self._json(404, {"message": "Not Found"})
+        found = self._read(repo, parts[3:], query)
+        return self._json(200 if found is not None else 404, found if found is not None else {"message": "Not Found"})
+
+    def _read(self, repo: dict, rest: list[str], query: dict):
+        if not rest:
+            return {"id": repo["id"], "full_name": repo["full_name"], "private": repo["private"], "description": "Prueba",
+                    "default_branch": "main", "pushed_at": "2026-12-20T10:00:00Z"}
+        if rest[:2] == ["git", "trees"]:
+            return {"truncated": False, "tree": [{"path": p, "type": "blob"} for p in repo["files"][rest[2]]]}
+        if rest == ["issues"]:
+            return [{"number": n, "title": p["title"], "user": {"login": "angel"}, "pull_request": {"url": ""}}
+                    for n, p in repo["pulls"].items()]
+        if rest[0] == "contents":
+            path = "/".join(rest[1:])
+            text = repo["files"].get(query.get("ref", "main"), {}).get(path)
+            return None if text is None else {"type": "file", "path": path, "encoding": "base64", "size": len(text),
+                                              "content": base64.encodebytes(text.encode()).decode()}
+        if rest[0] in ("pulls", "issues") and (pull := repo["pulls"].get(int(rest[1]))):
+            if len(rest) == 2:
+                return {"title": pull["title"], "body": pull["body"], "state": "open", "user": {"login": "angel"},
+                        "head": {"ref": "audit"}, "base": {"ref": "main"}, "changed_files": len(pull["files"]),
+                        "additions": 3, "deletions": 0}
+            return {"files": pull["files"], "comments": pull["comments"] if rest[0] == "issues" else [],
+                    "reviews": []}.get(rest[2])
+        return None
 
 
 class FakeX(_Server):

@@ -9,7 +9,7 @@ import logging
 import threading
 import time
 
-from . import agent, bridge, finance, group, moderation, quota, settings, store, watch
+from . import agent, bridge, finance, github, group, moderation, quota, settings, store, watch
 
 log = logging.getLogger("anton")
 TICK = 2
@@ -24,6 +24,7 @@ def start(ctx) -> None:
     threading.Thread(target=_run, args=(ctx, unloaded), name="anton-loop", daemon=True).start()
     agent.start(unloaded)
     watch.start(unloaded)
+    github.start(unloaded)
 
 
 def _run(ctx, unloaded: threading.Event) -> None:

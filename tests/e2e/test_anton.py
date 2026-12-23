@@ -31,7 +31,7 @@ import pytest
 import yaml
 
 from tests.e2e.bank_mail import three_months
-from tests.e2e.fakes import FakeGroq, FakeT3, FakeWhatsApp, FakeX, ScriptedLLM
+from tests.e2e.fakes import FakeGitHub, FakeGroq, FakeT3, FakeWhatsApp, FakeX, ScriptedLLM
 from tests.e2e.hermes_harness import bundled_locales, find_hermes, share_installed_tools
 
 REPO = Path(__file__).resolve().parents[2]
@@ -169,6 +169,20 @@ class Script:
             return {"content": f"🔔 Reset de Codex: {hit}" if hit else "[SILENT]"}
         if "Se acerca el reinicio semanal" in said:
             return {"content": "⏳ **Aviso de límites**\n" + said.split(":\n", 1)[1].split("\n\nEscríbele")[0]}
+        if "cuál es tu cuenta de github" in said:
+            if not called:
+                return _call("github")
+            return {"content": json.dumps(_json(results[-1]))}
+        if "github.com/" in said or "del repo grupo/" in said:
+            link = (re.search(r"https://github\.com/[^\s,]+", said) or re.search(r"grupo/\w+", said))[0]
+            path = re.search(r"archivo (\S+)", said)
+            asked = {"link": link, **({"path": path[1]} if path else {})}
+            if not called:
+                return _call("github", **asked)
+            done = _json(results[-1])
+            if done.get("page", 0) < done.get("pages", 0):
+                return _call("github", **asked, page=done["page"] + 1)
+            return {"content": done.get("error") or f"Leí {len(called)} página(s): {done['text'][-700:]}"}
         if "avísame cuando" in said or "qué cuentas vigilas" in said or "deja de vigilar" in said:
             if not called:
                 if "qué cuentas" in said:
@@ -311,7 +325,7 @@ def world(tmp_path: Path, linked: bool = True):
     share_installed_tools(hermes_home)
     port = _free_port()
     with FakeWhatsApp(stand_in / "bridge.js") as wa, ScriptedLLM(Script()) as llm, FakeT3("lenovo") as t3, \
-            FakeT3("hp") as spare, FakeX() as x, FakeGroq() as groq:
+            FakeT3("hp") as spare, FakeX() as x, FakeGroq() as groq, FakeGitHub() as github:
         ears = tmp_path / "ears"
         ears.mkdir()
         shutil.copy(REPO / "tests" / "e2e" / "fake_whisper.py", ears)
@@ -321,7 +335,8 @@ def world(tmp_path: Path, linked: bool = True):
                     "ANTON_BRIDGE": wa.base, "ANTON_BRIDGE_PORT": str(_free_port()),
                     "ANTON_BRIDGE_SCRIPT": str(stand_in / "bridge.js"), "ANTON_ADMIN_KEY_SHA256": hashlib.sha256(ADMIN_KEY.encode()).hexdigest(),
                     "ANTON_ROUND_QUIET": "3", "ANTON_ROUND_EVERY": "1", "ANTON_PROVIDER": "fakellm",
-                    "ANTON_MODEL": "fake", "ANTON_AGENT_POLL": "1", "ANTON_X_API": x.base, "ANTON_X_POLL": "1",
+                    "ANTON_MODEL": "fake", "ANTON_AGENT_POLL": "1", "ANTON_GITHUB_API": github.base,
+                    "ANTON_GITHUB_TOKEN": FakeGitHub.TOKEN, "ANTON_GITHUB_POLL": "1", "ANTON_X_API": x.base, "ANTON_X_POLL": "1",
                     "ANTON_X_DOWN": "3", "ANTON_QUOTA_EVERY": "1", "ANTON_WEB_TIMEOUT": "3",
                     "ANTON_BAILEYS_DIR": str(REPO / "tests" / "e2e" / "fake_baileys"),
                     "HERMES_STATE_DB_GUARD_BYPASS": "1", "HERMES_GATEWAY_PLATFORM_CONNECT_TIMEOUT": "90",
@@ -374,7 +389,7 @@ def world(tmp_path: Path, linked: bool = True):
             start()
 
         w.wa, w.llm, w.home, w.port, w.db = wa, llm, hermes_home, port, hermes_home / "anton" / "anton.db"
-        w.t3, w.spare, w.x, w.groq, w.ears = t3, spare, x, groq, ears / "plan.json"
+        w.github, w.t3, w.spare, w.x, w.groq, w.ears = github, t3, spare, x, groq, ears / "plan.json"
         w.log = tmp_path / "gateway.log"
 
         def fail(message: str) -> str:
@@ -1138,6 +1153,77 @@ def test_watches(tmp_path):
         for target in (CAPTAIN, GROUP):
             ring = wa.wait_for(lambda b: [m for m in b.sent_to(target, mark) if "reset" in m["message"]], 60)
             assert ring and "status/2004" in ring[0]["message"], fail(f"aviso puesto por el admin en {target}: {ring}")
+
+
+def test_github(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail, github = w.wa, w.say, w.fail, w.github
+        join(w)
+        wa.admins[PASEO], wa.subjects[PASEO] = {CAMILA}, "Paseo"
+        wa.event(PASEO, CAMILA, "anton_added", "[anton added]")
+        assert wa.wait_for(lambda b: b.sent_to(PASEO), 60), fail("saludo en el paseo")
+        audit = "# Auditoría\n" + "\n".join(f"Hallazgo {i}: falta validar la entrada." for i in range(1500)) + "\nFin."
+        github.repo("grupo/Secreto", {"main": {"README.md": "Hola"}, "feat/audit": {"docs/AUDITORIA.md": "de la rama"},
+                                      "refs/pull/7/head": {"docs/AUDITORIA.md": audit}}, pulls={7: {
+            "title": "Auditoría", "body": "Revisen los hallazgos", "comments": [{"user": {"login": "leo"}, "body": "ojo"}],
+            "files": [{"filename": "docs/AUDITORIA.md", "status": "added", "additions": 3, "deletions": 0,
+                       "patch": "@@ -0,0 +1,3 @@\n+Falta validar la entrada"}]}})
+        github.repo("alguien/abierto", {"main": {"README.md": "Repo público"}}, private=False)
+        github.repo("otro/ajeno", {"main": {"README.md": "Nadie lo pidió"}})
+        pull = "https://github.com/grupo/Secreto/pull/7"
+
+        public = text_of(say(PASEO, CAMILA, "@anton mira https://github.com/alguien/abierto", "Camila", group=True))
+        assert "README.md" in public and "alguien/abierto" in public, fail(f"un repo público se lee sin invitación: {public}")
+        closed = text_of(say(GROUP, LEO, f"@anton revisa {pull}", "Leo", group=True))
+        assert "@anton-bot" in closed and "https://github.com/grupo/secreto/settings/access" in closed, \
+            fail(f"dice a qué cuenta invitar: {closed}")
+        mark = len(wa.sent)
+        github.invite("otro/ajeno")
+        github.invite("grupo/Secreto")
+        review = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 60)
+        assert review and "+Falta validar la entrada" in review[0]["message"], \
+            fail(f"al invitarlo, retoma el pedido solo: {review}")
+        time.sleep(3)
+        assert len(wa.sent_to(GROUP, mark)) == 1, "lo retoma una sola vez"
+        assert list(github.invitations.values()) == ["otro/ajeno"], "no acepta una invitación que nadie pidió"
+
+        whole = text_of(say(GROUP, MARTA, f"@anton lee el archivo docs/AUDITORIA.md de {pull}", "Marta", group=True))
+        assert "Leí 2 página(s)" in whole and "Hallazgo 1499" in whole and "Fin." in whole, \
+            fail(f"el archivo entero del PR, por páginas: {whole[:300]}")
+        branch = text_of(say(GROUP, MARTA, "@anton lee https://github.com/grupo/Secreto/blob/feat/audit/docs/AUDITORIA.md",
+                             "Marta", group=True))
+        assert "de la rama" in branch, fail(f"una rama con «/» en el nombre: {branch}")
+        listing = text_of(say(GROUP, MARTA, "@anton qué hay del repo grupo/secreto", "Marta", group=True))
+        assert "PR #7 «Auditoría»" in listing and "README.md" in listing, fail(f"el resumen del repo: {listing}")
+        mine = text_of(say(GROUP, LEO, "@anton cuál es tu cuenta de github", "Leo", group=True))
+        assert "@anton-bot" in mine and "grupo/Secreto" in mine, fail(f"su cuenta y los repos de este grupo: {mine}")
+        theirs = text_of(say(PASEO, CAMILA, "@anton cuál es tu cuenta de github", "Camila", group=True))
+        assert "@anton-bot" in theirs and "Secreto" not in theirs, fail(f"no nombra los repos de otro grupo: {theirs}")
+        escape = text_of(say(GROUP, MARTA, "@anton lee https://github.com/grupo/Secreto/blob/main/../../otro/ajeno",
+                             "Marta", group=True))
+        assert "no es de un archivo del repo" in escape, fail(f"una ruta no sale del repo: {escape}")
+
+        other = text_of(say(PASEO, CAMILA, f"@anton revisa {pull}", "Camila", group=True))
+        assert "no puedo entrar" in other and "Falta validar" not in other, \
+            fail(f"un repo privado de un grupo no se lee desde otro: {other}")
+        shared = text_of(say(PASEO, LEO, f"@anton revisa {pull}", "Leo", group=True))
+        assert "+Falta validar la entrada" in shared, fail(f"alguien del grupo que lo tiene lo abre en otro: {shared}")
+        private = text_of(say(MARTA, MARTA, f"revisa {pull}", "Marta"))
+        assert "+Falta validar la entrada" in private, fail(f"alguien del grupo lo lee en privado: {private}")
+        stranger = text_of(say(MATEO, MATEO, f"revisa {pull}", "Mateo"))
+        assert "no puedo entrar" in stranger, fail(f"quien no está en un grupo que lo tiene no lo lee: {stranger}")
+
+        github.repos["otro/ajeno"]["joined"] = True
+        github.invitations.clear()
+        by_hand = text_of(say(GROUP, LEO, "@anton mira https://github.com/otro/ajeno", "Leo", group=True))
+        assert "no puedo entrar" in by_hand, fail(f"una invitación aceptada a mano no abre el repo: {by_hand}")
+        captain = text_of(say(CAPTAIN, CAPTAIN, "mira https://github.com/otro/ajeno", "Capi"))
+        assert "README.md" in captain, fail(f"el capitán sí entra: {captain}")
+        assert {m for m, _ in github.calls} == {"GET", "PATCH"} and [
+            p.rsplit("/", 1)[0] for m, p in github.calls if m == "PATCH"] == ["/user/repository_invitations"], \
+            "solo lee: lo único que cambia es aceptar una invitación"
+        hub = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)[1]["github"]
+        assert hub["account"] == "anton-bot" and set(hub["repos"]) == {"grupo/Secreto"}, hub
 
 
 def test_limits(tmp_path):
