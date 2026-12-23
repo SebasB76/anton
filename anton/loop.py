@@ -9,7 +9,7 @@ import logging
 import threading
 import time
 
-from . import agent, bridge, finance, github, group, quota, settings, store, watch
+from . import agent, bridge, finance, github, group, moderation, quota, settings, store, watch
 
 log = logging.getLogger("anton")
 TICK = 2
@@ -30,7 +30,7 @@ def start(ctx) -> None:
 def _run(ctx, unloaded: threading.Event) -> None:
     last_rounds = last_quota = finance_from = 0.0
     while not unloaded.wait(TICK):
-        for step in (lambda: _turns(ctx), _reminders):
+        for step in (lambda: _turns(ctx), _reminders, lambda: moderation.expire(settings.now())):
             try:
                 step()
             except Exception:

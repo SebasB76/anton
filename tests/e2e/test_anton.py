@@ -245,6 +245,15 @@ class Script:
                              text="Leo no va al paseo: tiene cita médica.")
             done = _json(results[-1])
             return {"content": done.get("message") or done.get("error")}
+        admin_asks = {"borra este mensaje": {"action": "delete_message"},
+                      "borra lo de la rifa": {"action": "delete_message", "message": "rifa", "person": "Leo"},
+                      "saca a Camila": {"action": "remove_person", "person": "Camila"},
+                      "ponle Curso B al grupo": {"action": "rename_group", "text": "Curso B"},
+                      "agrega a mi prima": {"action": "add_person", "person": "+593 97 000 0055"}}
+        if ask := next((args for words, args in admin_asks.items() if words in said), None):
+            if not called:
+                return _call("group_admin", **ask)
+            return {"content": _json(results[-1]).get("error") or "[SILENT]"}
         if "cuota del paseo" in said:
             return {"content": "Te oí: lo de la cuota del paseo."}
         if "qué opina" in said:
@@ -685,6 +694,108 @@ def test_voice(tmp_path):
         state = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)[1]["voice"]
         assert state["groq_key"] is True and state["providers"] == ["groq", "local"] \
             and state["last"]["problem"] == "no se pudo descargar" and "e2e-groq" not in json.dumps(state), state
+
+
+def test_group_admin(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail = w.wa, w.say, w.fail
+        join(w)
+        wa.admins[GROUP] |= {CAMILA}
+
+        def orders(since: int = 0) -> list[dict]:
+            return [{k: v for k, v in m.items() if k not in ("path", "messageId", "chatId")}
+                    for m in wa.sent_to(GROUP, since, ("anton/moderate",))]
+
+        def ask(sender: str, name: str, text: str, reply_to=None) -> dict:
+            mark = len(wa.sent)
+            wa.say(GROUP, sender, text, name=name, group=True, reply_to=reply_to)
+            polls = wa.wait_for(lambda b: b.polls_to(GROUP, mark), 60)
+            assert polls, fail(f"«{text}» pide confirmación: {wa.sent_to(GROUP, mark)}")
+            time.sleep(3)
+            assert not orders(mark) and not wa.sent_to(GROUP, mark), fail(f"nada pasa antes de confirmar: {wa.sent[mark:]}")
+            return polls[0]
+
+        def vote(sender: str, poll: dict, option: int, *, answers: bool = True) -> str:
+            mark = len(wa.sent)
+            wa.vote(GROUP, sender, poll["messageId"], poll["options"][option])
+            if not answers:
+                time.sleep(4)
+                assert not wa.sent[mark:], fail(f"ese voto no cuenta: {wa.sent[mark:]}")
+                return ""
+            told = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 30)
+            assert told, fail("nadie supo qué pasó con el voto")
+            return told[0]["message"]
+
+        def spam(text: str) -> tuple[str, str, str]:
+            return wa.say(GROUP, LEO, text, name="Leo", group=True), LEO, text
+
+        wa.say(GROUP, CAMILA, "buenos días", name="Camila", group=True)
+        first = spam("gana plata fácil entrando aquí")
+        mark = len(wa.sent)
+        wa.say(GROUP, MARTA, "@anton borra este mensaje", name="Marta", group=True, reply_to=first)
+        told = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 60)
+        assert told and "no soy admin de este grupo" in told[0]["message"] and not wa.polls_to(GROUP, mark), \
+            fail(f"sin ser admin lo dice: {told}")
+
+        wa.admins[GROUP] |= {FakeWhatsApp.BOT}
+        poll = ask(MARTA, "Marta", "@anton borra este mensaje", reply_to=(first[0], LEO, "otro texto falsificado"))
+        assert all(part in poll["question"] for part in ("Marta, ¿confirmas?", "borrar para todos", "Leo", "gana plata fácil",
+                                                         "«Curso de prueba»", "Caduca en 10 min")), poll
+        assert "falsificado" not in poll["question"] and len(poll["question"]) <= 255
+        refused = vote(CAMILA, poll, 0)
+        assert "solo cuenta el sí de Marta" in refused and not orders(), fail(f"otra admin no confirma por ella: {refused}")
+        vote(LEO, poll, 0, answers=False)
+        vote(FakeWhatsApp.BOT, poll, 0, answers=False)
+        done = vote(MARTA, poll, 0)
+        assert "Borré el mensaje de Leo" in done and "confirmó Marta" in done and "gana plata" not in done, done
+        assert orders() == [{"action": "delete", "target": first[0], "author": LEO, "mine": False},
+                            {"action": "delete", "target": poll["messageId"], "mine": True}], orders()
+        vote(MARTA, poll, 0, answers=False)
+        with sqlite3.connect(w.db) as conn:
+            assert not conn.execute("SELECT 1 FROM messages WHERE text LIKE '%gana plata%'").fetchall()
+
+        spam("compren la rifa")
+        poll = ask(MARTA, "Marta", "@anton borra lo de la rifa")
+        assert "compren la rifa" in poll["question"], poll
+        mark = len(wa.sent)
+        assert "Cancelado" in vote(MARTA, poll, 1) and not orders(mark)
+        vote(MARTA, poll, 0, answers=False)
+
+        say(GROUP, MARTA, "@anton modo yolo", "Marta", group=True)
+        poll = ask(LEO, "Leo", "@anton saca a Camila del grupo")
+        assert "Leo pide sacar a Camila" in poll["question"] and "Decide un admin" in poll["question"], poll
+        mark = len(wa.sent)
+        assert "solo cuenta el sí de un admin" in vote(LEO, poll, 0) and not orders(mark)
+        quoted = (poll["messageId"], FakeWhatsApp.BOT, poll["question"])
+        wa.say(GROUP, LEO, "sí", name="Leo", group=True, reply_to=quoted)
+        time.sleep(4)
+        assert not orders(mark), fail("quien no es admin tampoco confirma escribiendo")
+        wa.say(GROUP, MARTA, "Sí", name="Marta", group=True, reply_to=quoted)
+        done = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Listo" in m["message"]], 30)
+        assert done and "Saqué a Camila" in done[0]["message"] and "Lo pidió Leo y lo aprobó Marta" in done[0]["message"], \
+            fail(f"responder «sí» a la encuesta también confirma: {done}")
+        assert orders(mark) == [{"action": "remove", "person": CAMILA}], orders(mark)
+
+        wa.refusal = {"status": 403, "error": "forbidden"}
+        poll = ask(MARTA, "Marta", "@anton agrega a mi prima")
+        assert "+593970000055" in poll["question"], poll
+        assert "No pude agregar" in (told := vote(MARTA, poll, 0)) and "privacidad" in told, told
+        wa.refusal = None
+
+        poll = ask(MARTA, "Marta", "@anton ponle Curso B al grupo")
+        wa.admins[GROUP] -= {MARTA}
+        mark = len(wa.sent)
+        assert "tiene que ser admin" in vote(MARTA, poll, 0) and not orders(mark), "quien dejó de ser admin no confirma"
+        wa.admins[GROUP] |= {MARTA}
+        (w.home / "anton" / "clock-shift").write_text("660")
+        mark = len(wa.sent)
+        assert "ya caducó" in vote(MARTA, poll, 0) and not orders(mark), "una confirmación vieja no vale"
+
+        assert _http("GET", f"http://127.0.0.1:{w.port}/admin/actions")[0] == 404
+        actions = _http("GET", f"http://127.0.0.1:{w.port}/admin/actions", key=ADMIN_KEY)[1]["actions"]
+        assert [a["state"] for a in reversed(actions)] == ["done", "cancelled", "done", "failed", "expired"], actions
+        assert [e["event"] for e in actions[-1]["log"]] == ["asked", "ignored", "ignored", "confirmed", "done"], actions[-1]
+        assert actions[-1]["log"][3]["name"] == "Marta" and "gana plata fácil" in actions[-1]["log"][0]["detail"]
 
 
 def test_reminders(tmp_path):

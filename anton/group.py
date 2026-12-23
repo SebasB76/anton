@@ -17,7 +17,7 @@ import sqlite3
 import zlib
 from datetime import datetime, timedelta
 
-from . import bridge, settings
+from . import bridge, moderation, settings
 from .store import (DEFAULT_COLOR, aliases, bare, connect, groups_of, human, is_admin, iso, jid, known, load, name_of,
                     note_sent, parse, plain, save, add_message, admins)
 
@@ -394,6 +394,7 @@ def context(chat: str, ids: list[str], name: str, now: datetime) -> str:
         admin_names = [name_of(conn, chat, p["ids"]) or "+" + min(p["ids"], key=len)
                        for p in data.get("participants") or [] if p.get("admin")]
         ranking = dino_ranking(conn, chat)
+        moderated = moderation.recent(conn, chat, now)
     roles = [f"- {r['title']} ({r['state']})" + (f": {r['note']}" if r.get("note") else "") for r in data["roles"]]
     goals = [f"- {g['text']} (puesta por {g.get('by', '?')})" for g in data["goals"] if g.get("state") == "activa"]
     fixes = [f"- «{c['text']}» ({c.get('by', '?')})" for c in data["corrections"][-10:]]
@@ -402,7 +403,8 @@ def context(chat: str, ids: list[str], name: str, now: datetime) -> str:
              f"Grupo: «{data.get('name') or 'sin nombre'}». Modo: {data['mode']} "
              f"({'actúas solo y avisas después' if data['mode'] == 'yolo' else 'propones y esperas un sí'}).",
              f"Te escribe: {name or 'alguien'} ({'admin' if admin else 'no es admin'}). "
-             f"Admins: {', '.join(admin_names) or 'no sé'}.",
+             f"Admins: {', '.join(admin_names) or 'no sé'}. "
+             f"Tú {'también eres' if data.get('anton_admin') else 'no eres'} admin.",
              "Lo que entendiste del grupo:\n" + (data["brain"] or (
                  "(todavía nada guardado: lee el historial con group_history antes de opinar)" if history else
                  "(todavía nada: nadie te pasó el historial. Pídelo una vez, sin insistir.)"))]
@@ -419,6 +421,8 @@ def context(chat: str, ids: list[str], name: str, now: datetime) -> str:
         parts.append("Encuestas tuyas abiertas:\n" + "\n".join(
             f"- «{p['question']}»" + (f" votos: {_tally(p)}" if p.get("kind") == "tally" else " (esperando)")
             for p in open_polls))
+    if moderated:
+        parts.append("Lo que te pidieron hacer como admin en las últimas 24 horas:\n" + "\n".join(moderated))
     if ranking:
         parts.append("Ranking del dino en este grupo:\n" + "\n".join(
             f"{i}. {r['name']}: {r['score']}" for i, r in enumerate(ranking, 1)))

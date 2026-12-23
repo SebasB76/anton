@@ -71,3 +71,7 @@ def group(chat: str) -> dict:
     except BridgeError as exc:
         log.warning("no supe quién está en %s: %s", chat, exc)
         return {}
+
+
+def moderate(chat: str, order: dict) -> dict:
+    return _call("POST", "anton/moderate", {"chatId": chat, **order}, timeout=40)

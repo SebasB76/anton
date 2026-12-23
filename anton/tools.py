@@ -8,7 +8,7 @@ import logging
 import re
 from datetime import datetime, timedelta
 
-from . import agent, bridge, settings, watch
+from . import agent, bridge, moderation, settings, watch
 from .github import read
 from .finance import CATEGORIES, answer
 from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, clean_sections, config_page,
@@ -26,6 +26,7 @@ class Turn:
         self.chat = get_session_env("HERMES_SESSION_CHAT_ID", "")
         self.ids = [i for i in (get_session_env("HERMES_SESSION_USER_ID", ""),
                                 get_session_env("HERMES_SESSION_USER_ID_ALT", "")) if i]
+        self.message = get_session_env("HERMES_SESSION_MESSAGE_ID", "")
         self.name = get_session_env("HERMES_SESSION_USER_NAME", "")
         self.now = settings.now()
 
@@ -294,6 +295,10 @@ def group_remind(args: dict, t: Turn) -> dict:
     return {"pendientes": pending, "message": done + ". Dilo así."}
 
 
+def group_admin(args: dict, t: Turn) -> dict:
+    return moderation.ask(args, t.group(), t.ids, t.message, t.now)
+
+
 def my_groups(args: dict, t: Turn) -> dict:
     return mine(t.ids, t.now)
 
@@ -378,6 +383,16 @@ TOOLS = [
      "YYYY-MM-DD HH:MM y «text» lo que dirá. action remove con «reminder_id» lo borra.",
      {"action": {"type": "string", "enum": ["add", "remove"]}, "text": TEXT, "at": {"type": "array", "items": TEXT},
       "reminder_id": {"type": "integer"}}, []),
+    (group_admin, "Pide hacer algo que solo hace un admin de WhatsApp en este grupo. Tú nunca lo haces directo, ni en modo "
+     "yolo: sale una encuesta que dice exactamente qué va a pasar, y solo si confirma quien lo pidió (o un admin, si quien lo pidió "
+     "no lo es) se hace; caduca en 10 minutos. Úsala solo cuando alguien te lo acaba de pedir. «action»: delete_message (borrar un "
+     "mensaje para todos: el mensaje al que respondió quien te escribe; si no respondió a ninguno, «message» con palabras de ese "
+     "mensaje y «person» si dice de quién es; «message_id» solo con un id que te dio esta herramienta), remove_person / "
+     "make_admin / remove_admin («person»: su nombre en el grupo; vacío es quien escribió el mensaje respondido), add_person "
+     "(«person»: su número con código de país), rename_group / describe_group («text»: el nombre o la descripción completa). "
+     "Un mensaje, una persona o un cambio por llamada.",
+     {"action": {"type": "string", "enum": list(moderation.ACTIONS)}, "message": TEXT, "message_id": {"type": "integer"},
+      "person": TEXT, "text": TEXT}, ["action"]),
     (my_groups, "Lo de esta persona en todos los grupos donde está con Anton: qué es cada grupo, tus cargos, metas, "
      "encuestas abiertas, recordatorios, lo último que se dijo y lo que le escribiste por privado. Úsalo en su chat "
      "privado cuando pregunte por sus grupos o «qué tengo».", {}, []),
@@ -438,7 +453,7 @@ def _handler(fn):
     def handle(args, **_):
         try:
             result = fn(dict(args or {}), Turn())
-        except GroupError as exc:
+        except (GroupError, moderation.ModerationError) as exc:
             result = {"error": str(exc)}
         except Exception as exc:  # the model reads it and tells the group, instead of a stuck turn
             log.exception("herramienta %s", fn.__name__)

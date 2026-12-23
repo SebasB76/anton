@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from weakref import WeakValueDictionary
 
-from . import finance, group, settings, store, voice
+from . import finance, group, moderation, settings, store, voice
 from .store import aliases, bare
 
 log = logging.getLogger("anton")
@@ -60,11 +60,14 @@ def wire(_native, adapter) -> None:
                                   store.named(conn, chat, body, store.own_ids()),
                                   sender=bare(data.get("senderId")), name=str(data.get("senderName") or ""),
                                   kind=kind or "text", key=str(data.get("messageId") or "") or None)
+                store.note_reply(conn, chat, data)
         except Exception:
             log.exception("no pude anotar un mensaje del grupo")
         if kind in AUDIO or (kind == "document" and store.EXPORT_NAME.search(str(data.get("fileName") or ""))):
             return True
         if finance.on(chat):
+            return True
+        if moderation.answer_to(body) is not None and moderation.waiting(chat, str(data.get("quotedMessageId") or "")):
             return True
         return should(data)
 
@@ -85,6 +88,8 @@ def wire(_native, adapter) -> None:
     def enqueue_text(event):
         if _kind(event) == "poll_update":
             _spawn(_vote(event))
+        elif _answers_moderation(event):
+            _spawn(_moderate(event))
         elif _asks_dino(event):
             _spawn(_dino(event, handle))
         elif _has_audio(event):
@@ -95,6 +100,8 @@ def wire(_native, adapter) -> None:
     async def handle_message(event):
         if _kind(event) == "poll_update":
             _spawn(_vote(event))
+        elif _answers_moderation(event):
+            _spawn(_moderate(event))
         elif _asks_dino(event):
             _spawn(_dino(event, handle))
         elif _has_audio(event):
@@ -115,6 +122,23 @@ def _spawn(coro) -> None:
 
 def _kind(event) -> str:
     return str((getattr(event, "raw_message", None) or {}).get("mediaType") or "")
+
+
+def _answers_moderation(event) -> bool:
+    return moderation.answer_to(event.text) is not None and moderation.waiting(
+        str(event.source.chat_id or ""), str(getattr(event, "reply_to_message_id", None) or ""))
+
+
+async def _moderate(event) -> None:
+    chat = str(event.source.chat_id or "")
+    try:
+        async with _VOTES:
+            said = await asyncio.to_thread(moderation.answer, chat, str(event.reply_to_message_id),
+                                           moderation.answer_to(event.text), _ids(event.source), settings.now())
+        if said:
+            await asyncio.to_thread(group.notify, chat, said)
+    except Exception:
+        log.exception("no pude contar una confirmación")
 
 
 def _asks_dino(event) -> bool:
@@ -152,8 +176,13 @@ async def _vote(event) -> None:
         return
     try:
         async with _VOTES:  # in the order they came: of two votes on one question, the first counts
-            vote = finance.vote if finance.on(chat) else group.vote
-            said = await asyncio.to_thread(vote, chat, poll, str(event.text or "").strip(), voters, settings.now())
+            option = str(event.text or "").strip()
+            if moderation.waiting(chat, poll):
+                said = await asyncio.to_thread(moderation.answer, chat, poll, option == moderation.YES, voters,
+                                               settings.now()) if voter and option in (moderation.YES, moderation.NO) else ""
+            else:
+                vote = finance.vote if finance.on(chat) else group.vote
+                said = await asyncio.to_thread(vote, chat, poll, option, voters, settings.now())
         if said:
             await asyncio.to_thread(group.notify, chat, said)
     except Exception:

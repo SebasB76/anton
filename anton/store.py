@@ -82,6 +82,13 @@ CREATE TABLE IF NOT EXISTS finance_moves (chat TEXT NOT NULL, id TEXT NOT NULL, 
   via TEXT NOT NULL, balance REAL, ref TEXT NOT NULL, exact INTEGER NOT NULL, PRIMARY KEY(chat, id));
 CREATE TABLE IF NOT EXISTS finance_notes (id INTEGER PRIMARY KEY, chat TEXT NOT NULL, text TEXT NOT NULL,
   button TEXT NOT NULL DEFAULT '', tab TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS replies (chat TEXT NOT NULL, key TEXT NOT NULL, quoted TEXT NOT NULL,
+  mine INTEGER NOT NULL, text TEXT NOT NULL DEFAULT '', PRIMARY KEY(chat, key));
+CREATE TABLE IF NOT EXISTS admin_actions (id INTEGER PRIMARY KEY, chat TEXT NOT NULL, poll TEXT NOT NULL UNIQUE,
+  what TEXT NOT NULL, done TEXT NOT NULL, command TEXT NOT NULL, asker TEXT NOT NULL, asker_name TEXT NOT NULL,
+  asker_admin INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'pending', at TEXT NOT NULL, expires TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS admin_log (id INTEGER PRIMARY KEY, action INTEGER NOT NULL, at TEXT NOT NULL,
+  event TEXT NOT NULL, person TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '');
 """
 
 
@@ -202,6 +209,14 @@ def add_message(conn: sqlite3.Connection, chat: str, at: datetime, text: str, *,
 
 def write_heard(conn: sqlite3.Connection, chat: str, key: str, text: str) -> None:
     conn.execute("UPDATE messages SET text = ?, kind = 'audio' WHERE chat = ? AND key = ?", (text, chat, key))
+
+
+def note_reply(conn: sqlite3.Connection, chat: str, data: dict) -> None:
+    key, quoted = str(data.get("messageId") or ""), str(data.get("quotedMessageId") or "")
+    if key and quoted and str(data.get("quotedRemoteJid") or chat) == chat:
+        conn.execute("INSERT OR IGNORE INTO replies(chat, key, quoted, mine, text) VALUES (?, ?, ?, ?, ?)",
+                     (chat, key, quoted, bare(data.get("quotedParticipant")) in own_ids(),
+                      str(data.get("quotedText") or "")[:500]))
 
 
 def heard_before(chat: str, key: str) -> str:
@@ -326,7 +341,10 @@ def admins(conn: sqlite3.Connection, chat: str, now: datetime) -> set[str]:
     if (parse(cached.get("at")) or datetime.min.replace(tzinfo=timezone.utc)) < now - ADMINS_FRESH:
         meta = bridge.group(chat)
         if meta.get("participants"):
-            people = meta["participants"]
+            people, me = meta["participants"], own_ids()
+            for p in people:
+                if me & {bare(i) for i in (p.get("id"), p.get("phone"), p.get("lid"))}:
+                    data["anton_admin"], p["admin"] = bool(p.get("admin")), False
             data["admins"] = {"ids": sorted({bare(i) for p in people if p.get("admin")
                                              for i in (p.get("id"), p.get("phone"), p.get("lid")) if i}), "at": iso(now)}
             data["participants"] = [{"ids": sorted({bare(i) for i in (p.get("id"), p.get("phone"), p.get("lid")) if i}),
