@@ -7,6 +7,9 @@ from datetime import datetime, timedelta
 from statistics import median
 from zoneinfo import ZoneInfo
 
+from .bank import given_name, short_name
+from .store import plain
+
 DAY = timedelta(days=1)
 CASH, SAVED = "Efectivo", "Ahorro"
 SHAREABLE = ("Comida fuera", "Ocio", "Transporte", "Supermercado", "Café y snacks", "Suscripciones", "Casa")
@@ -34,6 +37,16 @@ class Move:
     split: "Split | None" = None
     settles: "Split | None" = None
     canceled: bool = False
+    name: str = ""
+    given: str = ""
+    through: str | None = None
+
+
+@dataclass
+class Passing:
+    sender: Move
+    receiver: Move | None
+    deposits: list[Move]
 
 
 @dataclass
@@ -122,17 +135,19 @@ def month_start(at: datetime, back: int = 0) -> datetime:
 
 class Picture:
     def __init__(self, moves: list[Move], now: datetime, tz: ZoneInfo, fixes: dict | None = None,
-                 stated: tuple[datetime, float] | None = None):
+                 stated: tuple[datetime, float] | None = None, cash: tuple[datetime, float] | None = None):
         fixes = fixes or {}
         self.now, self.tz = now.astimezone(tz), tz
         self.ignored, self.categories = set(fixes.get("ignored") or []), fixes.get("categories") or {}
-        self.learned = fixes.get("learned") or {}
+        self.learned, self.names = fixes.get("learned") or {}, fixes.get("names") or {}
+        self.not_mine = set(fixes.get("not_mine") or [])
+        self.passing: list[Passing] = []
         self.moves = self._clean(moves)
         self.has_credit = any(m.kind == "spend" and m.via == "credit" for m in self.moves)
         self.payday = self._payday()
         self.fixed = self._fixed()
         self.splits = self._splits()
-        self.spans, self.cash_per_day, self.wallet = self._cash()
+        self.spans, self.cash_per_day, self.wallet = self._cash(cash)
         self.fixed_labels = {f.label for f in self.fixed}
         self.everyday = self._everyday()
         self.balance = self._balance(stated)
@@ -140,8 +155,13 @@ class Picture:
 
     def _clean(self, moves: list[Move]) -> list[Move]:
         kept: list[Move] = []
-        for m in sorted((m for m in moves if m.at <= self.now + timedelta(minutes=1)), key=lambda m: m.at):
+        moves = sorted((m for m in moves if m.at <= self.now + timedelta(minutes=1)), key=lambda m: m.at)
+        self._one_label_each(moves)
+        for m in moves:
             m.at = m.at.astimezone(self.tz)
+            m.given = self.names.get(m.label) or (given_name(m.label) if m.person else m.label)
+            m.name = self.names.get(m.label) or (short_name(m.label) if m.person else m.label)
+            m.through = None
             m.category = self.categories.get(m.label) or (
                 m.category if m.category != "Otros" or m.person else self.learned.get(m.label, m.category))
             m.split = m.settles = None
@@ -158,13 +178,65 @@ class Picture:
                              and (k.label == m.label or m.label == "Reverso")), None)
                 if paid:
                     paid.canceled = m.canceled = True
-            if m.kind == "in" and not m.salary:
+        self._set_aside(kept)
+        for m in kept:
+            if m.kind == "in" and not m.salary and not m.canceled:
                 sent = next((k for k in kept if k.kind == "spend" and k.via == "transfer" and k.amount == m.amount
                              and abs(k.at - m.at) < timedelta(minutes=15) and not k.canceled), None)
                 if sent:
                     sent.canceled = m.canceled = True
         self._follow_concepts(kept)
         return kept
+
+    def _one_label_each(self, moves: list[Move]) -> None:
+        first: dict[str, str] = {}
+
+        def same(label: str) -> str:
+            return " ".join(sorted(plain(label).split()))
+        for m in moves:
+            if m.person:
+                m.label = first.setdefault(same(m.label), m.label)
+        self.categories = {first.get(same(label), label): category for label, category in self.categories.items()}
+        self.names = {first.get(same(label), label): name for label, name in self.names.items()}
+
+    def _set_aside(self, moves: list[Move]) -> None:
+        deposits = defaultdict(list)
+        for m in moves:
+            if m.kind == "in" and not m.salary and not m.canceled:
+                deposits[m.label].append(m)
+        for label, pays in deposits.items():
+            if f"not_mine:{label}" in self.ignored:
+                continue
+            claimed: list[Move] = []
+            runs = []
+            for pay in pays:
+                run = self._passed_on(pay, [m for m in moves if m not in claimed])
+                claimed += run
+                runs.append(run)
+            receivers = Counter(run[0].label for run in runs if run)
+            receiver, times = receivers.most_common(1)[0] if receivers else ("", 0)
+            if label not in self.not_mine and (times < 2 or times <= len(pays) / 2):
+                continue
+            sent = [m for run in runs if run and run[0].label == receiver for m in run]
+            for m in pays:
+                m.canceled, m.through = True, sent[0].name if sent else ""
+            for m in sent:
+                m.canceled, m.through = True, pays[0].name
+            self.passing.append(Passing(pays[-1], sent[-1] if sent else None, pays))
+
+    @staticmethod
+    def _passed_on(pay: Move, moves: list[Move]) -> list[Move]:
+        sent = defaultdict(list)
+        for m in moves:
+            if m.kind == "spend" and m.via == "transfer" and m.person and not m.canceled and m.label != pay.label \
+                    and timedelta(0) <= m.at - pay.at < 3 * DAY:
+                sent[m.label].append(m)
+        for outs in sent.values():
+            for start in range(len(outs)):
+                for end in range(start + 1, len(outs) + 1):
+                    if abs(sum(m.amount for m in outs[start:end]) - pay.amount) < 0.005:
+                        return outs[start:end]
+        return []
 
     def _follow_concepts(self, moves: list[Move]) -> None:
         told = defaultdict(Counter)
@@ -290,16 +362,18 @@ class Picture:
             split.closed = f"paid:{split.buy.id}" in self.ignored
         return list(splits.values())
 
-    def _cash(self) -> tuple[list[Span], float, float]:
-        visits = [m for m in self.moves if m.kind == "cash" and not m.canceled]
-        if not visits:
+    def _cash(self, stated: tuple[datetime, float] | None) -> tuple[list[Span], float, float]:
+        held = [(m.at, m.amount, 0.0) for m in self.moves if m.kind == "cash" and not m.canceled]
+        if stated:
+            held = sorted([*held, (stated[0].astimezone(self.tz), stated[1], stated[1])], key=lambda each: each[0])
+        if not held:
             return [], 0.0, 0.0
-        spans = [Span(a.at, b.at, a.amount) for a, b in zip(visits, visits[1:])]
-        recent, last = spans[-6:], visits[-1]
+        spans = [Span(a[0], b[0], max(0.0, a[1] - b[2])) for a, b in zip(held, held[1:])]
+        recent, (at, amount, _) = spans[-6:], held[-1]
         days = sum((s.end - s.start) / DAY for s in recent)
-        per_day = sum(s.amount for s in recent) / days if days >= 3 else last.amount / 14
-        spans.append(Span(last.at, last.at + DAY * (last.amount / per_day), last.amount, True))
-        return spans, round(per_day, 2), round(max(0.0, last.amount - per_day * ((self.now - last.at) / DAY)), 2)
+        per_day = sum(s.amount for s in recent) / days if days >= 3 else amount / 14
+        spans.append(Span(at, at + DAY * (amount / per_day if per_day else 14), amount, True))
+        return spans, round(per_day, 2), round(max(0.0, amount - per_day * ((self.now - at) / DAY)), 2)
 
     def cash_spent(self, start: datetime, end: datetime) -> float:
         end = min(end, self.now)

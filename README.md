@@ -69,6 +69,10 @@ of the transfer (and of the other transfers to that person), and the model for s
 to the person: one WhatsApp poll with the Sunday message, about the shop or person with the most money, and the page's
 «¿En qué fue?», one tap each.
 
+Money that only passes through does not count: when someone's deposits go out whole to the same person within three days,
+twice or more, neither the deposit nor the transfers are the person's income or spending. «No es mía» and «Sí es mía»
+correct it. A person the bank writes with the surnames first and with the names first is one person, and can be renamed.
+
 When it writes: Sundays at 19:00 (the week), the 1st at 9:00 (the month that closed), and any day a charge repeats, a
 subscription goes up, a payday lands or the money will not last. It answers questions about any of the last months: spent,
 received, latest movements, fixed payments, who owes.
@@ -91,7 +95,7 @@ What leaves the mailbox and what stays:
 - «Borra mis finanzas», the page's «Borrar mis movimientos» or removing Anton from the group deletes everything and turns the script
   off.
 
-Most notices carry no balance. Until you type it once on the page, the forecast counts from your last payday; without a payday there is no forecast
+Most notices carry no balance. Until you type it once on the page or tell Anton (cash too), the forecast counts from your last payday; without a payday there is no forecast
 until then, and the page compares months instead.
 
 The reader knows the formats of Pichincha, Deuna, Produbanco, Diners and the usual ways to word a purchase, a withdrawal

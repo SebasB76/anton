@@ -193,7 +193,19 @@ GIVEN_NAMES = set(
     "pablo pamela paola patricia patricio paul paula paulina pedro rafael ramon raul rebeca ricardo roberto rocio rodrigo "
     "ronald rosa ruben samantha samuel sandra santiago sara saul sebastian sergio silvia sofia solange sonia stefany "
     "steven susana teresa tomas valentina valeria vanessa veronica vicente victor victoria viviana walter wendy wilson "
-    "xavier ximena yadira yolanda zoila".split())
+    "xavier ximena yadira yolanda zoila "
+    "abel abigail alba alan amalia amelia ambar anabel anahi angelica angelo aracely armando ashly aurora barbara "
+    "beatriz belen benjamin bernardo betty blanca brenda byron carlota cecibel celeste cinthya clara claudia cristobal "
+    "cynthia damian danilo danny darwin debora delia derian dennis dolores edgar edwin efrain elias elisa elsa elvis "
+    "emanuel emma enma ernestina esperanza estela ester eugenia evelyn ezequiel fanny fatima federico felix fernan "
+    "freddy galo geovanny geovanna german gilda gina gladys gloria graciela gregorio grace guadalupe hernan hilda holger "
+    "humberto irene iris irma israel italo ivette jairo janeth jean jefferson jenny jeremy joaquina johan johnny jonas "
+    "josefa josefina jostin karol kathy katty kenia kimberly lady leidy lenin leonor lidia liliana lilian lisbeth "
+    "lizbeth lola lorenzo luciana luciano luz magdalena maira manuela marcia margoth mariela marina marilyn maritza marisol "
+    "mayra melany miriam mirian moises monserrate narcisa nataly nathalia nelly nelson nestor nieves nora norma octavio "
+    "olga orlando pilar priscila ramiro rebecca regina renato rene rita robert robinson rodolfo rosalia roxana "
+    "ruth salome segundo selena silvana simon sixto stalin stephany susy tania tatiana valentin vanesa vinicio virginia "
+    "washington wellington william wladimir yajaira yuliana yuri zulema".split())
 SAFE_WORDS = set(" ".join(LABEL_KIND).split()) | set(
     "a al con de del el en es esta este fue ha has hemos la las le les lo los no o para por que se si sin su sus te tu tus "
     "un una y ya usted estimado estimada cliente hola aviso avisos notificacion notificaciones informamos informa "

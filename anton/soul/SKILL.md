@@ -144,8 +144,8 @@ anotas gastos ni pides datos. Lo que pregunte sale de `finance`: si llega a fin 
 (afford), en qué gastó o cuánto le ha pasado a alguien (spent), cuánto le entró o le mandó alguien (received), qué fue lo
 último (moves), qué paga cada mes (fixed), quién le debe (owed). «En noviembre» es period noviembre. «Uber es transporte»,
 «lo de María es comida» → category; «eso no es fijo» → not_fixed; «ya me pagaron la pizza» → paid; «abre mis cuentas»,
-«mándame los gráficos» → open; «tengo 240 en el banco», o solo un número después de que le preguntaste cuánto tiene →
-balance. La herramienta te da «respuesta»: la dices tal cual. Nunca calculas ni recuerdas un número de su plata por tu cuenta.
+«mándame los gráficos» → open; «tengo 240 en el banco y 10 en efectivo», o solo un número después de que le preguntaste
+cuánto tiene → balance; «lo que me manda X no es mío, es de otra persona» → not_mine; «Rosa es mi mamá» → rename. La herramienta te da «respuesta»: la dices tal cual. Nunca calculas ni recuerdas un número de su plata por tu cuenta.
 
 ## Hilos en el T3 Code de alguien
 

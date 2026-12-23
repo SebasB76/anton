@@ -198,8 +198,10 @@ def _moves(conn: sqlite3.Connection, chat: str) -> list[Move]:
 
 def picture(conn: sqlite3.Connection, chat: str, data: dict, now: datetime) -> Picture:
     stated = data.get("stated")
+    cash = data.get("cash")
     return Picture(_moves(conn, chat), now, settings.tz(), {**data["fixes"], "learned": data.get("learned")},
-                   (parse(stated["at"]), stated["amount"]) if stated else None)
+                   (parse(stated["at"]), stated["amount"]) if stated else None,
+                   (parse(cash["at"]), cash["amount"]) if cash else None)
 
 
 def receive(key: str, body: dict, now: datetime) -> dict:
@@ -361,7 +363,7 @@ def noticed(p: Picture) -> list[dict]:
     people = [g for g in groups.values() if g[0].person and len(g) > 1]
     if people:
         top = max(people, key=total)
-        note(total(top), "person", f"Le pasaste *{usd(round(total(top)))}* a {bank.short_name(top[0].label)} {period}, en "
+        note(total(top), "person", f"Le pasaste *{usd(round(total(top)))}* a {top[0].name} {period}, en "
                                    f"{len(top)} transferencias.", label=top[0].label)
     month = p.month()
     if month.same_days is not None and month.end > p.now:
@@ -392,8 +394,12 @@ def noticed(p: Picture) -> list[dict]:
     if sent:
         top = max(sent, key=lambda g: sum(m.amount for m in g))
         amount = sum(m.amount for m in top)
-        note(amount / 10, "sender", f"{bank.short_name(top[0].label)} te mandó *{usd(round(amount))}* {period}, en {len(top)} "
+        note(amount / 10, "sender", f"{top[0].name} te mandó *{usd(round(amount))}* {period}, en {len(top)} "
                                    "transferencias.", label=top[0].label)
+    for each in p.passing:
+        if each.receiver and each.sender.at >= since:
+            note(each.sender.amount / 20, "through", f"Lo que te llega de {each.sender.name} se lo pasas a "
+                 f"{each.receiver.name}: no lo cuento como tuyo.", label=each.sender.label)
     if len(p.spans) > 2:
         note(p.cash_per_day * 7 / 2, "cash", f"En efectivo se te van unos *{usd(round(p.cash_per_day * 7))}* por semana.")
     return [item for _, item in sorted(found, key=lambda each: -each[0])]
@@ -477,7 +483,7 @@ def _react(p: Picture, data: dict, fresh: list[str]) -> tuple | None:
 
 
 def _split_text(split: money.Split) -> str:
-    names = listed([bank.given_name(m.label) for m in split.paid])
+    names = listed([m.given for m in split.paid])
     text = f"{names} te {'pagó' if len(split.paid) == 1 else 'pagaron'} su parte de {split.buy.label}."
     if split.missing > 0:
         text += f" Te falta cobrar {usd(split.share)} a {'1 persona' if split.missing == 1 else f'cada una de {split.missing} personas'}."
@@ -505,10 +511,6 @@ def monthly(p: Picture) -> str:
     return "\n".join(lines)
 
 
-def _shown(m: Move) -> str:
-    return bank.short_name(m.label) if m.person else m.label
-
-
 def _question(p: Picture, data: dict) -> tuple | None:
     asked = data.setdefault("asked", [])
     group_ = next((g for g in p.unsorted(p.now - 30 * DAY) if g[0].label not in asked), None)
@@ -517,7 +519,7 @@ def _question(p: Picture, data: dict) -> tuple | None:
     first = group_[0]
     asked.append(first.label)
     total = f"En 30 días van {usd(round(sum(p.cost(m) for m in group_), 2))}."
-    about = f"¿Para qué es lo que le pasas a {_shown(first)}?" if first.via == "transfer" else f"¿Qué compras en {_shown(first)}?"
+    about = f"¿Para qué es lo que le pasas a {first.name}?" if first.via == "transfer" else f"¿Qué compras en {first.name}?"
     return f"{about} {total}", "", f"{ASK}{first.label}"
 
 
@@ -527,14 +529,15 @@ def vote(chat: str, poll: str, option: str, voters: list[str], now: datetime) ->
         label = (data or {}).get("polls", {}).get(poll)
         if not label or option not in ASKED or not set(aliases(voters)) & set(aliases(data["owner"])):
             return
-        last = next((m for m in reversed(_moves(conn, chat)) if m.label == label and m.kind == "spend"), None)
+        last = next((m for m in reversed(picture(conn, chat, data, now).moves) if m.label == label and m.kind == "spend"),
+                    None)
         if last is None:
             return
         other = "Transferencias" if last.via == "transfer" else "Otros"
         set_category(data, label, other if option == SOMETHING_ELSE else option)
         _save(conn, chat, data)
         left = len(picture(conn, chat, data, now).unsorted(now - 30 * DAY))
-    text = f"Listo, lo de {_shown(last)} {f'se queda en {other}' if option == SOMETHING_ELSE else f'va en {option}'}."
+    text = f"Listo, lo de {last.name} {f'se queda en {other}' if option == SOMETHING_ELSE else f'va en {option}'}."
     if left:
         note(chat, f"{text} Me {'falta' if left == 1 else 'faltan'} {left} por ordenar.", now, "Ordenar el resto", "unsorted")
     else:
@@ -680,10 +683,26 @@ def ignore(data: dict, key: str) -> None:
         data["fixes"]["ignored"].append(key)
 
 
-def state_balance(data: dict, amount, now: datetime) -> None:
-    if type(amount) not in (int, float) or not 0 <= amount < 1e9:
-        raise GroupError("dime cuánto tienes en el banco, en dólares.")
-    data["stated"] = {"at": iso(now), "amount": round(float(amount), 2)}
+def state_balance(data: dict, amount, cash, now: datetime) -> None:
+    told = {"stated": amount, "cash": cash}
+    if amount is None and cash is None or any(value is not None and (type(value) not in (int, float) or not 0 <= value < 1e9)
+                                              for value in told.values()):
+        raise GroupError("dime cuánto tienes en el banco o en efectivo, en dólares.")
+    data.update({name: {"at": iso(now), "amount": round(float(value), 2)} for name, value in told.items() if value is not None})
+
+
+def set_mine(data: dict, label: str, mine: bool) -> None:
+    fixes, key = data["fixes"], f"not_mine:{label}"
+    fixes["not_mine"] = [each for each in fixes.get("not_mine", []) if each != label] + ([] if mine else [label])
+    fixes["ignored"] = [each for each in fixes["ignored"] if each != key] + ([key] if mine else [])
+
+
+def rename(data: dict, label: str, name: str) -> None:
+    names, name = data["fixes"].setdefault("names", {}), " ".join(name.replace("*", " ").split())[:30]
+    if name:
+        names[label] = name
+    else:
+        names.pop(label, None)
 
 
 def serve(name: str, body: dict, cookie: str, now: datetime) -> tuple[dict, str | None]:
@@ -711,7 +730,11 @@ def serve(name: str, body: dict, cookie: str, now: datetime) -> tuple[dict, str 
         elif name == "restore":
             data["fixes"]["ignored"] = [k for k in data["fixes"]["ignored"] if body.get("key") not in (None, k)]
         elif name == "balance":
-            state_balance(data, body.get("amount"), now)
+            state_balance(data, body.get("amount"), body.get("cash"), now)
+        elif name == "mine":
+            set_mine(data, str(body.get("label") or "")[:60], body.get("mine") is True)
+        elif name == "rename":
+            rename(data, str(body.get("label") or "")[:60], str(body.get("name") or ""))
         elif name == "forget":
             conn.commit()
             stop(chat)
@@ -772,7 +795,7 @@ def page(conn: sqlite3.Connection, chat: str, data: dict, now: datetime) -> dict
     missed = conn.execute("SELECT COUNT(*) n FROM finance_mails WHERE chat = ? AND result = 'unread'", (chat,)).fetchone()["n"]
 
     def shown(m: Move) -> dict:
-        return {"id": m.id, "at": iso(m.at), "label": m.label, "name": bank.short_name(m.label) if m.person else m.label,
+        return {"id": m.id, "at": iso(m.at), "label": m.label, "name": m.name, "through": m.through,
                 "person": m.person, "amount": m.amount, "category": m.category,
                 "in": m.kind in ("in", "refund"), "spend": p.is_spend(m), "canceled": m.canceled, "kind": m.kind,
                 "share": m.split.share if m.split else None, "people": m.split.people if m.split else None,
@@ -790,7 +813,9 @@ def page(conn: sqlite3.Connection, chat: str, data: dict, now: datetime) -> dict
                   "before": p.running(month.before, month.start) if month.same_days is not None else []},
         "noticed": noticed(p), "choices": ASKED[:-1], "unsorted": [
             {**shown(g[-1]), "total": round(sum(p.cost(m) for m in g), 2), "times": len(g)} for g in p.unsorted(p.now - 30 * DAY)],
-        "balance": p.balance, "stated": bool(data.get("stated")), "wallet": p.wallet if p.spans else None,
+        "balance": p.balance, "stated": bool(data.get("stated")), "passing": [
+            {"label": each.sender.label, "name": each.sender.name, "to": each.receiver.name if each.receiver else None,
+             "times": len(each.deposits), "amount": each.sender.amount} for each in p.passing], "wallet": p.wallet if p.spans else None,
         "bills": [{"label": b.label, "amount": b.amount, "at": iso(b.next)} for b in p.bills],
         "days": [{"at": iso(d), "bank": round(p.bank_spent(d, d + DAY), 2), "cash": round(p.cash_spent(d, d + DAY), 2)}
                  for d in days],
@@ -804,7 +829,7 @@ def page(conn: sqlite3.Connection, chat: str, data: dict, now: datetime) -> dict
         "fixed": [{"label": f.label, "amount": f.amount, "day": f.day, "times": f.times} for f in p.fixed],
         "splits": [{"id": s.buy.id, "label": s.buy.label, "amount": s.buy.amount, "people": s.people, "share": s.share,
                     "missing": s.missing, "closed": s.closed, "at": iso(s.buy.at), "paid": [
-                        {"name": bank.given_name(m.label), "amount": m.amount, "at": iso(m.at)} for m in s.paid]}
+                        {"name": m.given, "amount": m.amount, "at": iso(m.at)} for m in s.paid]}
                    for s in sorted(p.splits, key=lambda s: s.buy.at, reverse=True)[:12]],
         "payday": {"name": p.payday.name, "label": p.payday.label, "amount": p.payday.amount, "days": p.payday.days,
                    "next": iso(p.payday.next)} if p.payday else None,
@@ -836,13 +861,14 @@ def answer(chat: str, args: dict, ids: list[str], name: str, now: datetime) -> d
     with _changing() as conn:
         data = _data(conn, chat)
         if action == "balance":
-            state_balance(data, args.get("amount"), now)
+            state_balance(data, args.get("amount"), args.get("cash"), now)
             _save(conn, chat, data)
         p = picture(conn, chat, data, now)
         if not p.moves:
             raise GroupError("todavía no llega ningún aviso de su banco: sin eso no sabes nada de su plata.")
-        if action in ("category", "not_fixed", "not_split", "paid"):
-            done = _correct(p, data, action, str(args.get("what") or ""), str(args.get("category") or ""))
+        if action in ("category", "not_fixed", "not_split", "paid", "not_mine", "mine", "rename"):
+            done = _correct(p, data, action, str(args.get("what") or ""),
+                            str(args.get("name" if action == "rename" else "category") or ""))
             _save(conn, chat, data)
             return {"respuesta": _in_markdown(done)}
     return {"respuesta": _in_markdown(_reply(p, action, args)), "nota": "Dilo así, sin agregar números ni consejos."}
@@ -852,10 +878,10 @@ def _in_markdown(text: str) -> str:
     return text.replace("*", "**")
 
 
-def _correct(p: Picture, data: dict, action: str, what: str, category: str) -> str:
+def _correct(p: Picture, data: dict, action: str, what: str, value: str) -> str:
     if action in ("not_split", "paid"):
         splits = [s for s in reversed(p.splits) if action == "not_split" or s.missing > 0]
-        split = next((s for s in splits if _called(what, s.buy.label)), splits[0] if len(splits) == 1 and not what else None)
+        split = next((s for s in splits if _called(what, s.buy)), splits[0] if len(splits) == 1 and not what else None)
         if not split:
             raise GroupError(f"no hay una compra dividida que se llame «{what}»."
                              if what else "dime qué compra dividida es, en «what».")
@@ -864,20 +890,27 @@ def _correct(p: Picture, data: dict, action: str, what: str, category: str) -> s
             return f"Listo, ya no te deben nada de {split.buy.label}."
         ignore(data, f"split:{split.buy.id}")
         return f"{split.buy.label} cuenta completo: {usd(split.buy.amount)}."
-    found = next((m for m in reversed(p.moves) if _called(what, m.label)), None)
+    found = next((m for m in reversed(p.moves) if _called(what, m)
+                  and (m.kind == "in" or action not in ("not_mine", "mine"))), None)
     if not found:
         raise GroupError(f"no hay movimientos de «{what}».")
     label = found.label
     if action == "not_fixed":
         ignore(data, f"fixed:{label}")
         return f"{label} salió de pagos fijos."
-    set_category(data, label, next((c for c in CATEGORIES if plain(c) == plain(category)), category))
-    return f"{_shown(found)} pasó a {data['fixes']['categories'][label]}."
+    if action in ("not_mine", "mine"):
+        set_mine(data, label, action == "mine")
+        return f"Listo, lo que te llega de {found.name} {'cuenta otra vez' if action == 'mine' else 'ya no cuenta'} como tuyo."
+    if action == "rename":
+        rename(data, label, value)
+        return f"Listo, {found.name} ahora es {data['fixes']['names'].get(label, found.label)}."
+    set_category(data, label, next((c for c in CATEGORIES if plain(c) == plain(value)), value))
+    return f"{found.name} pasó a {data['fixes']['categories'][label]}."
 
 
-def _called(what: str, label: str) -> bool:
-    want, words = plain(what), plain(label)
-    return bool(want) and (want in words or set(want.split()) <= set(words.split()))
+def _called(what: str, m: Move) -> bool:
+    want, words = [w for w in plain(what).split() if w not in ("mi", "mis", "la", "el", "de", "a")], plain(f"{m.name} {m.label}")
+    return bool(want) and (" ".join(want) in words or set(want) <= set(words.split()))
 
 
 def _reply(p: Picture, action: str, args: dict) -> str:
@@ -905,7 +938,9 @@ def _reply(p: Picture, action: str, args: dict) -> str:
     if action == "fixed":
         return _fixed(p)
     if action == "balance":
-        return "\n".join(filter(None, [f"Saldo guardado: *{usd(p.balance)}*.", arrival(p)]))
+        told = [f"*{usd(p.balance)}* en el banco" if args.get("amount") is not None else "",
+                f"*{usd(p.wallet)}* en efectivo" if args.get("cash") is not None else ""]
+        return "\n".join(filter(None, [f"Listo, tienes {listed([each for each in told if each])}.", arrival(p)]))
     if action == "status":
         return "\n".join(filter(None, [arrival(p), month_line(p)]))
     raise GroupError("no conozco esa acción.")
@@ -928,21 +963,22 @@ def _span(p: Picture, period: str) -> tuple[datetime, datetime, str]:
 
 def _received(p: Picture, period: str, what: str) -> str:
     start_at, end_at, when = _span(p, period)
-    hits = [m for m in p.moves if m.kind == "in" and not m.canceled and start_at <= m.at < end_at
-            and (_called(what, m.label) if what else not m.settles)]
+    hits = [m for m in p.moves if m.kind == "in" and start_at <= m.at < end_at and (
+        _called(what, m) and (not m.canceled or m.through is not None) if what else not m.canceled and not m.settles)]
     if not hits:
         return f"No veo {f'transferencias de {what}' if what else 'plata que te haya entrado'} {when}."
-    names = {_shown(m) for m in hits}
+    names = {m.name for m in hits}
     who = f"{names.pop()} te mandó" if what and len(names) == 1 else "Te entraron"
-    return f"{who} *{usd(sum(m.amount for m in hits))}* {when}, en {count(len(hits), 'depósito', 'depósitos')}."
+    return f"{who} *{usd(sum(m.amount for m in hits))}* {when}, en {count(len(hits), 'depósito', 'depósitos')}." \
+           + (" No la cuento como tuya." if all(m.through is not None for m in hits) else "")
 
 
 def _latest(p: Picture, what: str) -> str:
-    hits = [m for m in reversed(p.moves) if not m.canceled and (not what or _called(what, m.label)
+    hits = [m for m in reversed(p.moves) if (not m.canceled or m.through is not None) and (not what or _called(what, m)
                                                                 or plain(what) == plain(m.category))][:5]
     if not hits:
         return f"No veo movimientos de {what}."
-    return "\n".join(f"• {short_date(m.at)}: {_shown(m)}, {'+' if m.kind in ('in', 'refund') else ''}{usd(m.amount)}"
+    return "\n".join(f"• {short_date(m.at)}: {m.name}, {'+' if m.kind in ('in', 'refund') else ''}{usd(m.amount)}"
                      for m in hits)
 
 
@@ -962,10 +998,10 @@ def _spent(p: Picture, period: str, what: str) -> str:
         category = next(((c, v) for c, v in categories if want in plain(c)), None)
         if category:
             return f"Gastaste *{usd(round(category[1]))}* {WHERE[category[0]]} {when}."
-        hits = [m for m in p.spends(start_at, end_at) if _called(what, m.label)]
+        hits = [m for m in p.spends(start_at, end_at) if _called(what, m)]
         if not hits:
             return f"No veo gastos de {what} {when}."
-        total, name = usd(sum(p.cost(m) for m in hits)), _shown(hits[-1]) if len({m.label for m in hits}) == 1 else what
+        total, name = usd(sum(p.cost(m) for m in hits)), hits[-1].name if len({m.label for m in hits}) == 1 else what
         if all(m.via == "transfer" for m in hits):
             return f"Le pasaste *{total}* a {name} {when}, en {count(len(hits), 'transferencia', 'transferencias')}."
         return f"Gastaste *{total}* en {name} {when}, en {count(len(hits), 'compra', 'compras')}."
