@@ -123,14 +123,13 @@ def listed(chat: str) -> dict:
                           for r in rows]}
 
 
-def start() -> None:
-    threading.Thread(target=_run, name="anton-x", daemon=True).start()
+def start(unloaded: threading.Event) -> None:
+    threading.Thread(target=_run, args=(unloaded,), name="anton-x", daemon=True).start()
 
 
-def _run() -> None:
+def _run(unloaded: threading.Event) -> None:
     failing: dict[str, float] = {}
-    while True:
-        time.sleep(settings.seconds("ANTON_X_POLL", POLL).total_seconds())
+    while not unloaded.wait(settings.seconds("ANTON_X_POLL", POLL).total_seconds()):
         try:
             check(failing)
         except Exception:

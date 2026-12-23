@@ -6,10 +6,10 @@ import json
 import logging
 import secrets
 import threading
-import time
 import urllib.error
 import urllib.request
 import uuid
+from contextlib import contextmanager
 from urllib.parse import urlencode, urlsplit
 
 from . import bridge, group, settings
@@ -46,11 +46,11 @@ class Revoked(AgentError):
 
 
 def _http(url: str, data: dict | None = None, *, form: bool = False, headers: dict | None = None,
-          timeout: float = 30) -> tuple[dict, bytes]:
+          timeout: float = 30, method: str = "") -> tuple[dict, bytes]:
     body = None
     if data is not None:
         body = urlencode(data).encode() if form else json.dumps(data).encode()
-    req = urllib.request.Request(url, data=body, method="POST" if body is not None else "GET", headers={
+    req = urllib.request.Request(url, data=body, method=method or ("POST" if body is not None else "GET"), headers={
         "Content-Type": "application/x-www-form-urlencoded" if form else "application/json", "User-Agent": "anton/1.0",
         **(headers or {})})
     try:
@@ -258,7 +258,9 @@ def finish_link(state: str, code: str) -> tuple[str, bool]:
         raise AgentError("T3 Code no entregó el acceso.")
     waiting = asked(row["person"])
     try:
-        label = str(call({**row, "token": token}, "t3_environment_read", {}).get("label") or "")
+        linked = {**row, "token": token}
+        with _session(linked) as session:
+            label = str(call(linked, "t3_environment_read", {}, session).get("label") or "")
     except AgentError as exc:
         log.info("un T3 Code no dijo el nombre de su compu: %s", exc)
         label = ""
@@ -288,9 +290,13 @@ def _forget(row) -> None:
             log.warning("no pude revocar el acceso a un T3 Code: %s", exc)
 
 
+def _headers(row, session: str) -> dict:
+    return {"Authorization": f"Bearer {row['token']}", "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": "2025-06-18", **({"Mcp-Session-Id": session} if session else {})}
+
+
 def _rpc(row, messages: list[dict], session: str = "") -> tuple[str, dict]:
-    headers = {"Authorization": f"Bearer {row['token']}", "Accept": "application/json, text/event-stream",
-               "MCP-Protocol-Version": "2025-06-18", **({"Mcp-Session-Id": session} if session else {})}
+    headers = _headers(row, session)
     answers = {}
     for message in messages:
         got, raw = _http(f"{row['base']}/mcp", message, headers=headers)
@@ -316,8 +322,20 @@ def _open(row) -> str:
     return session
 
 
-def call(row, tool: str, args: dict, session: str = "") -> dict:
-    session = session or _open(row)
+@contextmanager
+def _session(row):
+    session = _open(row)
+    try:
+        yield session
+    finally:
+        if session:
+            try:
+                _http(f"{row['base']}/mcp", headers=_headers(row, session), timeout=10, method="DELETE")
+            except AgentError as exc:
+                log.info("un T3 Code no cerró la sesión de Anton: %s", exc)
+
+
+def call(row, tool: str, args: dict, session: str) -> dict:
     answer = _rpc(row, [{"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                          "params": {"name": tool, "arguments": args}}], session)[1].get(2) or {}
     result = answer.get("result") or {}
@@ -373,7 +391,8 @@ def _launch(ids: list[str], ask: dict) -> dict | None:
         if not row["token"]:
             continue
         try:
-            return _run(row, ask, last)
+            with _session(row) as session:
+                return _run(row, ask, last, session)
         except Revoked:
             _drop_token(row)
         except Unreachable:
@@ -381,9 +400,8 @@ def _launch(ids: list[str], ask: dict) -> dict | None:
     return None
 
 
-def _run(row, ask: dict, last) -> dict:
+def _run(row, ask: dict, last, session: str) -> dict:
     request, project = ask["request"], ask["project"]
-    session = _open(row)
     if last is not None:
         call(row, "t3_thread_send", {"threadId": last["id"], "message": request}, session)
         with connect() as db:
@@ -418,13 +436,12 @@ def _run(row, ask: dict, last) -> dict:
             "línea: cuando termine, su resultado llega aquí solo."}
 
 
-def start() -> None:
-    threading.Thread(target=_watch, name="anton-agents", daemon=True).start()
+def start(unloaded: threading.Event) -> None:
+    threading.Thread(target=_watch, args=(unloaded,), name="anton-agents", daemon=True).start()
 
 
-def _watch() -> None:
-    while True:
-        time.sleep(settings.seconds("ANTON_AGENT_POLL", 20).total_seconds())
+def _watch(unloaded: threading.Event) -> None:
+    while not unloaded.wait(settings.seconds("ANTON_AGENT_POLL", 20).total_seconds()):
         try:
             watch()
         except Exception:
@@ -443,7 +460,8 @@ def watch() -> None:
                           "ON a.person = t.person AND a.base = t.base AND a.token <> '' WHERE t.open = 1").fetchall()
     for row in rows:
         try:
-            _check(row)
+            with _session(row) as session:
+                _check(row, session)
         except Revoked:
             _drop_token(row)
             t3 = _whose(row["person"], row["asker"], "tu T3 Code")
@@ -500,11 +518,11 @@ def _say(row, text: str) -> None:
         log.warning("aviso de un hilo sin enviar: %s", exc)
 
 
-def _full_text(row, item: dict) -> str:
+def _full_text(row, item: dict, session: str) -> str:
     text = item["text"]
     while item.get("textTruncated"):
         rest = call(row, "t3_thread_read", {"threadId": row["id"], "itemId": item.get("itemId"),
-                                            "textOffset": item.get("nextTextOffset"), "maxCharsPerItem": 20000})
+                                            "textOffset": item.get("nextTextOffset"), "maxCharsPerItem": 20000}, session)
         item = next(iter(rest.get("items") or []), {})
         if not item.get("text"):
             raise AgentError("T3 Code no entregó el mensaje completo de un hilo")
@@ -512,8 +530,8 @@ def _full_text(row, item: dict) -> str:
     return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
-def _check(row) -> None:
-    read = call(row, "t3_thread_read", {"threadId": row["id"], "limit": 20})
+def _check(row, session: str) -> None:
+    read = call(row, "t3_thread_read", {"threadId": row["id"], "limit": 20}, session)
     info = read.get("thread") or {}
     run = str(info.get("latestRunId") or "")
     if row["down"]:
@@ -527,7 +545,8 @@ def _check(row) -> None:
             return
         asked = []
         for request in questions:
-            got = call(row, "t3_pending_request", {"action": "read", "threadId": row["id"], "requestId": request})
+            got = call(row, "t3_pending_request", {"action": "read", "threadId": row["id"], "requestId": request},
+                       session)
             for q in got.get("questions") or []:
                 options = " / ".join(o.get("label", "") for o in q.get("options") or [])
                 asked.append(f"• {q.get('question') or q.get('header')}" + (f" ({options})" if options else ""))
@@ -543,7 +562,7 @@ def _check(row) -> None:
     items = [i for i in read.get("items") or [] if i.get("type") == "assistant_message" and i.get("text")]
     items.sort(key=lambda i: i.get("position") or 0)
     result = next((i for i in reversed(items) if i.get("runId") == run), None)
-    last = _full_text(row, result) if result else ""
+    last = _full_text(row, result, session) if result else ""
     if not last and info.get("status") != "failed":
         return
     if not last:

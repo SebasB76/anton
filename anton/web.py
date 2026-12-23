@@ -74,6 +74,8 @@ def start() -> None:
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = settings.seconds("ANTON_WEB_TIMEOUT", 30).total_seconds()
+
     def log_message(self, *args):
         pass
 
@@ -293,7 +295,7 @@ def pair(number: str, force: bool = False) -> dict:
     shutil.rmtree(session, ignore_errors=True)
     session.mkdir(parents=True)
     proc = subprocess.Popen(["node", str(settings.PACKAGE / "bridge" / "pair.mjs"), str(session), number],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             env={**os.environ, "BAILEYS_DIR": os.environ.get("ANTON_BAILEYS_DIR", "")})
     _PAIRING.update(proc=proc, code="", lines=[])
     threading.Thread(target=_watch, args=(proc,), daemon=True).start()

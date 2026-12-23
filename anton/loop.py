@@ -19,15 +19,16 @@ FINANCE_RETRY = 30
 
 
 def start(ctx) -> None:
-    threading.Thread(target=_run, args=(ctx,), name="anton-loop", daemon=True).start()
-    agent.start()
-    watch.start()
+    unloaded = threading.Event()
+    ctx.on_unload(unloaded.set)
+    threading.Thread(target=_run, args=(ctx, unloaded), name="anton-loop", daemon=True).start()
+    agent.start(unloaded)
+    watch.start(unloaded)
 
 
-def _run(ctx) -> None:
+def _run(ctx, unloaded: threading.Event) -> None:
     last_rounds = last_quota = finance_from = 0.0
-    while True:
-        time.sleep(TICK)
+    while not unloaded.wait(TICK):
         for step in (lambda: _turns(ctx), _reminders):
             try:
                 step()
