@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -10,6 +11,8 @@ DAY = timedelta(days=1)
 CASH, SAVED = "Efectivo", "Ahorro"
 SHAREABLE = ("Comida fuera", "Ocio", "Transporte", "Supermercado", "Café y snacks", "Suscripciones", "Casa")
 UNNAMED = ("Compra con tarjeta", "Débito", "Débito automático", "Pago", "Transferencia")
+UNSORTED = ("Otros", "Transferencias")
+MANY_PAYEES = re.compile(r"^deuna$|banco|cooperativa", re.I)
 LAST_DAY = 31
 ONE_OFF = 8
 
@@ -38,6 +41,7 @@ class Split:
     buy: Move
     people: int
     paid: list[Move] = field(default_factory=list)
+    closed: bool = False
 
     @property
     def share(self) -> float:
@@ -45,7 +49,7 @@ class Split:
 
     @property
     def missing(self) -> int:
-        return self.people - 1 - len(self.paid)
+        return 0 if self.closed else self.people - 1 - len(self.paid)
 
 
 @dataclass
@@ -122,6 +126,7 @@ class Picture:
         fixes = fixes or {}
         self.now, self.tz = now.astimezone(tz), tz
         self.ignored, self.categories = set(fixes.get("ignored") or []), fixes.get("categories") or {}
+        self.learned = fixes.get("learned") or {}
         self.moves = self._clean(moves)
         self.has_credit = any(m.kind == "spend" and m.via == "credit" for m in self.moves)
         self.payday = self._payday()
@@ -137,7 +142,8 @@ class Picture:
         kept: list[Move] = []
         for m in sorted((m for m in moves if m.at <= self.now + timedelta(minutes=1)), key=lambda m: m.at):
             m.at = m.at.astimezone(self.tz)
-            m.category = self.categories.get(m.label, m.category)
+            m.category = self.categories.get(m.label) or (
+                m.category if m.category != "Otros" or m.person else self.learned.get(m.label, m.category))
             m.split = m.settles = None
             m.canceled = False
             twin = next((k for k in reversed(kept[-12:]) if self._same_notice(k, m)), None)
@@ -157,7 +163,26 @@ class Picture:
                              and abs(k.at - m.at) < timedelta(minutes=15) and not k.canceled), None)
                 if sent:
                     sent.canceled = m.canceled = True
+        self._follow_concepts(kept)
         return kept
+
+    def _follow_concepts(self, moves: list[Move]) -> None:
+        told = defaultdict(Counter)
+        sent = [m for m in moves if m.person and m.kind == "spend" and m.label not in self.categories]
+        for m in sent:
+            if m.category not in UNSORTED:
+                told[m.label][m.category] += 1
+        for m in sent:
+            if m.category in UNSORTED and len(told[m.label]) == 1 and sum(told[m.label].values()) > 1:
+                m.category = next(iter(told[m.label]))
+
+    def unsorted(self, since: datetime) -> list[list[Move]]:
+        groups = defaultdict(list)
+        for m in self.spends(since, self.now + DAY):
+            if m.category in UNSORTED and not MANY_PAYEES.search(m.label) \
+                    and m.label not in (*UNNAMED, *self.categories):
+                groups[m.label].append(m)
+        return sorted(groups.values(), key=lambda g: -sum(self.cost(m) for m in g))
 
     @staticmethod
     def _same_notice(a: Move, b: Move) -> bool:
@@ -261,6 +286,8 @@ class Picture:
                 split = splits.setdefault(best[0].id, Split(best[0], best[1]))
                 split.paid.append(pay)
                 pay.settles = best[0].split = split
+        for split in splits.values():
+            split.closed = f"paid:{split.buy.id}" in self.ignored
         return list(splits.values())
 
     def _cash(self) -> tuple[list[Span], float, float]:

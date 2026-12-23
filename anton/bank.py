@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from .store import plain
 
-READER = 2
+READER = 3
 
 CATEGORIES = {
     "Supermercado": "supermaxi megamaxi comisariato supermercado mercado despensa viveres fruta huevos tia tuti aki "
@@ -163,13 +163,14 @@ CITIES = re.compile(r"\s+(?:guayaquil|quito|duran|samborondon|daule|cuenca|gye|u
                     r"playas|ecuador|amsterdam|dublin|luxembourg|san francisco)$")
 COUNTRY = re.compile(r"\s+(?:ec|ecu|us|usa|nld|irl|lux|gbr|esp|col|per|chl|swe)$")
 PROCESSOR = re.compile(r"^(?:dlc|dl|paypal|pp|py|sp|mp|sq|izi|pmt|ebn|dlocal|google|pay)\s*\*\s*", re.I)
-CLIP = re.compile(r"\s+(?:por|el dia|el \d|con|realizad\w*|a las|mediante|fecha|usando|desde|valor|monto|usd|tarjeta|ha|"
+CLIP = re.compile(r"\s+(?:por|el dia|el \d+|con|realizad\w*|a las|mediante|fecha|usando|desde|valor|monto|usd|tarjeta|ha|"
                   r"te|hacia|en la cuenta|a (?:tu|su) cuenta|en (?:tu|su))\b|\s*[$;(,:]|\s+us\$|\.(?:\s|$)", re.I)
 NOT_A_NAME = re.compile(r"^(?:tu|su|sus|tus|otr[oa]s?|la|las|los|el|un|una|cuenta|traves|nombre|partir|favor|linea|nuestr\w+|"
                         r"est[ea]|"
                         r"credito|debito|efectivo|dinero|forma|acuerdo|fecha|valor|tarjeta|ahorros?|corriente|usd|us|"
                         r"cajero|exito|proceso|manera|parte|banco|caso|transferencia|consumo|compra|pago|retiro|servicios?|"
                         r"exterior|\d.*)\b", re.I)
+NUMBERED_SHOP = re.compile(r"\d{1,4} (?!USD\b|DOLARES\b|CUOTAS\b|DE\b)[A-ZÑ]{3,}")
 SMALL_WORDS = {"de", "del", "la", "las", "los", "y", "el", "en", "e"}
 ACRONYMS = {"kfc", "espol", "cnt", "cnel", "cc", "sa", "iess", "sri", "utpl", "ups", "ucsg", "uees", "ug", "tv", "sas"}
 MONTHS = {name: number for number, name in enumerate(
@@ -340,7 +341,7 @@ def _prose_names(text: str, links: str) -> list[str]:
         name = rest[:max(0, cut.start() - 1)] if cut else rest
         name = re.sub(r"(?i)^(?:(?:el|la)\s+)?(?:establecimiento|comercio|local|tienda|empresa|servicio|"
                       r"compra paquetes?|recarga|planilla(?: de)?|sr\.?a?|señora?)\s+", "", name.strip()).strip(" .\"«»'")
-        if name and len(name) <= 60 and _is_name(name) and not NOT_A_NAME.match(fold(name)):
+        if name and len(name) <= 60 and _is_name(name) and (NUMBERED_SHOP.match(name) or not NOT_A_NAME.match(fold(name))):
             found.append(name)
     return found
 
@@ -389,6 +390,10 @@ def tidy(raw: str) -> str:
 def given_name(full: str) -> str:
     words = full.split()
     return next((w for w in words if plain(w) in GIVEN_NAMES), " ".join(words[:2]))
+
+
+def sounds_like_a_person(label: str) -> bool:
+    return any(word in GIVEN_NAMES for word in plain(label).split())
 
 
 def short_name(full: str) -> str:

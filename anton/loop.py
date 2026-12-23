@@ -42,6 +42,7 @@ def _run(ctx) -> None:
         if time.monotonic() >= finance_from:
             try:
                 finance.tick(settings.now())
+                finance.sort_shops(ctx.llm.complete)
                 delivered = finance.deliver(settings.now())
             except Exception:
                 log.exception("anton-loop: finanzas")

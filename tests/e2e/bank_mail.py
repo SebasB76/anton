@@ -37,6 +37,10 @@ class Mailbox:
                  "Cuenta del débito", "••••1234", "Cargo servicio financiero", "$0.35", "Valor total", "$5.35", *when)
         self.add(at, "Cada $20 de consumo te acerca a ganar $5,000", "Regístrate y participa con tus compras.")
 
+    def sent(self, at: datetime, receiver: str, amount: float, concept: str) -> str:
+        return self.add(at, "Transferencia enviada", f"Realizaste una transferencia a favor de {receiver} por USD "
+                                                     f"{amount:.2f}. Concepto: {concept}")
+
     def income(self, at: datetime, sender: str, amount: float, concept: str) -> str:
         return self.add(at, "Transferencia recibida", "Has recibido una transferencia en tu cuenta.",
                         f"Ordenante: {sender}", f"Monto: $ {amount:.2f}".replace(".", ","), f"Concepto: {concept}",

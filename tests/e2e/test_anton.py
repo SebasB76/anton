@@ -91,11 +91,17 @@ class Script:
     def __init__(self):
         self.next_minute = ""
         self.t3 = ""
+        self.shops: list[str] = []
 
     def __call__(self, req: dict) -> dict:
         messages = req.get("messages") or []
         system = "\n".join(flatten(m.get("content")) for m in messages if m.get("role") == "system")
         users = [i for i, m in enumerate(messages) if m.get("role") == "user"]
+        if system.startswith("Ordenas comercios"):
+            shops = json.loads(flatten(messages[users[-1]].get("content")))
+            self.shops += shops.values()
+            return {"content": "```json\n" + json.dumps({n: "supermercado" if name == "Comercial Prueba" else "No sé"
+                                                         for n, name in shops.items()}) + "\n```"}
         if "Eres **Anton**" not in system or not users:
             return {"content": "Conversación con Anton"}  # auxiliary calls (titles and the like)
         turn = messages[users[-1] + 1:]
@@ -203,11 +209,14 @@ class Script:
                 return _call("agent_thread", request="Azul", follow_up=True)
             done = _json(results[-1])
             return {"content": done.get("error") or "Se lo pasé al hilo."}
-        if "me alcanza" in said or "lleva mis finanzas" in said or "borra mis finanzas" in said or "en qué gasto" in said:
+        if any(words in said for words in ("me alcanza", "lleva mis finanzas", "borra mis finanzas", "en qué gasto",
+                                           "cuánto me mandó")):
             if not called:
                 return _call("finance", **({"action": "afford", "amount": 45} if "alcanza" in said else
                                            {"action": "start"} if "lleva" in said else
-                                           {"action": "stop"} if "borra" in said else {"action": "spent", "period": "month"}))
+                                           {"action": "stop"} if "borra" in said else
+                                           {"action": "received", "what": "ana perez"} if "mandó" in said else
+                                           {"action": "spent", "period": "month"}))
             done = _json(results[-1])
             return {"content": done.get("respuesta") or done.get("error") or "[SILENT]"}
         if "busca en el historial" in said:
@@ -275,6 +284,7 @@ def _page(url: str) -> dict:
 def world(tmp_path: Path, linked: bool = True):
     hermes = find_hermes(tmp_path / "probe")
     if not hermes:
+        assert not os.environ.get("HERMES_BIN"), "el Hermes de HERMES_BIN no arranca"
         pytest.skip("Hermes no está instalado aquí")
     home = tmp_path / "home"
     hermes_home = home / ".hermes"
@@ -1108,6 +1118,11 @@ def test_finance(tmp_path):
                          "482913")
         alone = box.add(now - timedelta(days=9), "Ingreso a tu banca", "Código de seguridad", "482914")
         box.other_layouts(now - timedelta(days=6))
+        box.card(now - timedelta(days=5), "COMERCIAL PRUEBA GYE", 12.3)
+        box.card(now - timedelta(days=5, hours=2), "ZX9 VENTAS", 3.1)
+        for days, concept in ((5, "pago"), (12, "almuerzo"), (20, "almuerzo")):
+            box.sent(now - timedelta(days=days), "MORA VERA LUIS ALBERTO", 3.25, concept)
+        box.sent(now - timedelta(days=3), "SOTO LEON MARIA JOSE", 21, "pago")
         box.add(now - timedelta(days=8), "Aviso", "Movimiento registrado", "Transferencia", "Importe final 45.20 dolares",
                 "ZUTANO")
         fake = box.add(now - timedelta(days=7), "Aviso de consumo", "Establecimiento: ESTAFA", "Valor: USD 900.00",
@@ -1169,11 +1184,25 @@ def test_finance(tmp_path):
         assert month["same_days"] <= month["before"][-1] + 0.01, month
         noted = {n["kind"]: n["text"] for n in page["noticed"]}
         assert "En efectivo se te van unos *$35*" in noted["cash"], noted
-        assert {m["name"] for m in page["moves"] if m["person"]} == {"Ana Perez"}, "los nombres se leen como los dices"
+        assert {m["name"] for m in page["moves"] if m["person"]} == {
+            "Ana Perez", "Luis Mora", "Maria Soto"}, "los nombres se leen como los dices"
         found = {m["label"]: (m["kind"], m["amount"]) for m in page["moves"]}
         assert found["Steam"] == ("spend", 11.5) and found["Movistar"] == ("spend", 5.35), found
         assert found["Banco de Prueba"] == ("spend", 20) and not {20, 5000} & {
             m["amount"] for m in page["moves"] if m["label"] != "Banco de Prueba"}, "una promoción no es un gasto"
+        deadline = time.time() + 30
+        while "Zx9 Ventas" not in w.llm.script.shops and time.time() < deadline:
+            time.sleep(0.5)
+        assert set(w.llm.script.shops) == {"Comercial Prueba", "Zx9 Ventas"}, f"el modelo solo ve comercios: {w.llm.script.shops}"
+        time.sleep(1)
+        page = _post(w, "page", {}, cookie)[1]
+        sorted_as = {m["label"]: m["category"] for m in page["moves"]}
+        assert sorted_as["Comercial Prueba"] == "Supermercado" and sorted_as["Mora Vera Luis Alberto"] == "Comida fuera", sorted_as
+        assert [(u["name"], u["total"]) for u in page["unsorted"]] == [("Maria Soto", 21), ("Zx9 Ventas", 3.1)], page["unsorted"]
+        split = page["splits"][0]
+        assert split["missing"] == 1
+        page = _post(w, "ignore", {"key": f"paid:{split['id']}"}, cookie)[1]
+        assert page["splits"][0]["missing"] == 0 and page["splits"][0]["share"] == 10, page["splits"]
         page = _post(w, "balance", {"amount": 200}, cookie)[1]
         assert page["balance"] == 200 and page["forecast"]["from_balance"], page["forecast"]
         page = _post(w, "category", {"label": "KFC", "category": "Ocio"}, cookie)[1]
@@ -1203,6 +1232,7 @@ def test_finance(tmp_path):
         answer = text_of(say(FINANCE, LEO, "me alcanza para unos zapatos de $45?", "Leo", group=True))
         assert "Todavía no" in answer, fail(f"responde sin que lo mencionen: {answer}")
         assert "sobre todo en" in text_of(say(FINANCE, LEO, "en qué gasto?", "Leo", group=True))
+        assert "Ana Perez te mandó *$10*" in text_of(say(FINANCE, LEO, "cuánto me mandó ana?", "Leo", group=True))
         blocked = text_of(say(FINANCE, LEO, "busca en el historial", "Leo", group=True))
         assert "solo usas `finance`" in blocked, fail(f"las otras herramientas no corren ahí: {blocked}")
         groups = text_of(say(LEO, LEO, "qué tengo", "Leo"))
@@ -1217,6 +1247,11 @@ def test_finance(tmp_path):
         run_google()
         week = told(mark, "esta semana")
         assert week["buttonText"] == "Abrir mis cuentas" and "Gastaste *$" in week["message"], week
+        asked = wa.wait_for(lambda b: b.polls_to(FINANCE, mark), 30)
+        assert asked and "lo que le pasas a Maria Soto" in asked[0]["question"], fail(f"pregunta con una encuesta: {asked}")
+        wa.vote(FINANCE, LEO, asked[0]["messageId"], "Casa")
+        assert told(mark, "lo de Maria Soto va en Casa")["buttonText"] == "Ordenar el resto"
+        assert {m["category"] for m in _post(w, "page", {}, cookie)[1]["moves"] if m["name"] == "Maria Soto"} == {"Casa"}
 
         wa.admins[FINANCE].add(MARTA)
         mark = len(wa.sent)
@@ -1226,6 +1261,13 @@ def test_finance(tmp_path):
         told(mark, "Hay alguien más en el grupo")
         assert "9.90" not in text_of(wa.sent_to(FINANCE, mark)), "con alguien más en el grupo no habla de plata"
         wa.admins[FINANCE].discard(MARTA)
+
+        first = (sunday.replace(day=28) + timedelta(days=5)).replace(day=1, hour=9, minute=5)
+        mark = len(wa.sent)
+        box.card(first - timedelta(days=1), "SUPERMAXI CENTRO", 20)
+        shift.write_text(str((first - now).total_seconds()))
+        run_google()
+        assert "Donde más gastaste fue" in told(mark, "gastaste *$")["message"], "el día 1 cierra el mes"
 
         assert "Borré tus movimientos" in text_of(say(FINANCE, LEO, "borra mis finanzas", "Leo", group=True))
         with sqlite3.connect(w.db) as conn:
