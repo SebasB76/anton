@@ -940,6 +940,7 @@ def test_deploy(tmp_path):
             conn.execute("UPDATE groups SET data = ? WHERE chat = ?", (json.dumps(data), GROUP))
             conn.executescript("""
                 DROP TABLE game_boards; DROP TABLE game_scores; DROP TABLE game_picks;
+                ALTER TABLE finance_mails DROP COLUMN reader; ALTER TABLE finance_mails DROP COLUMN asked;
                 CREATE TABLE dino_boards (chat TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE);
                 CREATE TABLE dino_scores (chat TEXT NOT NULL, player TEXT NOT NULL, name TEXT NOT NULL,
                   score INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY(chat, player));
@@ -1553,7 +1554,7 @@ def test_finance(tmp_path):
             conn.execute("UPDATE finance_moves SET label = 'Otro Banco', person = 0 WHERE label LIKE '%Elena%'")
             stored = conn.execute("UPDATE finance_mails SET reader = 0").rowcount
         page = _post(w, "page", {}, cookie)[1]
-        assert not page["passing"] and "Otro Banco" in {m["label"] for m in page["moves"]}, page["passing"]
+        assert page["passing"][0]["to"] is None and "Otro Banco" in {m["label"] for m in page["moves"]}, page["passing"]
         mark = len(wa.sent)
         for _ in range(stored // 100 + 1):
             run_google()
