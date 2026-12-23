@@ -152,7 +152,8 @@ async def _vote(event) -> None:
         return
     try:
         async with _VOTES:  # in the order they came: of two votes on one question, the first counts
-            said = await asyncio.to_thread(group.vote, chat, poll, str(event.text or "").strip(), voters, settings.now())
+            vote = finance.vote if finance.on(chat) else group.vote
+            said = await asyncio.to_thread(vote, chat, poll, str(event.text or "").strip(), voters, settings.now())
         if said:
             await asyncio.to_thread(group.notify, chat, said)
     except Exception:

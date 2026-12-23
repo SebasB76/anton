@@ -15,7 +15,7 @@ const PATHS = {
   settings: "M4 8h8M18 8h2M4 16h2M12 16h8M18 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM12 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
   next: "m9 6 6 6-6 6", up: "M12 19V5M6 11l6-6 6 6", down: "M12 5v14M6 13l6 6 6-6", back: "m15 6-6 6 6 6", check: "m5 12.5 4.5 4.5L19 7.5", copy: "M9 9h10v10H9zM5 15V5h10", close: "M6 6l12 12M18 6 6 18",
 };
-const view = { tab: "summary", month: 2, category: null, when: null, flow: "all", search: "", limit: 40, editing: false, drawn: false };
+const view = { tab: "summary", month: 2, category: null, when: null, flow: "all", search: "", limit: 40, editing: false, drawn: false, skipped: new Set() };
 const NO_FILTER = { category: null, when: null, flow: "all", search: "" };
 const sheets = [];
 let data;
@@ -226,6 +226,18 @@ function noticed() {
   }));
 }
 
+function unsorted() {
+  const waiting = data.unsorted.filter((each) => !view.skipped.has(each.label)), [item] = waiting;
+  if (!item) return null;
+  const other = "Otra cosa";
+  const asking = card("¿En qué fue?", el("span", { class: "muted" }, `${waiting.length} por ordenar`),
+    row({ lead: face(item), title: item.name, detail: `${count(item.times, "vez", "veces")} en 30 días`, amount: money(item.total, 2), more: true, onclick: () => openSheet(labelSheet(item.label)) }),
+    el("div", { class: "chips", role: "group", "aria-label": `Categoría de ${item.name}` }, [...data.choices, other].map((name) => el("button", { type: "button", onclick: () => recategorize(item, name === other ? item.category : name) }, name))),
+    button("Saltar", () => { view.skipped.add(item.label); render(); }, "btn-quiet block"));
+  asking.id = "unsorted";
+  return asking;
+}
+
 function owed() {
   const open = data.splits.filter((split) => split.missing > 0 && dateOf(data.now).number - dateOf(split.at).number <= 30);
   if (!open.length) return null;
@@ -321,7 +333,7 @@ function upcoming() {
 function summary() {
   if (!data.moves.length) return [empty()];
   const known = data.forecast.leftover !== null || data.balance !== null;
-  return [monthHero(), known ? forecast() : null, noticed(), owed(), categories(), known ? null : forecast(), upcoming(), weeks()];
+  return [monthHero(), known ? forecast() : null, noticed(), unsorted(), owed(), categories(), known ? null : forecast(), upcoming(), weeks()];
 }
 
 function empty() {
@@ -416,13 +428,26 @@ function correction(title, amount, text, label, key, done) {
 }
 
 function splitSheet(split) {
-  return correction(split.label, money(split.amount, 2), `${list(split.paid.map((paid) => `${paid.name} te pagó ${money(paid.amount, 2)} el ${date(paid.at)}`))}. Por eso cuento solo tu parte: ${money(split.share, 2)}.`,
+  const build = correction(split.label, money(split.amount, 2), `${list(split.paid.map((paid) => `${paid.name} te pagó ${money(paid.amount, 2)} el ${date(paid.at)}`))}. Por eso cuento solo tu parte: ${money(split.share, 2)}.`,
     "No la dividí", `split:${split.id}`, `${split.label} cuenta completo: ${money(split.amount)}`);
+  if (split.missing <= 0) return build;
+  const text = `Hola, te toca ${money(split.share, 2)} de ${split.label}, del ${date(split.at)}.`, key = `paid:${split.id}`;
+  const charge = (event) => {
+    if (!navigator.share) return;
+    event.preventDefault();
+    navigator.share({ text }).catch(() => {});
+  };
+  return () => {
+    const { title, body: [amount, reason, wrong] } = build();
+    return { title, body: [amount, reason, el("p", { class: "muted" }, `Te ${split.missing === 1 ? "falta 1 persona" : `faltan ${split.missing} personas`}, a ${money(split.share, 2)}${split.missing === 1 ? "" : " cada una"}.`),
+      el("a", { class: "btn btn-accent block", href: `https://wa.me/?text=${encodeURIComponent(text)}`, rel: "noreferrer", onclick: charge }, "Cobrar"),
+      button("Ya me pagaron", async () => { closeSheet(); if (await change("ignore", { key })) toast(`Ya no te deben nada de ${split.label}`, () => change("restore", { key })); }, "btn-quiet block"), wrong] };
+  };
 }
 
 async function recategorize(move, category) {
   const saved = await change("category", { label: move.label, category });
-  if (saved) toast(`${move.name} pasó a ${category}`, () => change("category", { label: move.label, category: saved.before ?? null }));
+  if (saved) toast(`${move.name} ${category === move.category ? "se queda en" : "pasó a"} ${category}`, () => change("category", { label: move.label, category: saved.before ?? null }));
 }
 
 function settings() {
@@ -544,7 +569,8 @@ async function openAccounts(ticket) {
   }
   view.tab = TABS[data.tab] ? data.tab : view.tab;
   view.month = Math.max(0, data.months.findIndex((month) => sameMonth(month.at, data.month.at)));
-  return render();
+  render();
+  if (data.tab === "unsorted") document.getElementById("unsorted")?.scrollIntoView({ block: "center" });
 }
 
 const mock = (kind, ...children) => el("div", { class: `mock ${kind}`, "aria-hidden": "true" }, children);

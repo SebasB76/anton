@@ -117,6 +117,9 @@ button.note:active { transform: scale(.985); background: var(--panel); }
 .chips button[aria-pressed="true"] { background: var(--ink); color: #111; }
 .chips .drop { padding-right: 10px; }
 .chips .drop svg.i { width: 15px; height: 15px; stroke-width: 2; }
+.card .chips { margin-top: 8px; }
+.card .chips button { background: #262626; }
+.card > .btn.block { margin-top: 14px; }
 .days { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 0 4px; }
 .day h2 { display: flex; justify-content: space-between; margin: 0 0 2px; color: #929292; font: 500 14px/1.6 var(--sans); }
 .none { padding: 28px 0; text-align: center; }

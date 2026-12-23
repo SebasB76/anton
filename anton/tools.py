@@ -12,7 +12,7 @@ from . import agent, bridge, settings, watch
 from .finance import CATEGORIES, answer
 from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, clean_sections, config_page,
                     describe, line, mine, open_box, page_url, send_dino, send_poll)
-from .store import admins, aliases, connect, groups_of, human, is_admin, iso, jid, load, name_of, note_sent, plain, save
+from .store import MONTHS, admins, aliases, connect, groups_of, human, is_admin, iso, jid, load, name_of, note_sent, plain, save
 
 log = logging.getLogger("anton")
 
@@ -397,13 +397,17 @@ TOOLS = [
       "watch_id": {"type": "integer"}}, []),
     (finance, "Las finanzas de una persona, en un grupo donde solo están ella y tú. Las lees de los avisos de su banco: no "
      "anotas gastos. action start: empezar aquí («lleva mis finanzas»); status: cómo va, si llega a fin de mes; spent: "
-     "cuánto gastó en «period» y, si lo pide, en «what» (una categoría o un comercio); afford: si le alcanza para algo de "
-     "«amount» dólares; owed: quién le debe; balance: te dijo cuánto tiene en el banco («amount»); category: mover «what» "
-     "(un comercio) a «category»; not_fixed / not_split: «what» no es pago fijo o no se dividió; open: mandar su página "
+     "cuánto gastó en «period» y, si lo pide, en «what» (una categoría, un comercio o una persona a la que le pasa plata); "
+     "received: cuánto le entró en «period» y, si lo pide, de quién («what»); moves: sus últimos movimientos, o los de «what»; "
+     "fixed: sus pagos fijos y suscripciones; afford: si le alcanza para algo de "
+     "«amount» dólares; owed: quién le debe; paid: ya le pagaron «what», una compra dividida; balance: te dijo cuánto tiene "
+     "en el banco («amount»); category: mover «what» (un comercio o una persona) a «category»; not_fixed / not_split: «what» "
+     "no es pago fijo o no se dividió; open: mandar su página "
      "con gráficos; connect: volver a conectar los correos; stop: borrar todo, solo si lo pide claramente.",
-     {"action": {"type": "string", "enum": ["status", "spent", "afford", "owed", "balance", "category", "not_fixed",
-                                            "not_split", "open", "connect", "start", "stop"]},
-      "period": {"type": "string", "enum": ["today", "yesterday", "week", "last_week", "month", "last_month"]},
+     {"action": {"type": "string", "enum": ["status", "spent", "received", "moves", "fixed", "afford", "owed", "paid",
+                                            "balance", "category", "not_fixed", "not_split", "open", "connect", "start",
+                                            "stop"]},
+      "period": {"type": "string", "enum": ["today", "yesterday", "week", "last_week", "month", "last_month", *MONTHS]},
       "what": TEXT, "category": {"type": "string", "enum": CATEGORIES}, "amount": {"type": "number"}},
      ["action"]),
 ]

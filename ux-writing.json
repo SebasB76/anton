@@ -20,7 +20,8 @@
     "clave temporal": ["código de seguridad", "OTP"],
     "saldo": ["balance"],
     "mis cuentas": ["Bolsillos", "dashboard"],
-    "código de Anton": ["programa", "script"]
+    "código de Anton": ["programa", "script"],
+    "ordenar": ["categorizar", "clasificar"]
   },
   "names": ["Anton", "WhatsApp", "T3 Code", "T3 Connect", "Claude Code", "Codex", "Gmail"],
   "ignore": ["tests", "playground/.data", ".agents"]

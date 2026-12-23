@@ -11,3 +11,13 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uvx ruff check .
       - run: for f in anton/bridge/*.js anton/bridge/*.mjs anton/web/*.js; do node --check "$f"; done
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: >-
+          docker run --rm --entrypoint bash -v "$PWD:/repo" -v "$(command -v uv):/usr/local/bin/uv:ro" -w /repo
+          -e HERMES_BIN=/opt/hermes/.venv/bin/hermes "$(sed -n 's/^FROM //p' Dockerfile | head -1)"
+          -c "uv run pytest -q -rs"

@@ -64,6 +64,15 @@ The page opens on this month against the last one to the same date, then what An
 transfers, a category that jumped, a habit, the expensive weekday), where the money goes, and whether it lasts. Every
 number opens the movements behind it.
 
+What each expense was for, in this order: what the person said, the shop's name against the reader's own list, the concept
+of the transfer (and of the other transfers to that person), and the model for shop names nobody knows. What is left goes
+to the person: one WhatsApp poll with the Sunday message, about the shop or person with the most money, and the page's
+«¿En qué fue?», one tap each.
+
+When it writes: Sundays at 19:00 (the week), the 1st at 9:00 (the month that closed), and any day a charge repeats, a
+subscription goes up, a payday lands or the money will not last. It answers questions about any of the last months: spent,
+received, latest movements, fixed payments, who owes.
+
 What leaves the mailbox and what stays:
 
 - The script runs in your Google account, under your permission. It sends Anton only messages whose address belongs to a
@@ -72,7 +81,8 @@ What leaves the mailbox and what stays:
 - Google shows the permission as full access to Gmail: Apps Script's `GmailApp` has no narrower one. The script only
   reads.
 - `anton/bank.py` reads each notice with fixed rules, no model. The database keeps amount, shop or person, date and
-  category; the text is discarded. A notice it cannot read leaves only its shape, with every name and digit masked.
+  category; the text is discarded. To sort shops it does not know, Anton sends the model their names alone, without
+  amounts or dates, and never a name that sounds like a person's. A notice it cannot read leaves only its shape, with every name and digit masked.
 - The model sees what the `finance` tool answers (totals, shop and first names), and in that group it can use no other
   tool but reminders. The group does not appear in anyone's private chat or in other groups.
 - If someone else joins the group, Anton stops talking about money there.
