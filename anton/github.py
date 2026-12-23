@@ -146,6 +146,15 @@ def _reach(name: str, link: str, chat: str, ids: list[str], by: str) -> dict:
         "repita nada. Si ya me invitaron desde otro grupo, que lo pida aquí alguien de ese grupo o el capitán.")
 
 
+def about(chat: str) -> dict:
+    login = account()
+    if not login:
+        raise GitHubError("todavía no tengo cuenta de GitHub: solo leo repos públicos.")
+    with connect() as conn:
+        opened = [r["name"] for r in conn.execute("SELECT name FROM github_repos WHERE chat = ? ORDER BY name", (chat,))]
+    return {"account": f"@{login}", "private_repos_in_this_chat": opened}
+
+
 def read(link: str, path: str, page: int, chat: str, ids: list[str], by: str) -> dict:
     if not chat:
         raise GitHubError("no sé en qué chat estoy.")
@@ -175,7 +184,7 @@ def read(link: str, path: str, page: int, chat: str, ids: list[str], by: str) ->
     page = max(1, min(page, pages))
     return {"repo": repo["full_name"], "page": page, "pages": pages,
             "text": text[(page - 1) * PAGE_CHARS:page * PAGE_CHARS],
-            **({"message": f"Falta: pide page {page + 1} antes de opinar del resto."} if page < pages else {})}
+            **({"message": f"Falta: pide page {page + 1}, con el mismo link y path, antes de opinar del resto."} if page < pages else {})}
 
 
 def _overview(base: str, repo: dict) -> str:

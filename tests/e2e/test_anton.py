@@ -169,14 +169,19 @@ class Script:
             return {"content": f"🔔 Reset de Codex: {hit}" if hit else "[SILENT]"}
         if "Se acerca el reinicio semanal" in said:
             return {"content": "⏳ **Aviso de límites**\n" + said.split(":\n", 1)[1].split("\n\nEscríbele")[0]}
+        if "cuál es tu cuenta de github" in said:
+            if not called:
+                return _call("github")
+            return {"content": json.dumps(_json(results[-1]))}
         if "github.com/" in said or "del repo grupo/" in said:
             link = (re.search(r"https://github\.com/[^\s,]+", said) or re.search(r"grupo/\w+", said))[0]
             path = re.search(r"archivo (\S+)", said)
+            asked = {"link": link, **({"path": path[1]} if path else {})}
             if not called:
-                return _call("github", link=link, **({"path": path[1]} if path else {}))
+                return _call("github", **asked)
             done = _json(results[-1])
             if done.get("page", 0) < done.get("pages", 0):
-                return _call("github", link=link, page=done["page"] + 1)
+                return _call("github", **asked, page=done["page"] + 1)
             return {"content": done.get("error") or f"Leí {len(called)} página(s): {done['text'][-700:]}"}
         if "avísame cuando" in said or "qué cuentas vigilas" in said or "deja de vigilar" in said:
             if not called:
@@ -1190,6 +1195,10 @@ def test_github(tmp_path):
         assert "de la rama" in branch, fail(f"una rama con «/» en el nombre: {branch}")
         listing = text_of(say(GROUP, MARTA, "@anton qué hay del repo grupo/secreto", "Marta", group=True))
         assert "PR #7 «Auditoría»" in listing and "README.md" in listing, fail(f"el resumen del repo: {listing}")
+        mine = text_of(say(GROUP, LEO, "@anton cuál es tu cuenta de github", "Leo", group=True))
+        assert "@anton-bot" in mine and "grupo/Secreto" in mine, fail(f"su cuenta y los repos de este grupo: {mine}")
+        theirs = text_of(say(PASEO, CAMILA, "@anton cuál es tu cuenta de github", "Camila", group=True))
+        assert "@anton-bot" in theirs and "Secreto" not in theirs, fail(f"no nombra los repos de otro grupo: {theirs}")
         escape = text_of(say(GROUP, MARTA, "@anton lee https://github.com/grupo/Secreto/blob/main/../../otro/ajeno",
                              "Marta", group=True))
         assert "no es de un archivo del repo" in escape, fail(f"una ruta no sale del repo: {escape}")
