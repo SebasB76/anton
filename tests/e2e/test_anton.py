@@ -1176,6 +1176,12 @@ def test_finance(tmp_path):
         for days, concept in ((5, "pago"), (12, "almuerzo"), (20, "almuerzo")):
             box.sent(now - timedelta(days=days), "MORA VERA LUIS ALBERTO", 3.25, concept)
         box.sent(now - timedelta(days=3), "SOTO LEON MARIA JOSE", 21, "pago")
+        for days, parts in ((80, (150,)), (45, (150,)), (10, (100, 50))):
+            arrived = now - timedelta(days=days)
+            box.income(arrived, "FONDO DE PRUEBA UNO", 150, "aporte")
+            for n, part in enumerate(parts):
+                box.sent(arrived + timedelta(hours=2, minutes=n), ("RIOS PAZ ELENA RUTH", "ELENA RUTH RIOS PAZ")[n], part, "pago")
+        box.sent(now - timedelta(days=9), "ELENA RUTH RIOS PAZ", 17, "pago")
         box.add(now - timedelta(days=8), "Aviso", "Movimiento registrado", "Transferencia", "Importe final 45.20 dolares",
                 "ZUTANO")
         fake = box.add(now - timedelta(days=7), "Aviso de consumo", "Establecimiento: ESTAFA", "Valor: USD 900.00",
@@ -1238,7 +1244,7 @@ def test_finance(tmp_path):
         noted = {n["kind"]: n["text"] for n in page["noticed"]}
         assert "En efectivo se te van unos *$35*" in noted["cash"], noted
         assert {m["name"] for m in page["moves"] if m["person"]} == {
-            "Ana Perez", "Luis Mora", "Maria Soto"}, "los nombres se leen como los dices"
+            "Ana Perez", "Luis Mora", "Maria Soto", "Elena Rios", "Fondo de Prueba Uno"}, "los nombres se leen como los dices"
         found = {m["label"]: (m["kind"], m["amount"]) for m in page["moves"]}
         assert found["Steam"] == ("spend", 11.5) and found["Movistar"] == ("spend", 5.35), found
         assert found["Banco de Prueba"] == ("spend", 20) and not {20, 5000} & {
@@ -1251,7 +1257,20 @@ def test_finance(tmp_path):
         page = _post(w, "page", {}, cookie)[1]
         sorted_as = {m["label"]: m["category"] for m in page["moves"]}
         assert sorted_as["Comercial Prueba"] == "Supermercado" and sorted_as["Mora Vera Luis Alberto"] == "Comida fuera", sorted_as
-        assert [(u["name"], u["total"]) for u in page["unsorted"]] == [("Maria Soto", 21), ("Zx9 Ventas", 3.1)], page["unsorted"]
+        assert [(u["name"], u["total"]) for u in page["unsorted"]] == [
+            ("Maria Soto", 21), ("Elena Rios", 17), ("Zx9 Ventas", 3.1)], page["unsorted"]
+        assert [(each["name"], each["to"], each["times"]) for each in page["passing"]] == [
+            ("Fondo de Prueba Uno", "Elena Rios", 3)], page["passing"]
+        assert [m["amount"] for m in page["moves"] if m["name"] == "Elena Rios" and m["spend"]] == [17], "lo que pasa no es gasto"
+        label = page["passing"][0]["label"]
+        page = _post(w, "mine", {"label": label, "mine": True}, cookie)[1]
+        assert not page["passing"] and sum(m["spend"] for m in page["moves"] if m["name"] == "Elena Rios") == 5, page["passing"]
+        page = _post(w, "mine", {"label": label, "mine": False}, cookie)[1]
+        assert page["passing"][0]["to"] == "Elena Rios", page["passing"]
+        page = _post(w, "rename", {"label": label, "name": "Fondo"}, cookie)[1]
+        assert page["passing"][0]["name"] == "Fondo", page["passing"]
+        page = _post(w, "balance", {"cash": 10}, cookie)[1]
+        assert page["wallet"] == 10, page["wallet"]
         split = page["splits"][0]
         assert split["missing"] == 1
         page = _post(w, "ignore", {"key": f"paid:{split['id']}"}, cookie)[1]

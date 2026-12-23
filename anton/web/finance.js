@@ -57,6 +57,7 @@ function money(value, digits = Number.isInteger(Math.round(Math.abs(value) * 100
 }
 const whole = (value) => money(Math.round(value), 0);
 const about = (value) => `~${whole(value)}`;
+const toneOf = (move) => (move.through !== null ? "aside" : move.canceled ? "off" : move.in ? "in" : "");
 const costOf = (move) => (move.spend ? move.share ?? move.amount : 0);
 const total = (moves) => moves.reduce((sum, move) => sum + costOf(move), 0);
 
@@ -96,7 +97,7 @@ function focusOn(root, label) {
 function openSheet(build) {
   if (!sheets.length) sheet.opener = document.activeElement === document.body ? null : nameOf(document.activeElement);
   sheets.push(build);
-  view.picking = null;
+  view.picking = view.naming = null;
   history.pushState({ depth: sheets.length }, "");
   fillSheet();
   if (sheet.open) return;
@@ -131,7 +132,7 @@ addEventListener("popstate", () => {
   if (!sheets.length) return;
   if (!depth) return hideSheet();
   sheets.length = Math.min(depth, sheets.length);
-  view.picking = null;
+  view.picking = view.naming = null;
   fillSheet();
 });
 sheet.addEventListener("cancel", (event) => { event.preventDefault(); history.back(); });
@@ -214,8 +215,8 @@ function monthHero() {
 }
 
 function noticed() {
-  const lead = { person: "🤝", weekday: "📅", sender: "💸", cash: "💵", missed: "✉️" }, latest = data.months.findIndex((month) => sameMonth(month.at, data.month.at));
-  const open = { person: (item) => labelSheet(item.label), sender: (item) => labelSheet(item.label), habit: (item) => labelSheet(item.label), category: (item) => categorySheet(item.category, latest), cash: () => cashSheet };
+  const lead = { through: "↪️", person: "🤝", weekday: "📅", sender: "💸", cash: "💵", missed: "✉️" }, latest = data.months.findIndex((month) => sameMonth(month.at, data.month.at));
+  const open = { through: (item) => labelSheet(item.label), person: (item) => labelSheet(item.label), sender: (item) => labelSheet(item.label), habit: (item) => labelSheet(item.label), category: (item) => categorySheet(item.category, latest), cash: () => cashSheet };
   const items = data.noticed.slice(0, 4);
   if (data.missed) items.push({ kind: "missed", text: `No entendí ${count(data.missed, "aviso", "avisos")} de tu banco: *${data.missed === 1 ? "ese movimiento falta" : "esos movimientos faltan"}* en estas cuentas.` });
   if (!items.length) return null;
@@ -285,20 +286,23 @@ function amountOf(text) {
 }
 
 function balanceForm() {
-  const input = el("input", { type: "text", inputmode: "decimal", placeholder: "240.50", id: "balance", autocomplete: "off" });
+  const field = (id, placeholder) => el("input", { type: "text", inputmode: "decimal", placeholder, id, autocomplete: "off" });
+  const input = field("balance", "240.50"), pocket = field("cash", "10");
   const save = () => {
-    const amount = amountOf(input.value);
-    if (Number.isNaN(amount)) { toast("Escribe el monto en números, por ejemplo 240.50.", null, true); return input.focus(); }
+    const amount = amountOf(input.value), cash = pocket.value.trim() ? amountOf(pocket.value) : undefined;
+    const wrong = Number.isNaN(amount) ? input : Number.isNaN(cash) ? pocket : null;
+    if (wrong) { toast("Escribe el monto en números, por ejemplo 240.50.", null, true); return wrong.focus(); }
     view.editing = false;
-    return change("balance", { amount }).then((saved) => {
+    return change("balance", { amount, cash }).then((saved) => {
       if (!saved) return;
-      toast(`Saldo guardado: ${money(amount)}`);
+      toast(`Saldo guardado: ${money(amount)}${cash === undefined ? "" : ` y ${money(cash)} en efectivo`}`);
       app.querySelector(".says")?.closest(".card").scrollIntoView({ block: "center", behavior: calm() ? "auto" : "smooth" });
       focusOn(app, "Corregir saldo");
     });
   };
-  input.addEventListener("keydown", (event) => { if (event.key === "Enter") save(); });
-  return [el("label", { class: "muted", for: "balance" }, "Saldo de tu banco, en dólares"), el("div", { class: "asking" }, input, button("Guardar saldo", save, "btn-accent"))];
+  for (const each of [input, pocket]) each.addEventListener("keydown", (event) => { if (event.key === "Enter") save(); });
+  return [el("div", { class: "pair" }, el("div", {}, el("label", { class: "muted", for: "balance" }, "En el banco"), input), el("div", {}, el("label", { class: "muted", for: "cash" }, "En efectivo, si tienes"), pocket)),
+    button("Guardar saldo", save, "btn-accent block")];
 }
 
 function forecast() {
@@ -342,6 +346,7 @@ function empty() {
 }
 
 function describe(move) {
+  if (move.through !== null) return move.in ? `No es tuya${move.through ? `: va para ${move.through}` : ""}` : `De ${move.through}: no cuenta`;
   if (move.canceled) return "Anulado: no cuenta";
   if (move.settles) return move.settles;
   if (move.share) return `Entre ${move.people}, tu parte ${money(move.share, 2)}`;
@@ -351,7 +356,7 @@ function describe(move) {
 
 function moveRow(move, detail = describe(move)) {
   const amount = `${move.in ? "+" : ""}${money(move.amount, 2)}`;
-  return row({ lead: face(move), title: move.name, detail, amount, tone: move.canceled ? "off" : move.in ? "in" : "", onclick: () => openSheet(labelSheet(move.label, move.id)), label: `${move.name}, ${amount}, ${relativeDay(move.at)}` });
+  return row({ lead: face(move), title: move.name, detail, amount, tone: toneOf(move), onclick: () => openSheet(labelSheet(move.label, move.id)), label: `${move.name}, ${amount}, ${relativeDay(move.at)}` });
 }
 
 function moveList() {
@@ -390,13 +395,17 @@ function labelSheet(label, moveId) {
     const all = data.moves.filter((move) => move.label === label), move = all.find((each) => each.id === moveId), first = move || all[0];
     if (!first) return { title: label, body: el("p", { class: "muted" }, "Sin movimientos recientes.") };
     const recent = all.filter((each) => dateOf(data.now).number - dateOf(each.at).number <= 30), sent = total(recent), got = recent.filter((each) => each.in && !each.canceled).reduce((sum, each) => sum + each.amount, 0);
+    const passing = data.passing.find((each) => each.label === label), income = all.some((each) => each.kind === "in" && !each.canceled);
     const spends = all.some((each) => each.spend), editable = all.some((each) => each.kind === "spend" && !each.canceled), rest = all.filter((each) => each !== move);
     return { title: first.name, body: [
       move ? [el("p", { class: `hero${move.in ? " in" : ""}` }, `${move.in ? "+" : ""}${money(move.amount, 2)}`), el("p", { class: "muted" }, `${relativeDay(move.at)}, ${dateOf(move.at).clock} · ${describe(move)}`)]
+        : passing ? [el("p", { class: "hero" }, money(passing.amount)), el("p", { class: "muted" }, passing.to ? `Lo que te llega se lo pasas a ${passing.to}. No lo cuento como tuyo.` : "No lo cuento como tuyo.")]
         : [el("p", { class: "hero" }, whole(sent || got)), el("p", { class: "muted" }, sent && got ? `Le pasaste en los últimos 30 días. Te mandó ${whole(got)}.` : `${got ? "Te mandó" : first.person ? "Le pasaste" : "Gastaste"} en los últimos 30 días.`)],
       spends && all.length > 1 && data.months.length > 1 ? [el("h3", {}, "Por mes"), monthBars(data.months.map((month) => total(all.filter((each) => sameMonth(each.at, month.at)))))] : null,
       editable ? categoryPicker(first, all.length) : null,
-      rest.length ? [el("h3", {}, move ? "Otros movimientos" : "Movimientos"), rest.slice(0, 10).map((each) => row({ title: capital(weekday(each.at)), detail: describe(each), amount: `${each.in ? "+" : ""}${money(each.amount, 2)}`, tone: each.canceled ? "off" : each.in ? "in" : "" })),
+      first.person || passing ? namePicker(first) : null,
+      passing || income ? button(passing ? "Sí es mía" : "No es mía", () => setMine(first, Boolean(passing)), "btn-quiet block") : null,
+      rest.length ? [el("h3", {}, move ? "Otros movimientos" : "Movimientos"), rest.slice(0, 10).map((each) => row({ title: capital(weekday(each.at)), detail: describe(each), amount: `${each.in ? "+" : ""}${money(each.amount, 2)}`, tone: toneOf(each) })),
         rest.length > 10 ? button(`Ver los ${all.length} movimientos`, () => { Object.assign(view, NO_FILTER, { search: first.name }); closeSheet(); go("moves"); }, "btn-quiet block") : null] : null] };
   };
 }
@@ -407,6 +416,29 @@ function categoryPicker(item, count) {
   }
   return [el("h3", {}, count > 1 ? `Categoría para todo lo de ${item.name}` : "Categoría"), el("div", { class: "chips" }, data.categories.map((category) => el("button", { type: "button", "aria-pressed": String(category === item.category),
     onclick: () => { view.picking = null; view.focus = "Cambiar"; recategorize(item, category); } }, category)))];
+}
+
+function namePicker(item) {
+  if (view.naming !== item.label) {
+    return el("div", { class: "row choose" }, el("span", { class: "x" }, el("span", { class: "name" }, item.name), el("small", {}, "Nombre")), button("Cambiar nombre", () => { view.naming = item.label; fillSheet("Nombre nuevo"); }));
+  }
+  const input = el("input", { type: "text", "aria-label": "Nombre nuevo", placeholder: "Mamá", maxlength: 30, autocomplete: "off" });
+  const save = async () => {
+    if (!input.value.trim()) return input.focus();
+    view.naming = null;
+    view.focus = "Cambiar nombre";
+    const name = input.value.trim(), saved = await change("rename", { label: item.label, name });
+    if (saved) toast(`${item.name} ahora es ${name}`, () => change("rename", { label: item.label, name: item.name }));
+    return null;
+  };
+  input.addEventListener("keydown", (event) => { if (event.key === "Enter") save(); });
+  return el("div", { class: "asking" }, input, button("Guardar nombre", save, "btn-accent"));
+}
+
+async function setMine(item, mine) {
+  closeSheet();
+  const saved = await change("mine", { label: item.label, mine });
+  if (saved) toast(mine ? `Lo de ${item.name} cuenta como tuyo` : `Lo de ${item.name} ya no cuenta como tuyo`, () => change("mine", { label: item.label, mine: !mine }));
 }
 
 function daySheet(day) {
@@ -463,6 +495,8 @@ function settings() {
     card("Compras divididas", null, splits.length ? splits.map((split) => row({ title: split.label, detail: `Entre ${split.people} · ${split.missing > 0 ? `te falta cobrar a ${count(split.missing, "persona", "personas")}` : "ya te pagaron"}`, amount: money(split.amount, 2), more: true,
       onclick: () => openSheet(splitSheet(split)) }))
       : el("p", { class: "muted" }, "Aquí verás quién te debe, cuando alguien te transfiera su parte exacta de una compra.")),
+    data.passing.length ? card("Plata que no es tuya", null, data.passing.map((each) => row({ title: each.name, detail: `${each.to ? `Va para ${each.to} · ` : ""}${count(each.times, "vez", "veces")}`, amount: money(each.amount), more: true,
+      onclick: () => openSheet(labelSheet(each.label)) }))) : null,
     cash.spans.length ? card("Efectivo", null, row({ title: cash.spans.length > 2 ? `${about(cash.week)} por semana` : "Tus retiros", detail: `Último retiro: ${date(cash.spans[0].at)}`, onclick: () => openSheet(cashSheet) })) : null,
     data.unread.length ? card("Avisos que no entendí", el("span", { class: "muted" }, count(data.unread.length, "formato", "formatos")),
       el("p", { class: "muted" }, "Cópialo y envíaselo a quien programa a Anton. No lleva tus datos."), el("pre", { class: "shape" }, data.unread.map((notice) => notice.shape).join("\n\n———\n\n")),
