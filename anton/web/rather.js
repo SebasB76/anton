@@ -1,7 +1,7 @@
-import { PHASES } from "./dino-scene.js?v=10";
-import { call, naming, playerName, remember, remembered, world } from "./game.js?v=10";
-import { coat, lettering, lettersReady, pixelEmoji, strip } from "./pixels.js?v=10";
-import { count, el, message, show } from "./ui.js?v=10";
+import { PHASES } from "./dino-scene.js?v=11";
+import { call, naming, playerName, remember, remembered, world } from "./game.js?v=11";
+import { coat, lettering, lettersReady, pixelEmoji, strip } from "./pixels.js?v=11";
+import { count, el, message, show } from "./ui.js?v=11";
 
 const IN_COMMON = 3, SPICY_FROM = 3, LEAST = 38, CROWD = 5, YOU = "\u0000";
 const [DUSK, NIGHT, DAWN] = PHASES;

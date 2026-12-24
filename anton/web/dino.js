@@ -1,7 +1,7 @@
-import { BIRD, CACTUS, DINO_X, PHASES, TALL, W, createScene, height, width } from "./dino-scene.js?v=10";
-import { scoreboard, speaker, world } from "./game.js?v=10";
-import { lettering, lettersReady } from "./pixels.js?v=10";
-import { el, show } from "./ui.js?v=10";
+import { BIRD, CACTUS, DINO_X, PHASES, TALL, W, createScene, height, width } from "./dino-scene.js?v=11";
+import { scoreboard, speaker, world } from "./game.js?v=11";
+import { lettering, lettersReady } from "./pixels.js?v=11";
+import { el, show } from "./ui.js?v=11";
 
 const DINO_W = 40, DINO_H = 40, DUCK_H = 26;
 const JUMP = 640, GRAVITY = 2700, DROP = 7500, EARLY_JUMP = 0.13;
@@ -211,7 +211,7 @@ export async function dino(d) {
   press(jumpButton, jump);
   press(duckButton, () => duck(true), () => duck(false));
   document.addEventListener("keydown", (e) => {
-    if (e.target.closest?.(".ranking, .mute, .naming") || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.target.closest?.(".exit, .ranking, .mute, .naming") || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.code === "ArrowDown") { e.preventDefault(); duck(true); }
     if (["Space", "ArrowUp", "Enter"].includes(e.code)) { e.preventDefault(); if (!e.repeat) jump(); }
   });

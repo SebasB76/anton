@@ -1,4 +1,4 @@
-import { count, el, message as announce } from "./ui.js?v=10";
+import { count, el, message as announce } from "./ui.js?v=11";
 
 const [app, dock, sheet, toastBox] = ["app", "tabs", "sheet", "toast"].map((id) => document.getElementById(id));
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];

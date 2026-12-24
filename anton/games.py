@@ -64,9 +64,9 @@ def _board(conn: sqlite3.Connection, chat: str, kind: str) -> dict:
 
 
 def page(conn: sqlite3.Connection, chat: str, kind: str, data: dict) -> dict:
-    look = {"g": data.get("name") or "", "c": data.get("color")}
+    look = {"g": data.get("name") or "", "c": data.get("color"), "games": [_board(conn, chat, k) for k in MENU]}
     if kind == "games":
-        return {**look, "k": "games", "t": GAMES[kind].title, "games": [_board(conn, chat, k) for k in MENU]}
+        return {**look, "k": "games", "t": GAMES[kind].title}
     return {**look, **_board(conn, chat, kind)}
 
 
