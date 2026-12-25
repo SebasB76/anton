@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import hmac
 import json
@@ -29,6 +30,7 @@ import subprocess
 import threading
 from contextlib import closing
 from datetime import datetime
+from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html import escape
 from http.cookies import SimpleCookie
@@ -40,6 +42,7 @@ from .setup import write_config, write_env
 log = logging.getLogger("anton")
 WEB = settings.PACKAGE / "web"
 MAX_BODY = 16 * 1024
+VERSIONED = re.compile(rb"((?:fonts/)?[\w-]+\.(?:js|css|json|svg|woff2))\?v=\w+")
 GAME = re.compile(r"/g/api/(scores|picks)/([\w-]{10,64})")
 _PAIRING: dict = {}
 AGENT_PAGE = """<!doctype html>
@@ -66,6 +69,16 @@ AGENT_PAGE = """<!doctype html>
 """
 
 
+@cache
+def asset(name: str) -> tuple[bytes, str]:
+    body = stamped((WEB / name).read_bytes())
+    return body, hashlib.sha256(body).hexdigest()[:12]
+
+
+def stamped(body: bytes) -> bytes:
+    return VERSIONED.sub(lambda m: m[1] + b"?v=" + asset(m[1].decode())[1].encode(), body)
+
+
 def start() -> None:
     try:
         server = ServerWithoutNameLookup(("0.0.0.0", settings.port()), Handler)
@@ -86,12 +99,22 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def _send(self, status: int, body: bytes, kind: str = "application/json; charset=utf-8", cookie: str = "") -> None:
+    def _send(self, status: int, body: bytes, kind: str = "application/json; charset=utf-8", cookie: str = "",
+              keep: str = "", tag: str = "") -> None:
         self.send_response(status)
         self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store" if kind.startswith("application/json") else "public, max-age=300")
+        if not kind.startswith("font/"):
+            self.send_header("Vary", "Accept-Encoding")
+            if body and "gzip" in self.headers.get("Accept-Encoding", ""):
+                body = gzip.compress(body, 6)
+                self.send_header("Content-Encoding", "gzip")
+        if status != 304:
+            self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", keep or (
+            "no-store" if kind.startswith("application/json") else "public, max-age=300"))
         self.send_header("X-Content-Type-Options", "nosniff")
+        if tag:
+            self.send_header("ETag", tag)
         if cookie:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
@@ -150,8 +173,13 @@ class Handler(BaseHTTPRequestHandler):
             if WEB.resolve() not in file.parents or not file.is_file():
                 return self._json(404, {"error": "no existe"})
             kind = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
-            return self._send(200, file.read_bytes(), kind + ("; charset=utf-8" if kind.startswith("text/") or
-                                                              kind.endswith("javascript") else ""))
+            body, version = asset(str(file.relative_to(WEB.resolve())))
+            asked, tag = parse_qs(urlsplit(self.path).query).get("v", [""])[0], f'W/"{version}"'
+            known = version in self.headers.get("If-None-Match", "")
+            return self._send(304 if known else 200, b"" if known else body,
+                              kind + ("; charset=utf-8" if kind.startswith("text/") or kind.endswith("javascript") else ""),
+                              keep="public, max-age=31536000, immutable" if asked == version else
+                              "no-cache" if asked else "public, max-age=300", tag=tag)
         if path == "/agent/callback":
             return self._agent_callback()
         if path == "/admin/status" and self._admin():
@@ -189,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
     def _agent_page(self, status: int, face: str, title: str, text: str) -> None:
         number = settings.own_number()
         back = f'\n      <a class="btn btn-accent" href="https://wa.me/{number}">Volver a WhatsApp</a>' if number else ""
-        self._send(status, AGENT_PAGE.format(face=face, title=title, text=escape(text), back=back).encode(),
+        self._send(status, stamped(AGENT_PAGE.format(face=face, title=title, text=escape(text), back=back).encode()),
                    "text/html; charset=utf-8")
 
     def do_POST(self):

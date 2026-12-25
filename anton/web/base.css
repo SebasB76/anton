@@ -4,14 +4,14 @@
 
 @font-face {
   font-family: "Google Sans Flex";
-  src: url("fonts/google-sans-flex-latin.woff2") format("woff2");
+  src: url("fonts/google-sans-flex-latin.woff2?v=11") format("woff2");
   font-weight: 100 1000;
   font-display: swap;
 }
 
 @font-face {
   font-family: "Google Sans Code";
-  src: url("fonts/google-sans-code-latin.woff2") format("woff2");
+  src: url("fonts/google-sans-code-latin.woff2?v=11") format("woff2");
   font-weight: 300 800;
   font-display: swap;
 }
