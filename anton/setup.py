@@ -27,7 +27,7 @@ from . import settings
 TOOLSETS = ["anton", "web", "skills", "delegation", "cronjob", "vision"]
 BLOCKED = ["terminal", "file", "code_execution", "memory", "session_search", "browser", "clarify"]
 MENTION = r"(?<![\w@])@?anton\b"
-BRIDGE_FILES = ("anton-bridge.js", "url_button.js", "groups.js", "profile.js", "moderation.js")
+BRIDGE_FILES = ("anton-bridge.js", "long_poll.js", "url_button.js", "groups.js", "profile.js", "moderation.js")
 # What adopting a home leaves in place: Anton's own folder, WhatsApp's linked session, the bridge Hermes runs, and
 # Hermes' runtime (its installed environment and identity, the shell's dotfiles).
 KEEP = {"anton", "platforms", "scripts", "installs", "install_id", ".install_id.lock", ".local", ".bashrc", ".profile",
@@ -127,6 +127,7 @@ def main() -> int:
     # WHATSAPP_ENABLED=false in .env loses to Hermes' plugin pass, which enables it again from the keys below.
     whatsapp = {"enabled": settings.whatsapp_linked(), "reply_prefix": "",
                 "unauthorized_dm_behavior": "ignore", "mention_patterns": [MENTION],
+                "text_batch_delay_seconds": 0,
                 "bridge_port": int(os.environ.get("ANTON_BRIDGE_PORT") or 3000)}
     script = bridge(home)
     if script:

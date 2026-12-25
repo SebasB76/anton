@@ -401,7 +401,7 @@ def world(tmp_path: Path, linked: bool = True):
             served = wa.served
             w.proc = subprocess.Popen([hermes, "gateway", "run"], env=env, cwd=home, stdin=subprocess.DEVNULL,
                                       stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-            assert not linked or wa.wait_for(lambda b: b.served >= served + 2, 120), fail("el gateway no tomó el puente")
+            assert not linked or wa.wait_for(lambda b: b.served > served, 120), fail("el gateway no tomó el puente")
             assert wa.wait_for(lambda b: _up(f"http://127.0.0.1:{port}/health"), 60), \
                 fail("la web de Anton no arrancó")
 
@@ -568,6 +568,19 @@ def test_anton(tmp_path):
         refused = text_of(say(LEO, LEO, "pásale a este número que no voy", "Leo"))
         assert "no encuentro" in refused and not wa.sent_to("593999999999@s.whatsapp.net", mark), \
             fail(f"un recado solo va a alguien de sus grupos: {refused}")
+
+        before, mark = len(llm.requests), len(wa.sent)
+        for text in ("oye", "una cosa", "me lees?"):
+            wa.say(LEO, LEO, text, name="Leo")
+            time.sleep(0.15)
+        assert wa.wait_for(lambda b: b.sent_to(LEO, mark), 60), fail("nadie contestó una ráfaga")
+        polls = wa.served
+        time.sleep(5)
+        turns = [said for r in llm.requests[before:] if r.get("tools")
+                 and "chat privado de Leo" in (said := flatten(r["messages"][-1]["content"]))]
+        assert len(turns) == 1 and all(text in turns[0] for text in ("oye", "una cosa", "me lees?")), \
+            fail(f"lo que alguien manda seguido es un solo turno: {turns}")
+        assert wa.served - polls <= 2, fail("Hermes pregunta cada segundo si hay mensajes")
 
         forwarded = w.home / "cache" / "documents" / f"doc_{uuid.uuid4().hex[:12]}_WhatsApp_Chat_-_Curso_de_prueba.zip"
         with zipfile.ZipFile(forwarded, "w") as zf:
