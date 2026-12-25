@@ -982,6 +982,7 @@ def test_deploy(tmp_path):
             own = [FakeWhatsApp.BOT.split("@")[0], FakeWhatsApp.BOT_LID.split("@")[0]]
             data["admins"] = {"ids": sorted([MARTA.split("@")[0], *own]), "at": datetime.now(TZ).isoformat()}
             data["participants"] = [{"ids": own, "admin": True}, {"ids": [MARTA.split("@")[0]], "admin": True}]
+            data["brain"] = "Marta es la tutora. " * 299 + "Camila lleva la plata."
             conn.execute("UPDATE groups SET data = ? WHERE chat = ?", (json.dumps(data), GROUP))
             conn.executescript("""
                 DROP TABLE game_boards; DROP TABLE game_scores; DROP TABLE game_picks;
@@ -1009,8 +1010,14 @@ def test_deploy(tmp_path):
             text = (newer / "anton" / file).read_text(encoding="utf-8")
             assert old in text, file
             (newer / "anton" / file).write_text(text.replace(old, new, 1), encoding="utf-8")
+        spilled = w.home / "hook_outputs" / "before" / "chat.txt"
+        spilled.parent.mkdir(parents=True)
+        spilled.write_text("lo que se dijo en el grupo", encoding="utf-8")
         w.deploy(newer)
+        assert not spilled.exists(), "las copias del chat que Hermes dejó en disco no se quedan"
 
+        for n in range(39):
+            w.wa.say(GROUP, CAMILA, f"Mensaje largo {n:02d}. " + "x" * 480, name="Camila", group=True)
         mark = len(w.llm.requests)
         assert "Aquí estoy" in text_of(w.say(GROUP, LEO, "@anton sigues ahí?", "Leo", group=True))
         asked = next(r for r in w.llm.requests[mark:] if "sigues ahí?" in json.dumps(r["messages"], ensure_ascii=False))
@@ -1022,6 +1029,8 @@ def test_deploy(tmp_path):
             w.fail("el chat abierto perdió lo conversado")
         now = flatten(asked["messages"][-1]["content"])
         assert "Tú eres admin." in now and own[0] not in now, w.fail(f"los admins que guardó la versión anterior: {now}")
+        assert "Camila lleva la plata." in now and all(f"Mensaje largo {n:02d}" in now for n in range(39)), \
+            w.fail(f"un grupo con mucho que leer le llega entero al modelo: {len(now)} caracteres")
         sent = sorted(tool["function"]["name"] for tool in asked["tools"])
         shown = next(g for g in _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)[1]["groups"]
                      if g["name"] == "Curso de prueba")
