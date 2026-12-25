@@ -224,7 +224,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Movements to a picture: payday, monthly payments, cash, split purchases, forecast | `anton/money.py` |
 | Finance groups: mail intake, messages, page data, links, isolation | `anton/finance.py` |
 | The captain's agent limits: what his laptops send, and the notice before each weekly reset | `anton/quota.py` |
-| Bridge patch: url buttons, group events, shared history, group metadata, admin actions, pairing | `anton/bridge/` |
+| Bridge patch: messages handed to Hermes as they arrive, url buttons, group events, shared history, group metadata, admin actions, pairing | `anton/bridge/` |
 | Personality and skill (Spanish, what users read) | `anton/soul/` |
 | Words Anton uses for each thing, and the design skills agents follow here | `ux-writing.json`, `.agents/skills/` |
 | Hermes home setup, on every boot | `anton/setup.py`, `deploy/` |
