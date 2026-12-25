@@ -116,6 +116,7 @@ def main() -> int:
     legacy = adopt(home)
     if legacy:
         print(f"[anton] lo que había en {home} quedó apartado en {legacy}")
+    shutil.rmtree(home / "hook_outputs", ignore_errors=True)
     plugin = home / "plugins" / "anton"
     shutil.rmtree(plugin, ignore_errors=True)
     shutil.copytree(settings.PACKAGE, plugin, ignore=shutil.ignore_patterns("__pycache__"))
@@ -148,6 +149,7 @@ def main() -> int:
         "auxiliary": {"background_review": {"enabled": False}},
         "approvals": {"destructive_slash_confirm": False},
         "curator": {"enabled": False},
+        "hooks": {"output_spill": {"max_chars": 40_000}},
         "stt": {"enabled": False, "echo_transcripts": False},
         "onboarding": {"profile_build": "off"},
         "whatsapp": whatsapp,
