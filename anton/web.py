@@ -9,7 +9,7 @@
 - /health for Docker.
 - /admin/* for the captain's agent, with the admin key as a Bearer token (ANTON_ADMIN_KEY_SHA256 holds its hash): pairing the WhatsApp number with a code
   typed on the phone, the number's WhatsApp name and photo (anton/avatar.jpg), the X accounts a group or the captain
-  has watched, the weekly limits of the captain's coding agents his laptops send, what Anton was asked to do as a group
+  has watched, the GitHub organizations a group reads whole (/admin/github), the weekly limits of the captain's coding agents his laptops send, what Anton was asked to do as a group
   admin (/admin/actions), and Anton's state with the end of its logs.
 """
 
@@ -222,6 +222,16 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 return self._json(200, {"people": agent.invite([str(n) for n in names])})
             except agent.AgentError as exc:
+                return self._json(400, {"error": str(exc)})
+        if path == "/admin/github" and self._admin():
+            body = self._body()
+            names = body.get("groups")
+            if not isinstance(names, list):
+                return self._json(400, {"error": "falta «groups»: la lista completa de grupos que leen esa organización."})
+            try:
+                return self._json(200, github.open_org(str(body.get("organization") or ""),
+                                                       [admin_chat(str(n)) for n in names]))
+            except group.GroupError as exc:
                 return self._json(400, {"error": str(exc)})
         if path == "/admin/watch" and self._admin():
             body = self._body()

@@ -186,6 +186,10 @@ Without the token, Anton reads public repos only.
 - One account serves every group, so each private repo is open only in the chats that may read it. The chat whose request
   makes Anton accept the invitation gets it; when several asked, the last one. From there it opens in another chat only
   when someone from a group that has it, or the captain, asks for it there.
+- `POST /admin/github {"organization": "<GitHub login>", "groups": ["<group name>", …]}` with the admin key opens every repo
+  of that organization, private and future ones included, in those groups: nobody has to ask first. The list is the whole
+  one each time; an empty one closes it. What someone had asked for there is answered by itself. The token must reach the
+  organization (a fine-grained one owned by it is enough and can be read-only).
 - Anton accepts only invitations to a repo someone asked for.
 - An invitation accepted by hand on github.com opens the repo in no chat: the captain asks for it once where it belongs.
 - `anton/github.py` only sends reads, plus the call that accepts an invitation. The `repo` scope itself allows writing.
