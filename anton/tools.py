@@ -414,10 +414,11 @@ TOOLS = [
      "piden otro hilo. «thread»: el número del hilo en la lista (continue, after y read). «request»: el encargo "
      "completo, con lo del grupo que el agente necesita saber (él no ve el chat). «title», para new: de qué va, en 3 a "
      "6 palabras. «project», para new: el nombre de un proyecto de su T3 Code si lo nombra; sin él, el hilo trabaja en "
-     "una carpeta nueva. Cuando el hilo termina, pregunta o se cae, el aviso llega solo a su chat. Si ninguna compu "
+     "una carpeta nueva. «repo», para new: el repo de GitHub que de verdad hay que tocar, dueño/repo; si es algo nuevo "
+     "para una organización, organización/nombre. Cuando el hilo termina, pregunta o se cae, el aviso llega solo a su chat. Si ninguna compu "
      "está vinculada o responde, el encargo queda guardado y sale solo cuando se pueda.",
      {"action": {"type": "string", "enum": ["new", "continue", "after", "read"]}, "thread": {"type": "integer"},
-      "request": TEXT, "title": TEXT, "project": TEXT}, ["action"]),
+      "request": TEXT, "title": TEXT, "project": TEXT, "repo": TEXT}, ["action"]),
     (x_watch, "Vigila una cuenta de X (Twitter) y avisa en este chat cuando publique algo sobre lo que te pidieron: "
      "cada post nuevo te llega como un turno y tú decides si es eso. «account»: su @ o el enlace de su perfil. "
      "«about»: de qué avisar, con las palabras de quien lo pide (por ejemplo «cuando anuncie un reset de los límites "

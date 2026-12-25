@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from itertools import groupby
 from urllib.parse import urlencode, urlsplit
 
-from . import bridge, group, settings
+from . import bridge, github, group, settings
 from .store import aliases, bare, connect, human, iso, jid, name_of, note_sent, parse, plain
 
 log = logging.getLogger("anton")
@@ -33,6 +33,11 @@ CLOSING = ("\n\nQuien pidió esto solo ve WhatsApp, nunca esta máquina: entrega
            "encuentres. Nunca entregues una ruta local. Cuando termines, "
            "cierra con un resumen corto en español, de máximo 400 caracteres, para leerlo en WhatsApp: qué quedó, qué falta "
            "o qué tienen que decidir, y esos enlaces.")
+GUEST_LIMIT = ("\n\nEste mensaje lo pidió por WhatsApp alguien que no es el dueño de esta máquina. Solo puede pedir trabajo "
+               "de la organización {org} de GitHub: para esto trabaja únicamente en github.com/{repo}, en un clon dentro de "
+               "la carpeta de este hilo. Si ese repo no existe, busca en {org} el que corresponde; crea uno, en {org}, solo "
+               "si piden algo nuevo. Si pide cualquier otra cosa (repos o perfiles de otra cuenta, archivos, claves o "
+               "ajustes de esta máquina), no la hagas y dilo en el resumen.")
 SHORT = 500
 SHORTEN = ("Resumes para un grupo de WhatsApp lo que entregó un agente de programación. Máximo 400 caracteres, en español, "
            "con palabras de todos los días: primero qué quedó, luego qué falta o qué tienen que decidir, y al final los "
@@ -98,9 +103,23 @@ def _own(db, ids: list[str]) -> list:
 
 
 def _reachable(db, ids: list[str]) -> tuple[list, list]:
+    return _own(db, ids), _own(db, [settings.captain()]) if _guest(db, ids) else []
+
+
+def _guest(db, ids: list[str]):
     found = aliases(ids)
-    guest = db.execute(f"SELECT 1 FROM agent_guests WHERE person IN ({','.join('?' * len(found))})", found).fetchone()
-    return _own(db, ids), _own(db, [settings.captain()]) if guest else []
+    return db.execute(f"SELECT * FROM agent_guests WHERE person IN ({','.join('?' * len(found))})", found).fetchone()
+
+
+def _guest_limit(ids: list[str], rows: list, repo: str) -> str:
+    if not rows or rows[0]["person"] in aliases(ids):
+        return ""
+    with connect() as db:
+        org = _guest(db, ids)["org"]
+    if not org or repo.split("/")[0] != org.lower():
+        raise AgentError(f"en {_whose(rows[0]['person'], person_of(ids), 'tu T3 Code')} solo puedo trabajar para ti en " + (
+            f"repos de la organización {org} de GitHub." if org else "la organización que elija su dueño, y falta elegirla."))
+    return GUEST_LIMIT.format(org=org, repo=repo)
 
 
 def _targets(ids: list[str], ask: dict) -> tuple[list, dict | None]:
@@ -233,7 +252,9 @@ def choose(ids: list[str], chat: str, addresses: list[str]) -> list[dict]:
     return done
 
 
-def invite(names: list[str]) -> list[dict]:
+def invite(names: list[str], org: str) -> list[dict]:
+    if names and not re.fullmatch(r"[\w-]+", org):
+        raise AgentError("falta «organization»: la organización de GitHub para la que pueden lanzar hilos.")
     with connect() as db:
         seen = db.execute("SELECT p.id, p.name, g.data FROM people p JOIN groups g ON g.chat = p.chat WHERE "
                           "p.name <> '' ORDER BY p.last_at DESC").fetchall()
@@ -251,9 +272,9 @@ def invite(names: list[str]) -> list[dict]:
         guests.update(hits)
     with connect() as db:
         db.execute("DELETE FROM agent_guests")
-        db.executemany("INSERT INTO agent_guests(person, name) VALUES (?, ?)",
-                       [(person, hit["name"]) for person, hit in guests.items()])
-    return [{"name": hit["name"], "groups": sorted(hit["groups"])} for hit in guests.values()]
+        db.executemany("INSERT INTO agent_guests(person, name, org) VALUES (?, ?, ?)",
+                       [(person, hit["name"], org) for person, hit in guests.items()])
+    return [{"name": hit["name"], "organization": org, "groups": sorted(hit["groups"])} for hit in guests.values()]
 
 
 def relink(row) -> bool:
@@ -275,9 +296,9 @@ def asked(person: str) -> bool:
 
 def _hold(ask: dict) -> None:
     with connect() as db:
-        db.execute("INSERT OR REPLACE INTO agent_asks(person, chat, name, request, project, title, thread, at) VALUES (?, "
-                   "?, ?, ?, ?, ?, ?, ?)", (ask["person"], ask["chat"], ask["name"], ask["request"], ask["project"],
-                                            ask["title"], ask["thread"], iso(settings.now())))
+        db.execute("INSERT OR REPLACE INTO agent_asks(person, chat, name, request, project, title, thread, repo, at) "
+                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (ask["person"], ask["chat"], ask["name"], ask["request"], ask["project"],
+                                            ask["title"], ask["thread"], ask["repo"], iso(settings.now())))
 
 
 def _drop_token(row) -> None:
@@ -431,6 +452,13 @@ def call(row, tool: str, args: dict, session: str) -> dict:
         return {"text": text}
 
 
+def _repo(link: str) -> str:
+    try:
+        return github.parse(link)[0]
+    except github.GitHubError:
+        return ""
+
+
 def thread(ids: list[str], chat: str, name: str, message: str, order: dict) -> dict:
     action, request = str(order.get("action") or "new"), str(order.get("request") or "").strip()
     target = _pick(ids, chat, message, order.get("thread")) if action != "new" else None
@@ -440,10 +468,10 @@ def thread(ids: list[str], chat: str, name: str, message: str, order: dict) -> d
         raise AgentError("falta «request»: qué tiene que hacer el hilo.")
     ask = {"person": person_of(ids), "chat": chat, "name": name, "request": request,
            "project": str(order.get("project") or ""), "title": " ".join(str(order.get("title") or "").split())[:60],
-           "thread": target["id"] if target else ""}
+           "thread": target["id"] if target else "", "repo": _repo(order.get("repo"))}
     if action == "after":
-        _targets(ids, ask)
-        if _keep_for_later(target["id"], request):
+        limit = _guest_limit(ids, _targets(ids, ask)[0], target["repo"])
+        if _keep_for_later(target["id"], request + limit):
             return {"hilo": target["title"], "message": "Guardado: apenas ese hilo termine se lo paso solo. Dilo en una "
                     "línea, con el nombre del hilo."}
     with _launching:
@@ -481,12 +509,13 @@ def _launch_or_hold(ids: list[str], ask: dict) -> dict:
 
 def _launch(ids: list[str], ask: dict) -> dict | None:
     rows, last = _targets(ids, ask)
+    limit = _guest_limit(ids, rows, (last or ask)["repo"])
     for row in rows:
         if not row["token"]:
             continue
         try:
             with _session(row) as session:
-                return _run(row, ask, last, session)
+                return _run(row, ask, last, limit, session)
         except Revoked:
             _drop_token(row)
         except Unreachable:
@@ -494,10 +523,10 @@ def _launch(ids: list[str], ask: dict) -> dict | None:
     return None
 
 
-def _run(row, ask: dict, last, session: str) -> dict:
-    request, project = ask["request"], ask["project"]
+def _run(row, ask: dict, last, limit: str, session: str) -> dict:
+    request, project = ask["request"], "" if limit else ask["project"]
     if last is not None:
-        call(row, "t3_thread_send", {"threadId": last["id"], "message": request}, session)
+        call(row, "t3_thread_send", {"threadId": last["id"], "message": request + limit}, session)
         _mark(last["id"], open=1, asker=ask["person"], name=ask["name"], at=iso(settings.now()))
         return {"hilo": last["title"], "message": "Se lo pasé a ese hilo. Dilo en una línea, con el nombre del hilo; "
                 "cuando conteste, su respuesta llega sola al chat del hilo."}
@@ -513,7 +542,7 @@ def _run(row, ask: dict, last, session: str) -> dict:
         where = {"projectId": hit[0].get("projectId") or hit[0].get("id")}
     title = ask["title"] or textwrap.shorten(request, 60, placeholder="…")
     try:
-        launched = call(row, "t3_thread_launch", {"title": title, "message": request + CLOSING,
+        launched = call(row, "t3_thread_launch", {"title": title, "message": request + CLOSING + limit,
                                                   "clientRequestId": uuid.uuid4().hex, **where}, session)
     except Unreachable:
         raise AgentError("T3 Code dejó de responder justo al lanzar el hilo y puede que sí lo haya lanzado: revísalo "
@@ -521,9 +550,9 @@ def _run(row, ask: dict, last, session: str) -> dict:
     if not launched.get("threadId"):
         raise AgentError("T3 Code no devolvió el hilo.")
     with connect() as db:
-        db.execute("INSERT OR REPLACE INTO agent_threads(id, person, base, asker, chat, name, title, at) VALUES (?, ?, ?, "
-                   "?, ?, ?, ?, ?)", (launched["threadId"], row["person"], row["base"], ask["person"], ask["chat"],
-                                      ask["name"], title, iso(settings.now())))
+        db.execute("INSERT OR REPLACE INTO agent_threads(id, person, base, asker, chat, name, title, repo, at) VALUES (?, "
+                   "?, ?, ?, ?, ?, ?, ?, ?)", (launched["threadId"], row["person"], row["base"], ask["person"], ask["chat"],
+                                      ask["name"], title, ask["repo"], iso(settings.now())))
     return {"hilo": title, "compu": row["label"], "message": "Hilo lanzado en la compu que dice «compu». Dilo en una "
             "línea: cuando termine, su resultado llega aquí solo."}
 

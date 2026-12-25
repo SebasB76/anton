@@ -216,11 +216,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": str(exc)})
             return self._json(200, {"agents": done})
         if path == "/admin/agent/people" and self._admin():
-            names = self._body().get("people")
+            body = self._body()
+            names = body.get("people")
             if not isinstance(names, list):
                 return self._json(400, {"error": "falta «people»: la lista completa de quienes pueden lanzar hilos."})
             try:
-                return self._json(200, {"people": agent.invite([str(n) for n in names])})
+                return self._json(200, {"people": agent.invite([str(n) for n in names],
+                                                                   str(body.get("organization") or "").strip())})
             except agent.AgentError as exc:
                 return self._json(400, {"error": str(exc)})
         if path == "/admin/github" and self._admin():
@@ -373,7 +375,8 @@ def status() -> dict:
                    "asked": bool(r["asked"])} for r in conn.execute(
             "SELECT a.base, a.label, a.token, a.state, k.person IS NOT NULL asked FROM agents a LEFT JOIN "
             "agent_asks k ON k.person = a.person ORDER BY a.person, a.rank")]
-        guests = [r["name"] for r in conn.execute("SELECT name FROM agent_guests ORDER BY name")]
+        guests = [{"name": r["name"], "organization": r["org"]} for r in conn.execute(
+            "SELECT name, org FROM agent_guests ORDER BY name")]
         hub = github.status(conn)
     logs = {}
     files = {name: settings.home() / "logs" / name for name in ("errors.log", "agent.log")}

@@ -209,9 +209,19 @@ class Script:
                 return _call("agent_link", address=self.t3)
             done = _json(results[-1])
             return {"content": done.get("error") or "Te mandé el enlace por privado."}
+        if "el readme de mi perfil" in said:
+            if not called:
+                return _call("agent_thread", action="new", request="Arreglar el README del perfil.", repo="mateo/mateo")
+            return {"content": _json(results[-1]).get("error") or "Lancé el hilo."}
+        if "solucionarme la vida" in said:
+            if not called:
+                return _call("agent_thread", action="new", request="Revisar todos sus repos y armarle un plan.")
+            return {"content": _json(results[-1]).get("error") or "Lancé el hilo."}
         if "lanza un hilo" in said:
             if not called:
+                repo = re.search(r" en (Los-Del-Paseo/\S+)", said)
                 return _call("agent_thread", action="new", title="Página del paseo", project="paseo",
+                             repo=repo[1] if repo else "",
                              request="Una página para el paseo de fin de año: el viernes 18, cuota $10.")
             done = _json(results[-1])
             if "Ahora no responde" in done.get("message", ""):
@@ -584,7 +594,8 @@ def test_anton(tmp_path):
         before, mark = len(llm.requests), len(wa.sent)
         wa.event(CAMILA, CAMILA, "anton_history", f"[anton history] {shared}")
         time.sleep(4)
-        assert len(llm.requests) == before and not wa.sent_to(CAMILA, mark), "un historial fuera de un grupo no va al modelo"
+        assert "Eres **Anton**" not in json.dumps(llm.requests[before:], ensure_ascii=False) and not wa.sent_to(CAMILA, mark), \
+            "un historial fuera de un grupo no va al modelo"
         mark = len(wa.sent)
         wa.event(PASEO, CAMILA, "anton_history", f"[anton history] {shared}")
         read = wa.wait_for(lambda b: [m for m in b.sent_to(PASEO, mark) if "Esto entendí" in m["message"]], 180)
@@ -966,6 +977,8 @@ def test_deploy(tmp_path):
                 ALTER TABLE finance_mails DROP COLUMN reader; ALTER TABLE finance_mails DROP COLUMN asked;
                 ALTER TABLE agent_threads DROP COLUMN said; ALTER TABLE agent_threads DROP COLUMN next;
                 ALTER TABLE agent_asks DROP COLUMN title; ALTER TABLE agent_asks DROP COLUMN thread;
+                ALTER TABLE agent_guests DROP COLUMN org; ALTER TABLE agent_threads DROP COLUMN repo;
+                ALTER TABLE agent_asks DROP COLUMN repo;
                 ALTER TABLE agent_asks ADD COLUMN follow_up INTEGER NOT NULL DEFAULT 0;
                 INSERT INTO agent_threads(id, person, base, asker, chat, title, at)
                   VALUES ('thread-before', 'leo', 'http://before', 'leo', 'g', 'Antes', '2026-12-20T00:00:00+00:00');
@@ -1161,7 +1174,8 @@ def test_group_threads(tmp_path):
         admin = f"http://127.0.0.1:{w.port}/admin/agent"
         approve(w, {"message": _http("POST", admin, {"addresses": [t3.base]}, key=ADMIN_KEY)[1]["agents"][0]["url"]})
         assert wa.wait_for(lambda b: [m for m in b.sent_to(CAPTAIN) if "quedó vinculado" in m["message"]], 30)
-        assert wa.wait_for(lambda b: _http("POST", f"{admin}/people", {"people": ["Marta", "Mateo"]},
+        assert wa.wait_for(lambda b: _http("POST", f"{admin}/people", {"people": ["Marta", "Mateo"],
+                                                                        "organization": "Los-Del-Paseo"},
                                            key=ADMIN_KEY)[0] == 200, 20), fail("permiso para Marta y Mateo")
 
         def order(person: str, name: str, text: str) -> str:
@@ -1175,7 +1189,7 @@ def test_group_threads(tmp_path):
         def sent_to(thread: str) -> list[str]:
             return [a["message"] for n, a in t3.calls if n == "t3_thread_send" and a["threadId"] == thread]
 
-        assert "Lancé el hilo" in order(MATEO, "Mateo", "lanza un hilo para hacer la página del paseo")
+        assert "Lancé el hilo" in order(MATEO, "Mateo", "lanza un hilo para hacer la página del paseo en Los-Del-Paseo/web")
         thread, = t3.threads
         mark = len(wa.sent)
         t3.finish(thread, "PR abierto, falta fusionarlo: https://paseo.example.test/pr/7")
@@ -1184,7 +1198,7 @@ def test_group_threads(tmp_path):
         assert "Página del paseo" in shown and "falta fusionarlo" in shown and "lo pidió Mateo" in shown, fail(shown)
         merged = order(MARTA, "Marta", "mergéalo")
         assert "Se lo pasé a «Página del paseo»" in merged and list(t3.threads) == [thread] and \
-            sent_to(thread) == ["Fusiona el PR"], fail(f"otra persona del grupo sigue el mismo hilo: {merged}")
+            sent_to(thread)[0].startswith("Fusiona el PR\n\nEste mensaje lo pidió por WhatsApp alguien que no es el dueño"), fail(f"otra persona del grupo sigue el mismo hilo: {merged}")
         denied = order(LEO, "Leo", "mergéalo")
         assert "no tiene permiso" in denied and len(sent_to(thread)) == 1 and len(t3.threads) == 1, fail(denied)
 
@@ -1195,12 +1209,12 @@ def test_group_threads(tmp_path):
         t3.finish(thread, "Fusionado.")
         fused = news(mark, "Fusionado.")
         assert "lo que quedó anotado" in fused["message"] and fused["mentions"] == [MARTA], fused
-        assert wa.wait_for(lambda b: sent_to(thread)[1:] == ["Publica la página"], 30), fail(f"{sent_to(thread)}")
+        assert wa.wait_for(lambda b: [m.split("\n")[0] for m in sent_to(thread)[1:]] == ["Publica la página"], 30), fail(f"{sent_to(thread)}")
         mark = len(wa.sent)
         t3.finish(thread, "Publicada.")
         assert "anotado" not in news(mark, "Publicada.")["message"]
 
-        order(MATEO, "Mateo", "lanza un hilo para hacer la página del paseo")
+        order(MATEO, "Mateo", "lanza un hilo para hacer la página del paseo en Los-Del-Paseo/web")
         other = list(t3.threads)[-1]
         mark = len(wa.sent)
         t3.crash(other, "Voy por la mitad.", "Process terminated by SIGKILL.")
@@ -1211,7 +1225,7 @@ def test_group_threads(tmp_path):
         wa.say(GROUP, MARTA, "@anton retómalo", name="Marta", group=True,
                reply_to=(fell["messageId"], FakeWhatsApp.BOT, fell["message"]))
         news(mark, "Se lo pasé a")
-        assert sent_to(other) == ["Sigue donde quedaste"] and len(t3.threads) == 2, fail("la respuesta va a ese hilo")
+        assert sent_to(other)[0].startswith("Sigue donde quedaste") and len(t3.threads) == 2, fail("la respuesta va a ese hilo")
         t3.finish(other, "Retomado y listo.")
         news(mark, "Retomado y listo.")
 
@@ -1222,6 +1236,17 @@ def test_group_threads(tmp_path):
         news(mark, "Ya quedó fusionado desde T3.")
         time.sleep(3)
         assert len(wa.sent_to(GROUP, mark)) == 1, fail(f"lo seguido en T3 llega una vez, al final: {wa.sent_to(GROUP, mark)}")
+
+        order(CAPTAIN, "Capi", "lanza un hilo para hacer la página del paseo")
+        captains = list(t3.threads)[-1]
+        with sqlite3.connect(w.db) as conn:
+            conn.execute("DELETE FROM agent_threads WHERE id <> ?", (captains,))
+        for words in ("retómalo", "cuando termine, publícala"):
+            refused = order(MARTA, "Marta", words)
+            assert "solo puedo trabajar para ti en repos de la organización Los-Del-Paseo" in refused and \
+                not sent_to(captains), fail(f"un invitado no sigue un hilo del capitán de otra cosa: {refused}")
+        assert "Se lo pasé a" in order(CAPTAIN, "Capi", "retómalo") and sent_to(captains) == ["Sigue donde quedaste"], \
+            fail("el capitán sigue su hilo sin límite")
 
         order(MARTA, "Marta", "lanza un hilo para hacer la página del paseo")
         mark = len(wa.sent)
@@ -1246,9 +1271,10 @@ def test_computers(tmp_path):
         t3, spare, admin = w.t3, w.spare, f"http://127.0.0.1:{w.port}/admin/agent"
         people = f"{admin}/people"
 
-        def order(sender: str, name: str, chat: str = "") -> str:
-            return text_of(say(chat or sender, sender, "@anton lanza un hilo para hacer la página del paseo", name,
+        def order(sender: str, name: str, chat: str = "", where: str = "") -> str:
+            return text_of(say(chat or sender, sender, f"@anton lanza un hilo para hacer la página del paseo{where}", name,
                                group=bool(chat)))
+        ours = " en Los-Del-Paseo/web"
         assert _http("POST", admin, {"addresses": [t3.base]})[0] == 404
         code, empty = _http("POST", admin, {"addresses": []}, key=ADMIN_KEY)
         assert code == 400 and "addresses" in empty["error"], empty
@@ -1270,25 +1296,35 @@ def test_computers(tmp_path):
         assert "Lancé el hilo en lenovo" in preferred and (len(t3.threads), len(spare.threads)) == \
             (1, 1), fail(f"con las dos prendidas, el hilo va a la preferida: {preferred}")
 
-        denied = order(MATEO, "Mateo", GROUP)
+        denied = order(MATEO, "Mateo", GROUP, ours)
         assert "Pásame la dirección" in denied and len(t3.threads) == 1, fail(f"sin permiso no lanza: {denied}")
         assert _http("POST", people, {"people": ["Mateo"]})[0] == 404
-        code, nobody = _http("POST", people, {"people": ["Mateo", "Nadie"]}, key=ADMIN_KEY)
+        code, nobody = _http("POST", people, {"people": ["Mateo", "Nadie"], "organization": "Los-Del-Paseo"}, key=ADMIN_KEY)
         assert code == 400 and "Nadie" in nobody["error"], nobody
-        code, several = _http("POST", people, {"people": ["ma"]}, key=ADMIN_KEY)
+        code, several = _http("POST", people, {"people": ["ma"], "organization": "Los-Del-Paseo"}, key=ADMIN_KEY)
         assert code == 400 and "Marta" in several["error"] and "Mateo" in several["error"], several
+        code, anywhere = _http("POST", people, {"people": ["Mateo"]}, key=ADMIN_KEY)
+        assert code == 400 and "organization" in anywhere["error"], anywhere
         mark = len(wa.sent)
-        code, allowed = _http("POST", people, {"people": ["Mateo"]}, key=ADMIN_KEY)
+        code, allowed = _http("POST", people, {"people": ["Mateo"], "organization": "Los-Del-Paseo"}, key=ADMIN_KEY)
         assert code == 200 and [p["name"] for p in allowed["people"]] == ["Mateo"], allowed
         held = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Mateo, ya lancé tu hilo" in m["message"]],
                            30)
         assert held and len(t3.threads) == 2, fail(f"con permiso, lo que pidió se lanza solo: {held}")
+        captains, guests = [a for n, a in t3.calls if n == "t3_thread_launch"]
+        assert "únicamente" not in captains["message"] and "únicamente en github.com/los-del-paseo/web" in \
+            guests["message"] and guests.get("scratch"), guests
+        for other in ("arregla el readme de mi perfil", "abre un hilo para que puedas solucionarme la vida",
+                      "lanza un hilo para hacer la página del paseo"):
+            refused = text_of(say(GROUP, MATEO, f"@anton {other}", "Mateo", group=True))
+            assert "solo puedo trabajar para ti en repos de la organización Los-Del-Paseo" in refused and \
+                len(t3.threads) == 2, fail(f"un invitado solo lanza hilos de la organización: {refused}")
         for thread in list(t3.threads):
             t3.finish(thread, "Listo en la preferida.")
         assert wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "terminó el hilo" in m["message"] and m["mentions"] == [MATEO]], 30), \
             fail("el resultado le llega a quien lo pidió")
         t3.down = True
-        guest = order(MATEO, "Mateo", GROUP)
+        guest = order(MATEO, "Mateo", GROUP, ours)
         assert "Lancé el hilo en hp" in guest and len(spare.threads) == 2, fail(f"{guest}")
         for thread in list(spare.threads):
             spare.finish(thread, "Listo en la otra.")
