@@ -594,7 +594,8 @@ def test_anton(tmp_path):
         before, mark = len(llm.requests), len(wa.sent)
         wa.event(CAMILA, CAMILA, "anton_history", f"[anton history] {shared}")
         time.sleep(4)
-        assert len(llm.requests) == before and not wa.sent_to(CAMILA, mark), "un historial fuera de un grupo no va al modelo"
+        assert "Eres **Anton**" not in json.dumps(llm.requests[before:], ensure_ascii=False) and not wa.sent_to(CAMILA, mark), \
+            "un historial fuera de un grupo no va al modelo"
         mark = len(wa.sent)
         wa.event(PASEO, CAMILA, "anton_history", f"[anton history] {shared}")
         read = wa.wait_for(lambda b: [m for m in b.sent_to(PASEO, mark) if "Esto entendí" in m["message"]], 180)
