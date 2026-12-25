@@ -22,7 +22,7 @@ def start(ctx) -> None:
     unloaded = threading.Event()
     ctx.on_unload(unloaded.set)
     threading.Thread(target=_run, args=(ctx, unloaded), name="anton-loop", daemon=True).start()
-    agent.start(unloaded)
+    agent.start(ctx.llm.complete, unloaded)
     watch.start(unloaded)
     github.start(unloaded)
 

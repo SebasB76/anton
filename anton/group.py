@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 
 from . import bridge, games, moderation, settings
 from .store import (DEFAULT_COLOR, aliases, bare, connect, groups_of, human, is_admin, iso, jid, known, load, name_of,
-                    note_sent, parse, plain, save, add_message, admins)
+                    named, note_sent, own_ids, parse, plain, save, add_message, admins)
 
 log = logging.getLogger("anton")
 
@@ -475,7 +475,11 @@ def captain_chat() -> str:
     return chats[0]
 
 
-def notify(chat: str, text: str) -> None:
+def notify(chat: str, text: str, mentions: list[str] | None = None) -> list[str]:
     """Something Anton says on its own (not a model reply): to WhatsApp and to that chat's journal."""
-    bridge.send(chat, text)
+    keys = bridge.send(chat, text, mentions)
+    if mentions:
+        with connect() as conn:
+            text = named(conn, chat, text, own_ids())
     note_sent(chat, text)
+    return keys

@@ -313,8 +313,7 @@ def agent_link(args: dict, t: Turn) -> dict:
 
 
 def agent_thread(args: dict, t: Turn) -> dict:
-    return agent.thread(t.ids, t.chat, t.name, str(args.get("request") or ""), str(args.get("project") or ""),
-                        bool(args.get("follow_up")))
+    return agent.thread(t.ids, t.chat, t.name, t.message, args)
 
 
 def x_watch(args: dict, t: Turn) -> dict:
@@ -406,14 +405,19 @@ TOOLS = [
      "sea; sin ella usa la que ya conoces de esa persona. Le llega por privado un enlace para aprobarte, y al aprobarlo "
      "se lanza solo lo que te haya pedido. action unlink lo desvincula.",
      {"address": TEXT, "action": {"type": "string", "enum": ["link", "unlink"]}}, []),
-    (agent_thread, "Lanza un hilo en el T3 Code de quien te escribe (o en el del capitán, si él le dio permiso; la "
-     "herramienta ya lo sabe), con lo que pide: un prototipo, una página, un "
-     "cambio a un repo, cualquier cosa que se le pide a Claude Code o Codex. «request»: el encargo completo, con lo del "
-     "grupo que el agente necesita saber (él no ve el chat). «project»: el nombre de un proyecto de su T3 Code si lo "
-     "nombra; sin él, el hilo trabaja en una carpeta nueva. follow_up true manda «request» a su último hilo (una "
-     "respuesta a lo que preguntó, o algo más que hacer). Cuando el hilo termina, su resultado llega solo a este chat. Con "
-     "varias compus vinculadas usa la preferida y, si no responde, la siguiente. Si ninguna está vinculada o responde, el encargo queda guardado y se lanza solo cuando se pueda.",
-     {"request": TEXT, "project": TEXT, "follow_up": {"type": "boolean"}}, ["request"]),
+    (agent_thread, "Los hilos de T3 Code (Claude Code o Codex trabajando en la compu de alguien) de este chat: son del "
+     "grupo, y los continúa cualquiera con permiso, los haya pedido quien los haya pedido. Mira la lista de hilos de tu "
+     "contexto antes de elegir. action continue: algo más sobre lo que hizo o está haciendo un hilo («mergéalo», "
+     "«retómalo», «cámbiale el color», la respuesta a lo que preguntó); va a ese hilo, que ya sabe de qué se trata. "
+     "action after: algo que hacer cuando ese hilo termine; queda guardado y se le pasa solo. action read: todo lo que "
+     "entregó un hilo, si piden el detalle. action new: un trabajo que ningún hilo de la lista tiene entre manos, o si "
+     "piden otro hilo. «thread»: el número del hilo en la lista (continue, after y read). «request»: el encargo "
+     "completo, con lo del grupo que el agente necesita saber (él no ve el chat). «title», para new: de qué va, en 3 a "
+     "6 palabras. «project», para new: el nombre de un proyecto de su T3 Code si lo nombra; sin él, el hilo trabaja en "
+     "una carpeta nueva. Cuando el hilo termina, pregunta o se cae, el aviso llega solo a su chat. Si ninguna compu "
+     "está vinculada o responde, el encargo queda guardado y sale solo cuando se pueda.",
+     {"action": {"type": "string", "enum": ["new", "continue", "after", "read"]}, "thread": {"type": "integer"},
+      "request": TEXT, "title": TEXT, "project": TEXT}, ["action"]),
     (x_watch, "Vigila una cuenta de X (Twitter) y avisa en este chat cuando publique algo sobre lo que te pidieron: "
      "cada post nuevo te llega como un turno y tú decides si es eso. «account»: su @ o el enlace de su perfil. "
      "«about»: de qué avisar, con las palabras de quien lo pide (por ejemplo «cuando anuncie un reset de los límites "

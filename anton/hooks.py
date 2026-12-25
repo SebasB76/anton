@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from weakref import WeakValueDictionary
 
-from . import finance, games, github, group, moderation, settings, store, voice
+from . import agent, finance, games, github, group, moderation, settings, store, voice
 from .store import aliases, bare
 
 log = logging.getLogger("anton")
@@ -376,7 +376,9 @@ def context(**_):
         chat, name = get_session_env("HERMES_SESSION_CHAT_ID", ""), get_session_env("HERMES_SESSION_USER_NAME", "")
         if finance.on(chat):
             return {"context": finance.context(chat, name, settings.now())}
-        parts = [group.context(chat, ids, name, settings.now()), github.context(chat, ids)]
+        message = get_session_env("HERMES_SESSION_MESSAGE_ID", "")
+        parts = [group.context(chat, ids, name, settings.now()), github.context(chat, ids),
+                 agent.context(ids, chat, message, settings.now())]
         return {"context": "\n\n".join(p for p in parts if p)}
     except Exception:  # the turn goes on without it
         log.exception("contexto del turno")
