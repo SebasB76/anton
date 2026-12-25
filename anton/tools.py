@@ -437,8 +437,8 @@ TOOLS = [
      "cuánto gastó en «period» y, si lo pide, en «what» (una categoría, un comercio o una persona a la que le pasa plata); "
      "received: cuánto le entró en «period» y, si lo pide, de quién («what»); moves: sus últimos movimientos, o los de «what»; "
      "fixed: sus pagos fijos y suscripciones; afford: si le alcanza para algo de "
-     "«amount» dólares; owed: quién le debe; paid: ya le pagaron «what», una compra dividida; balance: te dijo cuánto tiene "
-     "en el banco («amount») o en efectivo («cash»); not_mine: lo que le llega de «what» no es suyo, solo pasa por su cuenta; "
+     "«amount» dólares; owed: quién le debe; paid: ya le pagaron «what», una compra dividida; balance: cuánto tiene; con «amount» "
+     "(en el banco) o «cash» (en efectivo), te dijo cuánto tiene; not_mine: lo que le llega de «what» no es suyo, solo pasa por su cuenta; "
      "mine: sí es suyo; rename: llamar a «what» de otra forma («name»: «Mamá»); category: mover «what» (un comercio o una persona) a «category»; not_fixed / not_split: «what» "
      "no es pago fijo o no se dividió; open: mandar su página "
      "con gráficos; connect: volver a conectar los correos; stop: borrar todo, solo si lo pide claramente.",

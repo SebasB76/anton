@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 import pytest
 import yaml
 
-from tests.e2e.bank_mail import three_months
+from tests.e2e.bank_mail import Mailbox, three_months
 from tests.e2e.fakes import FakeGitHub, FakeGroq, FakeT3, FakeWhatsApp, FakeX, ScriptedLLM
 from tests.e2e.hermes_harness import bundled_locales, find_hermes, share_installed_tools
 
@@ -263,6 +263,13 @@ class Script:
                                            {"action": "spent", "period": "month"}))
             done = _json(results[-1])
             return {"content": done.get("respuesta") or done.get("error") or "[SILENT]"}
+        if any(words in said for words in ("en el banco hay", "cuánto tengo", "eso fue un almuerzo")):
+            if not called:
+                asked = "en qué fue un gasto" in text
+                return _call("finance", **({"action": "category", "category": "Comida fuera"} if "almuerzo" in said and asked else
+                                           {"action": "balance", "amount": int(said.split()[-1])} if "hay" in said else
+                                           {"action": "balance"}))
+            return {"content": _json(results[-1]).get("respuesta") or results[-1]}
         if "busca en el historial" in said:
             if not called:
                 return _call("group_history", query="plata")
@@ -1657,6 +1664,37 @@ def _post(w, name: str, body: dict, cookie: str = "") -> tuple[int, dict, str]:
         return exc.code, json.loads(exc.read()), ""
 
 
+class Bank:
+    def __init__(self, w, box, folder: Path):
+        self.w, self.box = w, box
+        self.program, self.mailbox, self.google = (folder / name for name in ("program.js", "mailbox.json", "google.json"))
+
+    def paste(self, state: dict) -> None:
+        source = urllib.request.urlopen(f"http://127.0.0.1:{self.w.port}/g/gmail.js", timeout=20).read().decode()
+        self.program.write_text(source.replace("__SERVER__", state["url"]).replace("__KEY__", state["key"])
+                                .replace("__SENDERS__", ""))
+
+    def run_google(self, entry: str = "forwardBankNotices") -> tuple[str, dict]:
+        self.mailbox.write_text(json.dumps(self.box.mails))
+        done = subprocess.run(["node", str(REPO / "tests" / "e2e" / "fake_gmail.mjs"), str(self.program), str(self.mailbox),
+                               str(self.google), f"http://127.0.0.1:{self.w.port}", entry], capture_output=True, text=True,
+                              timeout=60)
+        assert done.returncode == 0, done.stderr
+        return done.stdout, json.loads(self.google.read_text())
+
+    def told(self, mark: int, words: str, timeout: float = 30) -> dict:
+        hit = self.w.wa.wait_for(lambda b: [m for m in b.sent_to(FINANCE, mark) if words in m["message"]], timeout)
+        assert hit, self.w.fail(f"esperaba «{words}»: {self.w.wa.sent_to(FINANCE, mark)}")
+        return hit[0]
+
+    def connect(self) -> None:
+        self.w.wa.admins[FINANCE], self.w.wa.subjects[FINANCE] = {LEO}, "Finanzas"
+        self.w.wa.event(FINANCE, LEO, "anton_added", "[anton added]")
+        button = self.told(0, "Aquí llevo tus cuentas", 60)
+        self.paste(_post(self.w, "connect", {"ticket": button["url"].split("=", 1)[1], "key": True})[1])
+        self.run_google("connect")
+
+
 def test_finance(tmp_path):
     with world(tmp_path) as w:
         wa, say, fail = w.wa, w.say, w.fail
@@ -1681,20 +1719,8 @@ def test_finance(tmp_path):
                 "ZUTANO")
         fake = box.add(now - timedelta(days=7), "Aviso de consumo", "Establecimiento: ESTAFA", "Valor: USD 900.00",
                        sender="pichincha.com <avisos@pichincha-seguro.com>")
-        program, mailbox, google = tmp_path / "program.js", tmp_path / "mailbox.json", tmp_path / "google.json"
-
-        def run_google(entry: str = "forwardBankNotices") -> tuple[str, dict]:
-            mailbox.write_text(json.dumps(box.mails))
-            done = subprocess.run(["node", str(REPO / "tests" / "e2e" / "fake_gmail.mjs"), str(program), str(mailbox),
-                                   str(google), f"http://127.0.0.1:{w.port}", entry], capture_output=True, text=True,
-                                  timeout=60)
-            assert done.returncode == 0, done.stderr
-            return done.stdout, json.loads(google.read_text())
-
-        def told(mark: int, words: str, timeout: float = 30) -> dict:
-            hit = wa.wait_for(lambda b: [m for m in b.sent_to(FINANCE, mark) if words in m["message"]], timeout)
-            assert hit, fail(f"esperaba «{words}»: {wa.sent_to(FINANCE, mark)}")
-            return hit[0]
+        desk = Bank(w, box, tmp_path)
+        run_google, told = desk.run_google, desk.told
 
         def ticket(button: dict, kind: str) -> str:
             assert button["path"] == "send-url-button" and button["url"].startswith(f"{PUBLIC}/g/finance.html#{kind}="), button
@@ -1710,9 +1736,7 @@ def test_finance(tmp_path):
         connect = {"ticket": ticket(hello, "connect")}
         state = _post(w, "connect", {**connect, "key": True})[1]
         assert state["url"] == f"{PUBLIC}/g/api/finance/mail" and not state["arrived"], state
-        source = urllib.request.urlopen(f"http://127.0.0.1:{w.port}/g/gmail.js", timeout=20).read().decode()
-        program.write_text(source.replace("__SERVER__", state["url"]).replace("__KEY__", state["key"])
-                           .replace("__SENDERS__", ""))
+        desk.paste(state)
 
         mark = len(wa.sent)
         output, script = run_google("connect")
@@ -1803,13 +1827,12 @@ def test_finance(tmp_path):
         mark = len(wa.sent)
         box.card(later - timedelta(minutes=9), "UBER *TRIP", 6.4)
         run_google()
-        time.sleep(4)
-        assert not wa.sent_to(FINANCE, mark), "un gasto normal no se avisa"
+        assert told(mark, "Uber")["message"] == "Pagaste *$6.40* en Uber.\nTe quedan *$193.60* en el banco."
         box.card(later - timedelta(minutes=7), "UBER *TRIP", 6.4)
-        box.card(later - timedelta(minutes=5), "DE PRATI CENTRO", 280)
+        box.card(later - timedelta(minutes=5), "DE PRATI CENTRO", 180)
         run_google()
         alert = told(mark, "Uber te cobró 2 veces *$6.40*, con 2 minutos de diferencia")
-        assert "por los $280 de De Prati" in alert["message"] and "200" not in alert["message"], alert
+        assert "por los $180 de De Prati" in alert["message"] and "Te quedan *$7.20* en el banco" in alert["message"], alert
 
         answer = text_of(say(FINANCE, LEO, "me alcanza para unos zapatos de $45?", "Leo", group=True))
         assert "Todavía no" in answer, fail(f"responde sin que lo mencionen: {answer}")
@@ -1858,3 +1881,117 @@ def test_finance(tmp_path):
         assert left == [0] * 5 and _post(w, "page", {}, cookie)[0] == 403, left
         output, script = run_google()
         assert "se apagó" in output and script["triggers"] == [], output
+
+
+def test_finance_notices(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail = w.wa, w.say, w.fail
+        now, shift = datetime.now(TZ), 0
+        box = Mailbox(now)
+        for days in (60, 45, 30, 15):
+            box.income(now - timedelta(days=days, hours=3), "EMPRESA DE PRUEBA S.A.", 400, "ROL DE PAGOS")
+        for days in range(1, 58, 3):
+            box.card(now - timedelta(days=days, hours=2), ("KFC URDESA", "UBER *TRIP", "FYBECA CENTRO")[days % 3], 6 + days % 5)
+        for days in (50, 35, 20):
+            box.income(now - timedelta(days=days), "FONDO DE PRUEBA UNO", 150, "aporte")
+            box.sent(now - timedelta(days=days) + timedelta(hours=2), "RIOS PAZ ELENA RUTH", 150, "pago")
+        box.sent(now - timedelta(hours=5), "SOTO LEON MARIA JOSE", 21, "pago")
+        bank = Bank(w, box, tmp_path)
+
+        def after(minutes: int = 20) -> datetime:
+            nonlocal shift
+            shift += minutes
+            _move_clock(w.home, shift * 60)
+            return datetime.now(TZ) + timedelta(minutes=shift)
+
+        notices: list[str] = []
+
+        def news(*expected: str) -> list[dict]:
+            mark = len(wa.sent)
+            bank.run_google()
+
+            def sent(b) -> list[dict]:
+                return b.sent_to(FINANCE, mark, ("send", "send-url-button", "send-poll"))
+            assert wa.wait_for(lambda b: len(sent(b)) >= len(expected), 30), fail(f"esperaba {expected}: {sent(wa)}")
+            time.sleep(0 if expected else 3)
+            got = [m.get("question") or m["message"] for m in sent(wa)]
+            assert got == list(expected), fail(f"esperaba {expected}: {got}")
+            notices.extend(expected)
+            return sent(wa)
+
+        def own(at: datetime, way: str, amount: float) -> None:
+            box.add(at, f"Transferencia {way}", "Estimado LEO DAVID PAZ MORA", *(
+                ("Ordenante: PAZ MORA LEO DAVID",) if way == "recibida" else ("Beneficiario: PAZ MORA LEO DAVID",)),
+                f"Monto: ${amount:.2f}", f"Fecha: {at:%d/%m/%Y %H:%M}")
+
+        join(w)
+        bank.connect()
+        assert "Te escribo con cada movimiento" in bank.told(0, "en los avisos de tu banco")["message"]
+        bank.told(0, "¿Cuánto tienes ahora en el banco?")
+        assert not wa.polls_to(FINANCE), "lo de antes de conectar no llega de golpe"
+
+        box.income(after(), "PEREZ SOLIS ANA LUCIA", 50, "regalo")
+        news("Te llegaron *$50* de Ana Perez.")
+        answer = text_of(say(FINANCE, LEO, "en el banco hay 200", "Leo", group=True))
+        assert "tienes *$200* en el banco" in answer and "Si un día no cuadra" in answer, fail(answer)
+
+        box.card(after(), "KFC URDESA", 6.5)
+        news("Pagaste *$6.50* en KFC.\nTe quedan *$193.50* en el banco.")
+        news()
+        at = after()
+        box.income(at - timedelta(minutes=2), "PEREZ SOLIS ANA LUCIA", 50, "regalo")
+        box.card(at, "SWEET AND COFFEE", 3.5)
+        news("Te llegaron *$50* de Ana Perez.\nPagaste *$3.50* en Sweet & Coffee.\nAhora tienes *$240* en el banco.")
+
+        box.sent(after(), "VEGA RUIZ TOMAS JOSE", 12, "pago")
+        poll = news("Le pasaste $12 a Tomas Vega. Te quedan $228 en el banco. ¿En qué fue?")[0]
+        mark = len(wa.sent)
+        wa.vote(FINANCE, LEO, poll["messageId"], "Comida fuera")
+        bank.told(mark, "Listo, lo de Tomas Vega va en Comida fuera.")
+        box.sent(after(), "VEGA RUIZ TOMAS JOSE", 8, "pago")
+        news("Le pasaste *$8* a Tomas Vega.\nTe quedan *$220* en el banco.")
+        at = after()
+        box.card(at - timedelta(minutes=1), "FYBECA CENTRO", 5)
+        box.card(at, "ZX9 VENTAS", 10)
+        news("Pagaste *$5* en Fybeca.", "Pagaste $10 en Zx9 Ventas. Te quedan $205 en el banco. ¿En qué fue?")
+        at = after()
+        box.add(at, "Aviso de consumo", "Se realizó un consumo con tu tarjeta de débito.", "Valor: USD 5.00",
+                f"Fecha: {at:%d/%m/%Y %H:%M}")
+        news("Compra con tarjeta de $5: el aviso no dice en qué. Te quedan $200 en el banco. ¿En qué fue?")
+        answer = text_of(say(FINANCE, LEO, "eso fue un almuerzo", "Leo", group=True))
+        assert "Listo, ese pago de $5 va en Comida fuera." in answer, fail(answer)
+
+        at = after()
+        box.add(at, "Depósito recibido", "Se realizó un depósito en tu cuenta.", "Monto: $30.00", f"Fecha: {at:%d/%m/%Y %H:%M}")
+        news("Entró un depósito de *$30*.\nAhora tienes *$230* en el banco.")
+        box.income(at, "PEREZ SOLIS ANA LUCIA", 30, "regalo")
+        news()
+        box.income(after(), "FONDO DE PRUEBA UNO", 150, "aporte")
+        news("Te llegaron *$150* de Fondo de Prueba Uno, para Elena Rios.\nAhora tienes *$380* en el banco.")
+        box.sent(after(), "RIOS PAZ ELENA RUTH", 150, "pago")
+        news("Le pasaste *$150* a Elena Rios.\nTe quedan *$230* en el banco.")
+        own(after(), "recibida", 40)
+        news("Te llegaron *$40* desde otra cuenta tuya.\nAhora tienes *$270* en el banco.")
+        at = after()
+        own(at, "enviada", 25)
+        own(at, "recibida", 25)
+        news("Pasaste *$25* entre tus cuentas.\nSigues con *$270* en el banco.")
+
+        box.income(after(), "EMPRESA DE PRUEBA S.A.", 400, "ROL DE PAGOS")
+        mark = len(wa.sent)
+        bank.run_google()
+        payday = bank.told(mark, "Cayó tu sueldo")["message"]
+        assert re.fullmatch(r"Cayó tu sueldo: \*\$400\*\.\nAhora tienes \*\$670\* en el banco\.\n\n"
+                            r"Llegas al próximo, el \d+, con \*unos \$\d+\*\.", payday), payday
+
+        box.card(after(), "DE PRATI CENTRO", 700)
+        mark = len(wa.sent)
+        bank.run_google()
+        assert bank.told(mark, "De Prati")["message"] == (
+            "Pagaste *$700* en De Prati.\nTu saldo ya no me cuadra: ¿cuánto tienes ahora en el banco?")
+        assert "tienes *$90* en el banco" in text_of(say(FINANCE, LEO, "en el banco hay 90", "Leo", group=True))
+        assert "Tienes *$90* en el banco" in text_of(say(FINANCE, LEO, "cuánto tengo?", "Leo", group=True))
+        assert len([m for m in wa.sent_to(FINANCE) if "¿Cuánto tienes ahora en el banco?" in m["message"]]) == 1, \
+            "el saldo se pide una vez"
+        everything = [m.get("question") or m["message"] for m in wa.sent_to(FINANCE, 0, ("send", "send-url-button", "send-poll"))]
+        assert [everything.count(each) for each in notices] == [1] * len(notices), "cada movimiento se cuenta una sola vez"

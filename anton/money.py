@@ -15,7 +15,7 @@ DAY = timedelta(days=1)
 SAME_NOTICE = timedelta(minutes=3)
 CASH, SAVED = "Efectivo", "Ahorro"
 SHAREABLE = ("Comida fuera", "Ocio", "Transporte", "Supermercado", "Café y snacks", "Suscripciones", "Casa")
-UNNAMED = ("Compra con tarjeta", "Débito", "Débito automático", "Pago", "Transferencia")
+UNNAMED = ("Compra con tarjeta", "Débito", "Débito automático", "Pago", "Transferencia", "Depósito")
 UNSORTED = ("Otros", "Transferencias")
 MANY_PAYEES = re.compile(r"^deuna$|banco|cooperativa", re.I)
 LAST_DAY = 31
@@ -42,6 +42,21 @@ class Move:
     name: str = ""
     given: str = ""
     through: str | None = None
+    repeats: list[str] = field(default_factory=list)
+
+    @property
+    def key(self) -> str:
+        return self.id if self.label in UNNAMED or MANY_PAYEES.search(self.label) else self.label
+
+    @property
+    def effect(self) -> float:
+        if self.kind == "card":
+            return -self.amount
+        if self.via == "credit":
+            return 0.0
+        if self.kind in ("in", "refund") or (self.kind, self.via) == ("own", "in"):
+            return self.amount
+        return -self.amount if self.kind in ("spend", "cash", "saving") or (self.kind, self.via) == ("own", "out") else 0.0
 
 
 @dataclass
@@ -149,6 +164,7 @@ class Picture:
         self.learned, self.names = fixes.get("learned") or {}, fixes.get("names") or {}
         self.not_mine = set(fixes.get("not_mine") or [])
         self.passing: list[Passing] = []
+        self.on_its_way: list[Move] = []
         self.moves = self._clean(moves)
         self.has_credit = any(m.kind == "spend" and m.via == "credit" for m in self.moves)
         self.payday = self._payday()
@@ -169,15 +185,19 @@ class Picture:
             m.given = self.names.get(m.label) or (given_name(m.label) if m.person else m.label)
             m.name = self.names.get(m.label) or (short_name(m.label) if m.person else m.label)
             m.through = None
-            m.category = self.categories.get(m.label) or (
+            m.category = self.categories.get(m.id) or self.categories.get(m.label) or (
                 m.category if m.category != "Otros" or m.person else self.learned.get(m.label, m.category))
             m.split = m.settles = None
             m.canceled = False
             twin = next((k for k in reversed(kept[-12:]) if self._same_notice(k, m)), None)
             if twin is None:
+                m.repeats = []
                 kept.append(m)
             elif twin.label in UNNAMED and m.label not in UNNAMED:
+                m.repeats = [twin.id, *twin.repeats]
                 kept[kept.index(twin)] = m
+            else:
+                twin.repeats.append(m.id)
         for m in kept:
             if m.kind == "refund":
                 paid = next((k for k in reversed(around(kept, m.at - 60 * DAY, m.at))
@@ -186,6 +206,7 @@ class Picture:
                              and (k.label == m.label or m.label == "Reverso")), None)
                 if paid:
                     paid.canceled = m.canceled = True
+                    m.via = "credit" if paid.via == "credit" else m.via
         self._set_aside(kept)
         for m in kept:
             if m.kind == "in" and not m.salary and not m.canceled:
@@ -227,6 +248,7 @@ class Picture:
             if label not in self.not_mine and (times < 2 or times <= len(pays) / 2):
                 continue
             sent = [m for run in runs if run and run[0].label == receiver for m in run]
+            self.on_its_way += [pay for pay, run in zip(pays, runs) if not run or run[0].label != receiver]
             for m in pays:
                 m.canceled, m.through = True, sent[0].name if sent else ""
             for m in sent:
@@ -265,11 +287,14 @@ class Picture:
                 groups[m.label].append(m)
         return sorted(groups.values(), key=lambda g: -sum(self.cost(m) for m in g))
 
+    def unclear(self, m: Move) -> bool:
+        return m.kind == "spend" and self.is_spend(m) and m.category in UNSORTED and not {m.id, m.label} & {*self.categories}
+
     @staticmethod
     def _same_notice(a: Move, b: Move) -> bool:
         if a.kind != b.kind or a.amount != b.amount or abs(b.at - a.at) > SAME_NOTICE:
             return False
-        if a.ref and b.ref and a.ref != b.ref:
+        if (a.ref and b.ref and a.ref != b.ref) or (a.kind == "own" and a.via != b.via):
             return False
         if a.label != b.label:
             return a.label in UNNAMED or b.label in UNNAMED
@@ -421,14 +446,7 @@ class Picture:
         return round((repeated + self.cash_spent(start, self.now)) / days, 2)
 
     def _flow(self, since: datetime) -> float:
-        total = 0.0
-        for m in self.moves:
-            if m.at > since and not m.canceled and m.via != "credit":
-                total += m.amount if m.kind in ("in", "refund") else -m.amount if m.kind in (
-                    "spend", "cash", "card", "saving") else 0
-            elif m.at > since and m.kind == "card" and not m.canceled:
-                total -= m.amount
-        return total
+        return sum(m.effect for m in self.moves if m.at > since and not m.canceled)
 
     def _balance(self, stated: tuple[datetime, float] | None) -> float | None:
         noted = [(m.at, m.balance) for m in self.moves if m.balance is not None and m.via != "credit"]
@@ -437,7 +455,8 @@ class Picture:
         if not noted:
             return None
         at, balance = max(noted, key=lambda n: n[0])
-        return round(balance + self._flow(at), 2)
+        self.not_his = sum(m.amount for m in self.on_its_way if m.at >= at)
+        return round(balance + sum(m.effect for m in self.moves if m.at > at), 2)
 
     def _forecast(self) -> None:
         pay = self.payday
@@ -448,7 +467,7 @@ class Picture:
         self.free: float | None = None
         has_history = bool(self.moves) and self.now - self.moves[0].at >= 14 * DAY
         if has_history and self.balance is not None:
-            self.free = self.balance + self.wallet
+            self.free = self.balance - self.not_his + self.wallet
         elif has_history and pay:
             self.free = pay.amount + self._flow(pay.last) + self.wallet
         if self.free is None:

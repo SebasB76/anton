@@ -47,9 +47,9 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   post in that chat only the ones about what was asked, with the time moved to local time.
 - **Keeps your accounts without you writing anything.** In a group with only you and Anton, named «Finanzas» (or after
   «lleva mis finanzas»), it reads your bank's notices and works out the rest: whether you reach payday, cash spent
-  between two ATM withdrawals, monthly payments, who paid their part of a purchase. It writes on Sundays, and before
-  that only when something is off: a double charge, a price rise, money that runs out before payday. See
-  [Finances](#finances).
+  between two ATM withdrawals, monthly payments, who paid their part of a purchase. It tells you
+  every movement minutes after the bank does, with what you have left, and asks what an expense was for when it cannot
+  tell. See [Finances](#finances).
 - **Learns.** What it can't do yet, it builds in the background while it keeps answering. Skills are shared across
   groups; facts about people stay in their group.
 - **Tells the captain what is left of his coding agents' week.** His laptops send the main weekly limit of Claude,
@@ -85,16 +85,26 @@ number opens the movements behind it.
 
 What each expense was for, in this order: what the person said, the shop's name against the reader's own list, the concept
 of the transfer (and of the other transfers to that person), and the model for shop names nobody knows. What is left goes
-to the person: one WhatsApp poll with the Sunday message, about the shop or person with the most money, and the page's
-«¿En qué fue?», one tap each.
+to the person: the notice of that expense is itself a WhatsApp poll, «Le pasaste $21 a … ¿En qué fue?». One answer sorts
+that shop or person for good, so it is not asked again; when the notice names nobody, it sorts only that payment. What was
+there before connecting goes one by one with the Sunday message, and all of it on the page's «¿En qué fue?».
 
 Money that only passes through does not count: when someone's deposits go out whole to the same person within three days,
 twice or more, neither the deposit nor the transfers are the person's income or spending. «No es mía» and «Sí es mía»
 correct it. A person the bank writes with the surnames first and with the names first is one person, and can be renamed.
 
-When it writes: Sundays at 19:00 (the week), the 1st at 9:00 (the month that closed), and any day a charge repeats, a
-subscription goes up, a payday lands or the money will not last. It answers questions about any of the last months: spent,
-received, latest movements, fixed payments, who owes.
+When it writes:
+
+- Every movement, when the script brings it: «Pagaste *$6.40* en Uber. Te quedan *$193.60* en el banco.» The ones of one
+  run go in one message with the balance after all of them. A charge that repeats, a subscription that goes up, a payday
+  and money that will not last are told there too.
+- Not the first 120 days, nor a notice Anton reads again, nor a second notice of the same movement, nor one that arrives
+  more than 36 hours late: those only count.
+- Once, right after connecting, to ask how much there is in the bank.
+- Sundays at 19:00 (the week) and the 1st at 9:00 (the month that closed).
+
+It answers questions about any of the last months: spent, received, latest movements, fixed payments, who owes, how much is
+left.
 
 What leaves the mailbox and what stays:
 
@@ -114,8 +124,11 @@ What leaves the mailbox and what stays:
 - «Borra mis finanzas», the page's «Borrar mis movimientos» or removing Anton from the group deletes everything and turns the script
   off.
 
-Most notices carry no balance. Until you type it once on the page or tell Anton (cash too), the forecast counts from your last payday; without a payday there is no forecast
-until then, and the page compares months instead.
+Most notices carry no balance, so Anton asks for it once and from there adds and subtracts every movement, also money that
+only passes through and transfers with an account of yours it does not read. A payment the bank does not write about makes
+it drift: say how much there is, in the group or on the page, and it counts from there. If the count goes below zero Anton
+asks again instead of showing it. Until you tell it (cash too), notices go without a balance and the forecast counts from
+your last payday; without a payday there is no forecast until then, and the page compares months instead.
 
 The reader knows the formats of Pichincha, Deuna, Produbanco, Diners and the usual ways to word a purchase, a withdrawal
 or a transfer. For a new bank, copy the masked shape the page shows under «Avisos que no entendí», teach `anton/bank.py`
