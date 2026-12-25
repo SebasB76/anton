@@ -357,7 +357,7 @@ def _remember(gateway, source, chat: str) -> None:
 
 
 async def _greet(chat: str, ids: list[str]) -> None:
-    await asyncio.sleep(ADDED_WAIT)
+    await asyncio.sleep(settings.seconds("ANTON_ADDED_WAIT", ADDED_WAIT).total_seconds())
     try:
         intro = await asyncio.to_thread(finance.add_to_group, chat, ids, settings.now())
         if intro:

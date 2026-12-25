@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -11,6 +12,7 @@ from .bank import given_name, short_name
 from .store import plain
 
 DAY = timedelta(days=1)
+SAME_NOTICE = timedelta(minutes=3)
 CASH, SAVED = "Efectivo", "Ahorro"
 SHAREABLE = ("Comida fuera", "Ocio", "Transporte", "Supermercado", "Café y snacks", "Suscripciones", "Casa")
 UNNAMED = ("Compra con tarjeta", "Débito", "Débito automático", "Pago", "Transferencia", "Depósito")
@@ -148,6 +150,11 @@ def month_start(at: datetime, back: int = 0) -> datetime:
     return start
 
 
+def around(moves: list[Move], start: datetime, end: datetime) -> list[Move]:
+    first, last = (bisect_left(moves, at, key=lambda m: m.at) for at in (start - SAME_NOTICE, end + SAME_NOTICE))
+    return moves[first:last]
+
+
 class Picture:
     def __init__(self, moves: list[Move], now: datetime, tz: ZoneInfo, fixes: dict | None = None,
                  stated: tuple[datetime, float] | None = None, cash: tuple[datetime, float] | None = None):
@@ -193,7 +200,8 @@ class Picture:
                 twin.repeats.append(m.id)
         for m in kept:
             if m.kind == "refund":
-                paid = next((k for k in reversed(kept) if k.kind == "spend" and not k.canceled and k.at < m.at
+                paid = next((k for k in reversed(around(kept, m.at - 60 * DAY, m.at))
+                             if k.kind == "spend" and not k.canceled and k.at < m.at
                              and k.amount == m.amount and m.at - k.at < 60 * DAY
                              and (k.label == m.label or m.label == "Reverso")), None)
                 if paid:
@@ -202,8 +210,9 @@ class Picture:
         self._set_aside(kept)
         for m in kept:
             if m.kind == "in" and not m.salary and not m.canceled:
-                sent = next((k for k in kept if k.kind == "spend" and k.via == "transfer" and k.amount == m.amount
-                             and abs(k.at - m.at) < timedelta(minutes=15) and not k.canceled), None)
+                near = timedelta(minutes=15)
+                sent = next((k for k in around(kept, m.at - near, m.at + near) if k.kind == "spend" and k.via == "transfer"
+                             and k.amount == m.amount and abs(k.at - m.at) < near and not k.canceled), None)
                 if sent:
                     sent.canceled = m.canceled = True
         self._follow_concepts(kept)
@@ -231,7 +240,7 @@ class Picture:
             claimed: list[Move] = []
             runs = []
             for pay in pays:
-                run = self._passed_on(pay, [m for m in moves if m not in claimed])
+                run = self._passed_on(pay, [m for m in around(moves, pay.at, pay.at + 3 * DAY) if m not in claimed])
                 claimed += run
                 runs.append(run)
             receivers = Counter(run[0].label for run in runs if run)
@@ -283,7 +292,7 @@ class Picture:
 
     @staticmethod
     def _same_notice(a: Move, b: Move) -> bool:
-        if a.kind != b.kind or a.amount != b.amount or abs(b.at - a.at) > timedelta(minutes=3):
+        if a.kind != b.kind or a.amount != b.amount or abs(b.at - a.at) > SAME_NOTICE:
             return False
         if (a.ref and b.ref and a.ref != b.ref) or (a.kind == "own" and a.via != b.via):
             return False
@@ -367,7 +376,7 @@ class Picture:
             if pay.kind != "in" or not pay.person or pay.canceled or (self.payday and pay.label == self.payday.label):
                 continue
             best = None
-            for buy in reversed(self.moves):
+            for buy in reversed(around(self.moves, pay.at - 4 * DAY, pay.at)):
                 if not (self.is_spend(buy) and not buy.person and buy.category in SHAREABLE and buy.at < pay.at
                         and pay.at - buy.at < 4 * DAY) or f"split:{buy.id}" in self.ignored:
                     continue
@@ -410,7 +419,7 @@ class Picture:
         return total
 
     def spends(self, start: datetime, end: datetime) -> list[Move]:
-        return [m for m in self.moves if self.is_spend(m) and start <= m.at < end]
+        return [m for m in around(self.moves, start, end) if self.is_spend(m) and start <= m.at < end]
 
     def bank_spent(self, start: datetime, end: datetime) -> float:
         return sum(self.cost(m) for m in self.spends(start, end))

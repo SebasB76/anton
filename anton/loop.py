@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from importlib import import_module
 
 from . import agent, bridge, finance, github, group, moderation, quota, settings, store, watch
 
@@ -22,6 +23,7 @@ def start(ctx) -> None:
     unloaded = threading.Event()
     ctx.on_unload(unloaded.set)
     threading.Thread(target=_run, args=(ctx, unloaded), name="anton-loop", daemon=True).start()
+    threading.Thread(target=import_module, args=("openai.resources",), name="anton-model-client", daemon=True).start()
     agent.start(ctx.llm.complete, unloaded)
     watch.start(unloaded)
     github.start(unloaded)
@@ -29,13 +31,13 @@ def start(ctx) -> None:
 
 def _run(ctx, unloaded: threading.Event) -> None:
     last_rounds = last_quota = finance_from = 0.0
-    while not unloaded.wait(TICK):
+    while not unloaded.wait(settings.seconds("ANTON_TICK", TICK).total_seconds()):
         for step in (lambda: _turns(ctx), _reminders, lambda: moderation.expire(settings.now())):
             try:
                 step()
             except Exception:
                 log.exception("anton-loop")
-        if time.monotonic() - last_rounds >= ROUNDS_EVERY:
+        if time.monotonic() - last_rounds >= settings.seconds("ANTON_ROUNDS_EVERY", ROUNDS_EVERY).total_seconds():
             last_rounds = time.monotonic()
             try:
                 group.rounds(settings.now())

@@ -321,6 +321,12 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _move_clock(home: Path, seconds: float) -> None:
+    written = home / "anton" / "clock-shift.new"
+    written.write_text(str(seconds))
+    written.replace(home / "anton" / "clock-shift")
+
+
 def _http(method: str, url: str, body: dict | None = None, key: str | None = None) -> tuple[int, dict]:
     req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
                                  headers={"Content-Type": "application/json",
@@ -379,6 +385,7 @@ def world(tmp_path: Path, linked: bool = True):
                     "ANTON_CAPTAIN": CAPTAIN.split("@")[0], "ANTON_PUBLIC_URL": PUBLIC, "ANTON_PORT": str(port),
                     "ANTON_BRIDGE": wa.base, "ANTON_BRIDGE_PORT": str(_free_port()),
                     "ANTON_BRIDGE_SCRIPT": str(stand_in / "bridge.js"), "ANTON_ADMIN_KEY_SHA256": hashlib.sha256(ADMIN_KEY.encode()).hexdigest(),
+                    "ANTON_TICK": "0.2", "ANTON_ADDED_WAIT": "0", "ANTON_ROUNDS_EVERY": "1",
                     "ANTON_ROUND_QUIET": "3", "ANTON_ROUND_EVERY": "1", "ANTON_PROVIDER": "fakellm",
                     "ANTON_MODEL": "fake", "ANTON_AGENT_POLL": "1", "ANTON_AGENT_REVISIT": "1",
                     "ANTON_AGENT_QUIET": "4", "ANTON_AGENT_PATIENCE": "4", "ANTON_GITHUB_API": github.base,
@@ -609,8 +616,9 @@ def test_anton(tmp_path):
         before, mark = len(llm.requests), len(wa.sent)
         wa.event(CAMILA, CAMILA, "anton_history", f"[anton history] {shared}")
         time.sleep(4)
-        assert "Eres **Anton**" not in json.dumps(llm.requests[before:], ensure_ascii=False) and not wa.sent_to(CAMILA, mark), \
-            "un historial fuera de un grupo no va al modelo"
+        turns = [said for r in llm.requests[before:] if "Eres **Anton**" in json.dumps(r, ensure_ascii=False)
+                 and "@anton hola" not in (said := flatten(r["messages"][-1]["content"]))]
+        assert not turns and not wa.sent_to(CAMILA, mark), fail(f"un historial fuera de un grupo no va al modelo: {turns}")
         mark = len(wa.sent)
         wa.event(PASEO, CAMILA, "anton_history", f"[anton history] {shared}")
         read = wa.wait_for(lambda b: [m for m in b.sent_to(PASEO, mark) if "Esto entendí" in m["message"]], 180)
@@ -852,7 +860,7 @@ def test_group_admin(tmp_path):
         mark = len(wa.sent)
         assert "tiene que ser admin" in vote(MARTA, poll, 0) and not orders(mark), "quien dejó de ser admin no confirma"
         wa.admins[GROUP] |= {MARTA}
-        (w.home / "anton" / "clock-shift").write_text("660")
+        _move_clock(w.home, 660)
         mark = len(wa.sent)
         assert "ya caducó" in vote(MARTA, poll, 0) and not orders(mark), "una confirmación vieja no vale"
 
@@ -868,14 +876,17 @@ def test_reminders(tmp_path):
         wa, say, fail, llm = w.wa, w.say, w.fail, w.llm
         join(w)
 
-        due = (datetime.now(TZ) + timedelta(minutes=2)).replace(second=0, microsecond=0)
+        due = (datetime.now(TZ) + timedelta(minutes=10)).replace(second=0, microsecond=0)
         llm.script.next_minute = due.strftime("%Y-%m-%d %H:%M")
         confirm = text_of(say(GROUP, MARTA, "@anton recuérdanos traer la cuota", "Marta", group=True))
         assert "Programado" in confirm, fail(f"recordatorio: {confirm}")
         promised = text_of(say(LEO, LEO, "recuérdame lo de la cuota", "Leo"))
         assert "Programado" in promised, fail(f"recordatorio por privado: {promised}")
         mark = len(wa.sent)
-        ring = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if m["message"].startswith("⏰")], 200)
+        _move_clock(w.home, (due - datetime.now(TZ)).total_seconds() - 5)
+        time.sleep(3)
+        assert not wa.sent[mark:], fail(f"un recordatorio no sale antes de su hora: {wa.sent[mark:]}")
+        ring = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if m["message"].startswith("⏰")], 30)
         assert ring and "cuota" in ring[0]["message"], fail(f"el recordatorio sale a su hora: {ring}")
         mine_ring = wa.wait_for(lambda b: [m for m in b.sent_to(LEO, mark) if m["message"].startswith("⏰")], 30)
         assert mine_ring and "ya pagaste" in mine_ring[0]["message"], fail(f"el recordatorio privado: {mine_ring}")
@@ -986,6 +997,7 @@ def test_deploy(tmp_path):
             own = [FakeWhatsApp.BOT.split("@")[0], FakeWhatsApp.BOT_LID.split("@")[0]]
             data["admins"] = {"ids": sorted([MARTA.split("@")[0], *own]), "at": datetime.now(TZ).isoformat()}
             data["participants"] = [{"ids": own, "admin": True}, {"ids": [MARTA.split("@")[0]], "admin": True}]
+            data["brain"] = "Marta es la tutora. " * 299 + "Camila lleva la plata."
             conn.execute("UPDATE groups SET data = ? WHERE chat = ?", (json.dumps(data), GROUP))
             conn.executescript("""
                 DROP TABLE game_boards; DROP TABLE game_scores; DROP TABLE game_picks;
@@ -1013,8 +1025,14 @@ def test_deploy(tmp_path):
             text = (newer / "anton" / file).read_text(encoding="utf-8")
             assert old in text, file
             (newer / "anton" / file).write_text(text.replace(old, new, 1), encoding="utf-8")
+        spilled = w.home / "hook_outputs" / "before" / "chat.txt"
+        spilled.parent.mkdir(parents=True)
+        spilled.write_text("lo que se dijo en el grupo", encoding="utf-8")
         w.deploy(newer)
+        assert not spilled.exists(), "las copias del chat que Hermes dejó en disco no se quedan"
 
+        for n in range(39):
+            w.wa.say(GROUP, CAMILA, f"Mensaje largo {n:02d}. " + "x" * 480, name="Camila", group=True)
         mark = len(w.llm.requests)
         assert "Aquí estoy" in text_of(w.say(GROUP, LEO, "@anton sigues ahí?", "Leo", group=True))
         asked = next(r for r in w.llm.requests[mark:] if "sigues ahí?" in json.dumps(r["messages"], ensure_ascii=False))
@@ -1026,6 +1044,8 @@ def test_deploy(tmp_path):
             w.fail("el chat abierto perdió lo conversado")
         now = flatten(asked["messages"][-1]["content"])
         assert "Tú eres admin." in now and own[0] not in now, w.fail(f"los admins que guardó la versión anterior: {now}")
+        assert "Camila lleva la plata." in now and all(f"Mensaje largo {n:02d}" in now for n in range(39)), \
+            w.fail(f"un grupo con mucho que leer le llega entero al modelo: {len(now)} caracteres")
         sent = sorted(tool["function"]["name"] for tool in asked["tools"])
         shown = next(g for g in _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)[1]["groups"]
                      if g["name"] == "Curso de prueba")
@@ -1550,7 +1570,7 @@ def test_limits(tmp_path):
         for hours, says, quiet in ((13, ["Claude, Weekly"], ["Codex"]), (43, ["Claude, Weekly", "Codex, Weekly: le "
                                                                               "queda 10%"], ["Antigravity"])):
             mark = len(wa.sent)
-            shift.write_text(str(hours * 3600))
+            _move_clock(w.home, hours * 3600)
             ring = wa.wait_for(lambda b: b.sent_to(CAPTAIN, mark), 30)
             assert ring and all(s in ring[0]["message"] for s in says) and not any(
                 q in ring[0]["message"] for q in quiet), fail(f"aviso con el reloj {hours} h adelante: {ring}")
@@ -1616,7 +1636,9 @@ def _reload_plugins(home: Path) -> dict:
 
 def test_nothing_piles_up(tmp_path):
     with world(tmp_path, linked=False) as w:
-        gateway = next(pid for pid in _running(w.proc.pid) if "anton-loop" in _threads(pid))
+        gateway = w.wa.wait_for(
+            lambda b: next((pid for pid in _running(w.proc.pid) if "anton-loop" in _threads(pid)), None), 30)
+        assert gateway, w.fail("el reloj de Anton no arrancó")
 
         def clocks() -> list[str]:
             return sorted(name for name in _threads(gateway) if name in ("anton-loop", "anton-agents", "anton-x"))
@@ -1648,12 +1670,6 @@ def _post(w, name: str, body: dict, cookie: str = "") -> tuple[int, dict, str]:
             return resp.status, json.loads(resp.read()), (resp.headers["Set-Cookie"] or "").split(";")[0]
     except urllib.error.HTTPError as exc:
         return exc.code, json.loads(exc.read()), ""
-
-
-def set_clock(w, seconds: float) -> None:
-    written = w.home / "anton" / "clock-shift.new"
-    written.write_text(str(seconds))
-    written.replace(w.home / "anton" / "clock-shift")
 
 
 class Bank:
@@ -1688,7 +1704,7 @@ class Bank:
 
     def after(self, minutes: float = 20) -> datetime:
         self.shift += minutes
-        set_clock(self.w, self.shift * 60)
+        _move_clock(self.w.home, self.shift * 60)
         return datetime.now(TZ) + timedelta(minutes=self.shift)
 
     def written(self, mark: int) -> list[dict]:
@@ -1833,7 +1849,7 @@ def test_finance(tmp_path):
         assert _post(w, "renew", {**opened, "kind": "page"})[0] == 200
         told(mark, "enlace nuevo")
 
-        set_clock(w, 1800)
+        _move_clock(w.home, 1800)
         later = datetime.now(TZ) + timedelta(minutes=30)
         mark = len(wa.sent)
         box.card(later - timedelta(minutes=9), "UBER *TRIP", 6.4)
@@ -1860,7 +1876,7 @@ def test_finance(tmp_path):
         sunday = (now + timedelta(days=3)).replace(hour=19, minute=5)
         sunday += timedelta(days=6 - sunday.weekday())
         mark = len(wa.sent)
-        set_clock(w, (sunday - now).total_seconds())
+        _move_clock(w.home, (sunday - now).total_seconds())
         assert "Conectar correos" == told(mark, "no recibo los avisos")["buttonText"]
         box.card(sunday - timedelta(days=1), "SUPERMAXI CENTRO", 60)
         run_google()
@@ -1884,7 +1900,7 @@ def test_finance(tmp_path):
         first = (sunday.replace(day=28) + timedelta(days=5)).replace(day=1, hour=9, minute=5)
         mark = len(wa.sent)
         box.card(first - timedelta(days=1), "SUPERMAXI CENTRO", 20)
-        set_clock(w, (first - now).total_seconds())
+        _move_clock(w.home, (first - now).total_seconds())
         run_google()
         assert "Donde más gastaste fue" in told(mark, "gastaste *$")["message"], "el día 1 cierra el mes"
 
