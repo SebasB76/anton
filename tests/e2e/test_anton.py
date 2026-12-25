@@ -263,6 +263,14 @@ class Script:
                                            {"action": "spent", "period": "month"}))
             done = _json(results[-1])
             return {"content": done.get("respuesta") or done.get("error") or "[SILENT]"}
+        if ask := next((args for words, args in {
+                "qué me propones": {"action": "ideas"}, "dale, hagámoslo": {"action": "accept"}, "no me interesa": {"action": "dismiss"},
+                "cómo va lo acordado": {"action": "plans"}, "máximo 90 en comida": {"action": "limit", "what": "comida", "amount": 90},
+                }.items() if words in said), None):
+            if not called:
+                pending = "Le propusiste algo" in text or ask["action"] not in ("accept", "dismiss")
+                return _call("finance", **(ask if pending else {"action": "status"}))
+            return {"content": "[SILENT]" if "Ya se lo escribí yo" in results[-1] else results[-1]}
         if any(words in said for words in ("en el banco hay", "cuánto tengo", "eso fue un almuerzo")):
             if not called:
                 asked = "en qué fue un gasto" in text
@@ -1666,7 +1674,7 @@ def _post(w, name: str, body: dict, cookie: str = "") -> tuple[int, dict, str]:
 
 class Bank:
     def __init__(self, w, box, folder: Path):
-        self.w, self.box = w, box
+        self.w, self.box, self.shift = w, box, 0
         self.program, self.mailbox, self.google = (folder / name for name in ("program.js", "mailbox.json", "google.json"))
 
     def paste(self, state: dict) -> None:
@@ -1693,6 +1701,25 @@ class Bank:
         button = self.told(0, "Aquí llevo tus cuentas", 60)
         self.paste(_post(self.w, "connect", {"ticket": button["url"].split("=", 1)[1], "key": True})[1])
         self.run_google("connect")
+
+    def after(self, minutes: float = 20) -> datetime:
+        self.shift += minutes
+        _move_clock(self.w.home, self.shift * 60)
+        return datetime.now(TZ) + timedelta(minutes=self.shift)
+
+    def written(self, mark: int) -> list[dict]:
+        return self.w.wa.sent_to(FINANCE, mark, ("send", "send-url-button", "send-poll"))
+
+    def asks(self, mark: int, words: str) -> dict:
+        hit = self.w.wa.wait_for(lambda b: [m for m in b.polls_to(FINANCE, mark) if words in m["question"]], 30)
+        assert hit, self.w.fail(f"esperaba la encuesta «{words}»: {self.written(mark)}")
+        return hit[0]
+
+    def tap(self, poll: dict, option: str, words: str) -> dict:
+        assert option in poll["options"], poll
+        mark = len(self.w.wa.sent)
+        self.w.wa.vote(FINANCE, LEO, poll["messageId"], option)
+        return self.told(mark, words)
 
 
 def test_finance(tmp_path):
@@ -1831,8 +1858,11 @@ def test_finance(tmp_path):
         box.card(later - timedelta(minutes=7), "UBER *TRIP", 6.4)
         box.card(later - timedelta(minutes=5), "DE PRATI CENTRO", 180)
         run_google()
-        alert = told(mark, "Uber te cobró 2 veces *$6.40*, con 2 minutos de diferencia")
-        assert "por los $180 de De Prati" in alert["message"] and "Te quedan *$7.20* en el banco" in alert["message"], alert
+        assert told(mark, "De Prati")["message"] == "Pagaste *$180* en De Prati."
+        double = wa.wait_for(lambda b: [m for m in b.polls_to(FINANCE, mark) if "¿Fue una sola compra?" in m["question"]], 30)
+        assert double and double[0]["question"] == (
+            "Uber te cobró 2 veces $6.40, con 2 minutos de diferencia. Te quedan $7.20 en el banco. ¿Fue una sola compra?"), double
+        assert "por los $180 de De Prati" in told(mark, "de De Prati.")["message"]
 
         answer = text_of(say(FINANCE, LEO, "me alcanza para unos zapatos de $45?", "Leo", group=True))
         assert "Todavía no" in answer, fail(f"responde sin que lo mencionen: {answer}")
@@ -1852,7 +1882,7 @@ def test_finance(tmp_path):
         run_google()
         week = told(mark, "esta semana")
         assert week["buttonText"] == "Abrir mis cuentas" and "Gastaste *$" in week["message"], week
-        asked = wa.wait_for(lambda b: b.polls_to(FINANCE, mark), 30)
+        asked = wa.wait_for(lambda b: [m for m in b.polls_to(FINANCE, mark) if "30 días van" in m["question"]], 30)
         assert asked and "lo que le pasas a Maria Soto" in asked[0]["question"], fail(f"pregunta con una encuesta: {asked}")
         wa.vote(FINANCE, LEO, asked[0]["messageId"], "Casa")
         assert told(mark, "lo de Maria Soto va en Casa")["buttonText"] == "Ordenar el resto"
@@ -1886,7 +1916,7 @@ def test_finance(tmp_path):
 def test_finance_notices(tmp_path):
     with world(tmp_path) as w:
         wa, say, fail = w.wa, w.say, w.fail
-        now, shift = datetime.now(TZ), 0
+        now = datetime.now(TZ)
         box = Mailbox(now)
         for days in (60, 45, 30, 15):
             box.income(now - timedelta(days=days, hours=3), "EMPRESA DE PRUEBA S.A.", 400, "ROL DE PAGOS")
@@ -1895,14 +1925,10 @@ def test_finance_notices(tmp_path):
         for days in (50, 35, 20):
             box.income(now - timedelta(days=days), "FONDO DE PRUEBA UNO", 150, "aporte")
             box.sent(now - timedelta(days=days) + timedelta(hours=2), "RIOS PAZ ELENA RUTH", 150, "pago")
+            box.income(now - timedelta(days=days + 3), "PEREZ SOLIS ANA LUCIA", 40, "regalo")
         box.sent(now - timedelta(hours=5), "SOTO LEON MARIA JOSE", 21, "pago")
         bank = Bank(w, box, tmp_path)
-
-        def after(minutes: int = 20) -> datetime:
-            nonlocal shift
-            shift += minutes
-            _move_clock(w.home, shift * 60)
-            return datetime.now(TZ) + timedelta(minutes=shift)
+        after = bank.after
 
         notices: list[str] = []
 
@@ -1910,8 +1936,8 @@ def test_finance_notices(tmp_path):
             mark = len(wa.sent)
             bank.run_google()
 
-            def sent(b) -> list[dict]:
-                return b.sent_to(FINANCE, mark, ("send", "send-url-button", "send-poll"))
+            def sent(_) -> list[dict]:
+                return [m for m in bank.written(mark) if m["path"] != "send-poll" or "¿En qué fue?" in m["question"]]
             assert wa.wait_for(lambda b: len(sent(b)) >= len(expected), 30), fail(f"esperaba {expected}: {sent(wa)}")
             time.sleep(0 if expected else 3)
             got = [m.get("question") or m["message"] for m in sent(wa)]
@@ -1980,9 +2006,8 @@ def test_finance_notices(tmp_path):
         box.income(after(), "EMPRESA DE PRUEBA S.A.", 400, "ROL DE PAGOS")
         mark = len(wa.sent)
         bank.run_google()
-        payday = bank.told(mark, "Cayó tu sueldo")["message"]
-        assert re.fullmatch(r"Cayó tu sueldo: \*\$400\*\.\nAhora tienes \*\$670\* en el banco\.\n\n"
-                            r"Llegas al próximo, el \d+, con \*unos \$\d+\*\.", payday), payday
+        assert bank.told(mark, "Cayó tu sueldo")["message"] == "Cayó tu sueldo: *$400*.\nAhora tienes *$670* en el banco."
+        assert re.match(r"Llegas al sueldo del \d+ con unos \$\d+\. ¿Apartamos una parte\?", bank.asks(mark, "Apartamos")["question"])
 
         box.card(after(), "DE PRATI CENTRO", 700)
         mark = len(wa.sent)
@@ -1993,5 +2018,107 @@ def test_finance_notices(tmp_path):
         assert "Tienes *$90* en el banco" in text_of(say(FINANCE, LEO, "cuánto tengo?", "Leo", group=True))
         assert len([m for m in wa.sent_to(FINANCE) if "¿Cuánto tienes ahora en el banco?" in m["message"]]) == 1, \
             "el saldo se pide una vez"
-        everything = [m.get("question") or m["message"] for m in wa.sent_to(FINANCE, 0, ("send", "send-url-button", "send-poll"))]
+        everything = [m.get("question") or m["message"] for m in bank.written(0)]
         assert [everything.count(each) for each in notices] == [1] * len(notices), "cada movimiento se cuenta una sola vez"
+
+
+def test_finance_ideas(tmp_path):
+    with world(tmp_path) as w:
+        wa, say = w.wa, w.say
+        now = datetime.now(TZ)
+        box = Mailbox(now)
+        for days in (75, 60, 45, 30, 15):
+            box.income(now - timedelta(days=days, hours=3), "EMPRESA DE PRUEBA S.A.", 400, "ROL DE PAGOS")
+        for days in (70, 40, 10):
+            box.card(now - timedelta(days=days), "NETFLIX.COM", 9.19)
+            box.card(now - timedelta(days=days, hours=1), "DISNEY PLUS", 7.99)
+        for days in range(2, 74, 3):
+            box.card(now - timedelta(days=days, hours=2), "KFC URDESA", 9)
+        bank = Bank(w, box, tmp_path)
+        after, asks, tap = bank.after, bank.asks, bank.tap
+
+        def bring(words: str = "") -> int:
+            mark = len(wa.sent)
+            bank.run_google()
+            if words:
+                bank.told(mark, words)
+            return mark
+
+        def speak(text: str) -> int:
+            mark = len(wa.sent)
+            wa.say(FINANCE, LEO, text, name="Leo", group=True)
+            return mark
+
+        join(w)
+        bank.connect()
+        bank.told(0, "¿Cuánto tienes ahora en el banco?")
+        assert not wa.polls_to(FINANCE), "una propuesta espera a que conteste el saldo"
+        mark = len(wa.sent)
+        say(FINANCE, LEO, "en el banco hay 200", "Leo", group=True)
+        saving = asks(mark, "¿Apartamos una parte?")
+        mark = len(wa.sent)
+        apart = saving["options"][0]
+        assert re.fullmatch(r"Apartar \$\d+: hasta \$\d+ al día", apart), saving
+        amount = int(re.search(r"\d+", apart)[0])
+        assert f"apartamos *${amount}*" in tap(saving, apart, "Listo")["message"]
+        habit = asks(mark, "Pagaste 10 veces en KFC en 30 días: $90. Con 5 te quedan $45 al mes, $540 al año.")
+        mark = len(wa.sent)
+        assert "tope de *5 veces* en KFC" in tap(habit, "Hasta 5 veces en 30 días", "Listo")["message"]
+        paid = asks(mark, "Pagas 2 suscripciones: $17.18 al mes, $206 al año. Disney+ y Netflix sirven para lo mismo.")
+        assert "Cancela Netflix en su app antes del" in tap(paid, "Dejar Netflix: $110 al año", "Listo")["message"]
+
+        box.card(after(), "KFC URDESA", 9)
+        mark = bring()
+        assert "Van *1 de 5* en KFC" in bank.told(mark, "Pagaste *$9* en KFC")["message"], "lo aceptado se sigue en cada aviso"
+        box.card(after(), "ZX9 VENTAS", 171 - amount)
+        off = bank.told(bring(), "A este paso no llegas con los")["message"]
+        assert f"los ${amount} que apartaste" in off, off
+        box.card(after(), "NETFLIX.COM", 9.19)
+        bring("Querías dejar Netflix y te volvió a cobrar")
+
+        box.income(after(), "LEON PAZ ROSA MARIA", 300, "regalo")
+        mark = bring()
+        gift = asks(mark, "Te llegaron $300 de Rosa Leon. Ahora tienes $")
+        assert gift["question"].endswith("Es más de lo que gastas en una semana. ¿Qué hacemos?"), gift
+        assert "ya no cuenta como tuyo" in tap(gift, "No es mía", "Listo")["message"]
+        assert "cuenta para gastar" in tap(gift, "Es para gastar", "cuenta para gastar")["message"], "puede cambiar de opinión"
+
+        at = after()
+        box.card(at - timedelta(minutes=2), "UBER *TRIP", 6)
+        box.card(at, "UBER *TRIP", 6)
+        double = asks(bring(), "Uber te cobró 2 veces $6")
+        assert "Hice una sola compra. Pido el reverso" in tap(double, "Sí, dame el reclamo", "Hola. El")["message"]
+        at = after()
+        box.add(at, "Reverso de consumo", "Se realizó un reverso.", "Establecimiento: UBER *TRIP", "Valor: USD 6.00",
+                f"Fecha: {at:%d/%m/%Y %H:%M}")
+        bring("Es el cobro doble de Uber: tu reclamo salió.")
+
+        box.card(after(), "PIZZERIA DE PRUEBA", 30)
+        bring("Pagaste *$30* en Pizzeria de Prueba")
+        box.income(after(), "PEREZ SOLIS ANA LUCIA", 10, "pizza")
+        share = asks(bring(), "su parte de Pizzeria de Prueba")
+        assert "Falta la parte de 1 persona: $10" in share["question"], share
+        mark = speak("dale, hagámoslo")
+        assert re.fullmatch(r"Hola, falta tu parte de Pizzeria de Prueba del \d+ \w+: \$10\. ¿Me la pasas hoy\?",
+                            bank.told(mark, "Hola, falta tu parte")["message"]), "el mensaje va solo, listo para reenviar"
+        assert {m["chatId"] for m in wa.sent[mark:]} == {FINANCE}, "Anton no le cobra a nadie"
+
+        bank.told(speak("máximo 90 en comida"), "Listo, tope de *$90* en comida")
+        going = bank.told(speak("cómo va lo acordado"), "Así va lo que acordamos")["message"]
+        assert "KFC: 1 de 5 veces" in going and "Comida: $" in going and "Dejar Netflix" in going, going
+        assert int(re.search(rf"Apartar \${amount}, a este paso llegas con \$(\d+)", going)[1]) > amount, "el regalo cuenta como suyo"
+
+        spare = int(re.search(r"a este paso llegas con \$(\d+)", going)[1])
+        has = float(re.search(r"\*\$([\d.]+)\*", text_of(say(FINANCE, LEO, "cuánto tengo?", "Leo", group=True)))[1])
+        say(FINANCE, LEO, f"en el banco hay {round(has - spare + 2)}", "Leo", group=True)
+        box.card(after(), "SWEET AND COFFEE", 8)
+        short = asks(bring(), "¿Dónde recortamos para llegar?")
+        assert "por los $8 de Sweet & Coffee" in short["question"], short
+        top = re.fullmatch(r"Comida fuera: hasta (\$\d+), no \$\d+", short["options"][0])
+        assert f"tope de *{top[1]}* en comida" in tap(short, top[0], "Listo")["message"]
+
+        box.card(after(33 * 24 * 60), "FYBECA CENTRO", 5)
+        mark = bring()
+        bank.told(mark, "En 30 días pagaste 1 vez en KFC; antes, 10. Lo lograste.")
+        offered = [m["question"] for m in wa.polls_to(FINANCE)]
+        assert len([q for q in offered if "suscripciones" in q]) == 1 and len(offered) == len({*offered}), offered

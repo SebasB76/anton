@@ -435,6 +435,7 @@ class Picture:
 
     def _everyday(self) -> float:
         self.one_offs: list[Move] = []
+        self.usual, self.usual_days = [], 7.0
         if not self.moves:
             return 0.0
         start = max(self.moves[0].at, self.now - 28 * DAY)
@@ -442,8 +443,8 @@ class Picture:
         loose = [m for m in self.spends(start, self.now + DAY) if m.label not in self.fixed_labels]
         usual, visits = median(self.cost(m) for m in loose) if loose else 0, Counter(m.label for m in loose)
         self.one_offs = [m for m in loose if visits[m.label] == 1 and self.cost(m) > ONE_OFF * usual]
-        repeated = sum(self.cost(m) for m in loose if m not in self.one_offs)
-        return round((repeated + self.cash_spent(start, self.now)) / days, 2)
+        self.usual, self.usual_days = [m for m in loose if m not in self.one_offs], days
+        return round((sum(self.cost(m) for m in self.usual) + self.cash_spent(start, self.now)) / days, 2)
 
     def _flow(self, since: datetime) -> float:
         return sum(m.effect for m in self.moves if m.at > since and not m.canceled)
