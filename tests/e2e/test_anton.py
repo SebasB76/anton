@@ -207,10 +207,19 @@ class Script:
                 return _call("agent_link", address=self.t3)
             done = _json(results[-1])
             return {"content": done.get("error") or "Te mandé el enlace por privado."}
+        if "el readme de mi perfil" in said:
+            if not called:
+                return _call("agent_thread", request="Arreglar el README del perfil de Mateo.", repo="mateo/mateo")
+            return {"content": _json(results[-1]).get("error") or "Lancé el hilo."}
+        if "solucionarme la vida" in said:
+            if not called:
+                return _call("agent_thread", request="Revisar todos los repos de Mateo y armarle un plan.")
+            return {"content": _json(results[-1]).get("error") or "Lancé el hilo."}
         if "lanza un hilo" in said:
             if not called:
+                repo = re.search(r" en (Los-Del-Paseo/\S+)", said)
                 return _call("agent_thread", request="Una página para el paseo de fin de año: el viernes 18, cuota $10.",
-                             project="paseo")
+                             project="paseo", repo=repo[1] if repo else "")
             done = _json(results[-1])
             if "Ahora no responde" in done.get("message", ""):
                 return {"content": "Tu T3 Code está apagado: guardé el encargo."}
@@ -943,6 +952,8 @@ def test_deploy(tmp_path):
             conn.executescript("""
                 DROP TABLE game_boards; DROP TABLE game_scores; DROP TABLE game_picks;
                 ALTER TABLE finance_mails DROP COLUMN reader; ALTER TABLE finance_mails DROP COLUMN asked;
+                ALTER TABLE agent_guests DROP COLUMN org; ALTER TABLE agent_threads DROP COLUMN repo;
+                ALTER TABLE agent_asks DROP COLUMN repo;
                 CREATE TABLE dino_boards (chat TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE);
                 CREATE TABLE dino_scores (chat TEXT NOT NULL, player TEXT NOT NULL, name TEXT NOT NULL,
                   score INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY(chat, player));
@@ -1118,9 +1129,10 @@ def test_computers(tmp_path):
         t3, spare, admin = w.t3, w.spare, f"http://127.0.0.1:{w.port}/admin/agent"
         people = f"{admin}/people"
 
-        def order(sender: str, name: str, chat: str = "") -> str:
-            return text_of(say(chat or sender, sender, "@anton lanza un hilo para hacer la página del paseo", name,
+        def order(sender: str, name: str, chat: str = "", where: str = "") -> str:
+            return text_of(say(chat or sender, sender, f"@anton lanza un hilo para hacer la página del paseo{where}", name,
                                group=bool(chat)))
+        ours = " en Los-Del-Paseo/web"
         assert _http("POST", admin, {"addresses": [t3.base]})[0] == 404
         code, empty = _http("POST", admin, {"addresses": []}, key=ADMIN_KEY)
         assert code == 400 and "addresses" in empty["error"], empty
@@ -1142,25 +1154,38 @@ def test_computers(tmp_path):
         assert "Lancé el hilo en lenovo" in preferred and (len(t3.threads), len(spare.threads)) == \
             (1, 1), fail(f"con las dos prendidas, el hilo va a la preferida: {preferred}")
 
-        denied = order(MATEO, "Mateo", GROUP)
+        denied = order(MATEO, "Mateo", GROUP, ours)
         assert "Pásame la dirección" in denied and len(t3.threads) == 1, fail(f"sin permiso no lanza: {denied}")
         assert _http("POST", people, {"people": ["Mateo"]})[0] == 404
-        code, nobody = _http("POST", people, {"people": ["Mateo", "Nadie"]}, key=ADMIN_KEY)
+        code, nobody = _http("POST", people, {"people": ["Mateo", "Nadie"], "organization": "Los-Del-Paseo"}, key=ADMIN_KEY)
         assert code == 400 and "Nadie" in nobody["error"], nobody
-        code, several = _http("POST", people, {"people": ["ma"]}, key=ADMIN_KEY)
+        code, several = _http("POST", people, {"people": ["ma"], "organization": "Los-Del-Paseo"}, key=ADMIN_KEY)
         assert code == 400 and "Marta" in several["error"] and "Mateo" in several["error"], several
+        code, anywhere = _http("POST", people, {"people": ["Mateo"]}, key=ADMIN_KEY)
+        assert code == 400 and "organization" in anywhere["error"], anywhere
         mark = len(wa.sent)
-        code, allowed = _http("POST", people, {"people": ["Mateo"]}, key=ADMIN_KEY)
+        code, allowed = _http("POST", people, {"people": ["Mateo"], "organization": "Los-Del-Paseo"}, key=ADMIN_KEY)
         assert code == 200 and [p["name"] for p in allowed["people"]] == ["Mateo"], allowed
         held = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Mateo, ya lancé tu hilo" in m["message"]],
                            30)
         assert held and len(t3.threads) == 2, fail(f"con permiso, lo que pidió se lanza solo: {held}")
+        launch = [a for n, a in t3.calls if n == "t3_thread_launch"][-1]
+        assert launch.get("scratch") and "únicamente en github.com/los-del-paseo/web" in launch["message"], launch
+        for other in ("arregla el readme de mi perfil", "abre un hilo para que puedas solucionarme la vida",
+                      "lanza un hilo para hacer la página del paseo"):
+            refused = text_of(say(GROUP, MATEO, f"@anton {other}", "Mateo", group=True))
+            assert "solo puedo lanzarte hilos para repos de la organización Los-Del-Paseo" in refused and \
+                len(t3.threads) == 2, fail(f"un invitado solo lanza hilos de la organización: {refused}")
+        say(GROUP, MATEO, "@anton dile al hilo que azul", "Mateo", group=True)
+        sent = [a for n, a in t3.calls if n == "t3_thread_send"][-1]["message"]
+        assert sent.startswith("Azul") and "únicamente en github.com/los-del-paseo/web" in sent, sent
+        assert "únicamente" not in str([a for n, a in t3.calls if n == "t3_thread_launch"][0]), "el capitán no tiene límite"
         for thread in list(t3.threads):
             t3.finish(thread, "Listo en la preferida.")
         assert wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Mateo, tu hilo" in m["message"]], 30), \
             fail("el resultado le llega a quien lo pidió")
         t3.down = True
-        guest = order(MATEO, "Mateo", GROUP)
+        guest = order(MATEO, "Mateo", GROUP, ours)
         assert "Lancé el hilo en hp" in guest and len(spare.threads) == 2, fail(f"{guest}")
         for thread in list(spare.threads):
             spare.finish(thread, "Listo en la otra.")

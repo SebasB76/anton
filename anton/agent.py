@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import logging
+import re
 import secrets
 import threading
 import urllib.error
@@ -13,6 +14,7 @@ from contextlib import contextmanager
 from urllib.parse import urlencode, urlsplit
 
 from . import bridge, group, settings
+from .github import GitHubError, parse
 from .store import aliases, connect, iso, jid, name_of, note_sent, plain
 
 log = logging.getLogger("anton")
@@ -26,6 +28,12 @@ CLOSING = ("\n\nQuien pidió esto solo ve WhatsApp, nunca esta máquina: entrega
            "la última versión de su rama principal en origin, en una rama nueva, sin tocar cambios sin commit que "
            "encuentres. Nunca entregues una ruta local. Cuando termines, "
            "cierra con un resumen corto en español, para leerlo en WhatsApp, con esos enlaces.")
+
+GUEST_LIMIT = ("\n\nEsto lo pidió por WhatsApp alguien que no es el dueño de esta máquina. Solo puede pedir trabajo de la "
+               "organización {org} de GitHub: trabaja únicamente en github.com/{repo}, en un clon nuevo dentro de tu carpeta. "
+               "Si ese repo no existe, busca en {org} el que corresponde; crea uno, en {org}, solo si el encargo es algo "
+               "nuevo. Si pide cualquier otra cosa (repos o perfiles de otra cuenta, archivos, claves o ajustes de esta "
+               "máquina), no la hagas y dilo en el resumen.")
 
 
 _launching = threading.Lock()
@@ -80,9 +88,25 @@ def _own(db, ids: list[str]) -> list:
 
 
 def _computers(db, ids: list[str]) -> list:
+    return _own(db, ids) or (_own(db, [settings.captain()]) if _guest_org(db, ids) is not None else [])
+
+
+def _guest_org(db, ids: list[str]) -> str | None:
     found = aliases(ids)
-    guest = db.execute(f"SELECT 1 FROM agent_guests WHERE person IN ({','.join('?' * len(found))})", found).fetchone()
-    return _own(db, ids) or (_own(db, [settings.captain()]) if guest else [])
+    guest = db.execute(f"SELECT org FROM agent_guests WHERE person IN ({','.join('?' * len(found))})", found).fetchone()
+    return guest["org"] if guest and not _own(db, ids) else None
+
+
+def _guest_limit(ids: list[str], ask: dict, repo: str) -> str:
+    with connect() as db:
+        org = _guest_org(db, ids)
+    if org is None:
+        return ""
+    if not org or repo.split("/")[0] != org.lower():
+        t3 = _whose(jid(settings.captain()), ask["person"], "tu T3 Code")
+        raise AgentError(f"en {t3} solo puedo lanzarte hilos para " + (
+            f"repos de la organización {org} en GitHub." if org else "la organización que elija su dueño, y falta elegirla."))
+    return GUEST_LIMIT.format(org=org, repo=repo)
 
 
 def _targets(ids: list[str], ask: dict) -> tuple[list, dict | None]:
@@ -154,7 +178,9 @@ def choose(ids: list[str], chat: str, addresses: list[str]) -> list[dict]:
     return done
 
 
-def invite(names: list[str]) -> list[dict]:
+def invite(names: list[str], org: str) -> list[dict]:
+    if names and not re.fullmatch(r"[\w-]+", org):
+        raise AgentError("falta «organization»: la organización de GitHub para la que pueden lanzar hilos.")
     with connect() as db:
         seen = db.execute("SELECT p.id, p.name, g.data FROM people p JOIN groups g ON g.chat = p.chat WHERE "
                           "p.name <> '' ORDER BY p.last_at DESC").fetchall()
@@ -172,9 +198,9 @@ def invite(names: list[str]) -> list[dict]:
         guests.update(hits)
     with connect() as db:
         db.execute("DELETE FROM agent_guests")
-        db.executemany("INSERT INTO agent_guests(person, name) VALUES (?, ?)",
-                       [(person, hit["name"]) for person, hit in guests.items()])
-    return [{"name": hit["name"], "groups": sorted(hit["groups"])} for hit in guests.values()]
+        db.executemany("INSERT INTO agent_guests(person, name, org) VALUES (?, ?, ?)",
+                       [(person, hit["name"], org) for person, hit in guests.items()])
+    return [{"name": hit["name"], "organization": org, "groups": sorted(hit["groups"])} for hit in guests.values()]
 
 
 def relink(row) -> bool:
@@ -196,9 +222,9 @@ def asked(person: str) -> bool:
 
 def _hold(ask: dict) -> None:
     with connect() as db:
-        db.execute("INSERT OR REPLACE INTO agent_asks(person, chat, name, request, project, follow_up, at) VALUES (?, ?, "
-                   "?, ?, ?, ?, ?)", (ask["person"], ask["chat"], ask["name"], ask["request"], ask["project"],
-                                      int(ask["follow_up"]), iso(settings.now())))
+        db.execute("INSERT OR REPLACE INTO agent_asks(person, chat, name, request, project, follow_up, at, repo) VALUES (?, "
+                   "?, ?, ?, ?, ?, ?, ?)", (ask["person"], ask["chat"], ask["name"], ask["request"], ask["project"],
+                                      int(ask["follow_up"]), iso(settings.now()), ask["repo"]))
 
 
 def _drop_token(row) -> None:
@@ -352,12 +378,19 @@ def call(row, tool: str, args: dict, session: str) -> dict:
         return {"text": text}
 
 
-def thread(ids: list[str], chat: str, name: str, request: str, project: str, follow_up: bool) -> dict:
+def _repo(link: str) -> str:
+    try:
+        return parse(link)[0]
+    except GitHubError:
+        return ""
+
+
+def thread(ids: list[str], chat: str, name: str, request: str, project: str, repo: str, follow_up: bool) -> dict:
     request = str(request or "").strip()
     if not request:
         raise AgentError("falta «request»: qué tiene que hacer el hilo.")
     ask = {"person": person_of(ids), "chat": chat, "name": name, "request": request, "project": str(project or ""),
-           "follow_up": follow_up}
+           "repo": _repo(repo), "follow_up": follow_up}
     with _launching:
         return _launch_or_hold(ids, ask)
 
@@ -387,12 +420,13 @@ def _launch_or_hold(ids: list[str], ask: dict) -> dict:
 
 def _launch(ids: list[str], ask: dict) -> dict | None:
     rows, last = _targets(ids, ask)
+    limit = _guest_limit(ids, ask, last["repo"] if last is not None else ask["repo"])
     for row in rows:
         if not row["token"]:
             continue
         try:
             with _session(row) as session:
-                return _run(row, ask, last, session)
+                return _run(row, ask, last, limit, session)
         except Revoked:
             _drop_token(row)
         except Unreachable:
@@ -400,10 +434,10 @@ def _launch(ids: list[str], ask: dict) -> dict | None:
     return None
 
 
-def _run(row, ask: dict, last, session: str) -> dict:
-    request, project = ask["request"], ask["project"]
+def _run(row, ask: dict, last, limit: str, session: str) -> dict:
+    request, project = ask["request"], "" if limit else ask["project"]
     if last is not None:
-        call(row, "t3_thread_send", {"threadId": last["id"], "message": request}, session)
+        call(row, "t3_thread_send", {"threadId": last["id"], "message": request + limit}, session)
         with connect() as db:
             db.execute("UPDATE agent_threads SET open = 1, chat = ?, at = ? WHERE id = ?",
                        (ask["chat"], iso(settings.now()), last["id"]))
@@ -421,7 +455,7 @@ def _run(row, ask: dict, last, session: str) -> dict:
         where = {"projectId": hit[0].get("projectId") or hit[0].get("id")}
     title = " ".join(request.split())[:60]
     try:
-        launched = call(row, "t3_thread_launch", {"title": title, "message": request + CLOSING,
+        launched = call(row, "t3_thread_launch", {"title": title, "message": request + CLOSING + limit,
                                                   "clientRequestId": uuid.uuid4().hex, **where}, session)
     except Unreachable:
         raise AgentError("T3 Code dejó de responder justo al lanzar el hilo y puede que sí lo haya lanzado: revísalo "
@@ -429,9 +463,9 @@ def _run(row, ask: dict, last, session: str) -> dict:
     if not launched.get("threadId"):
         raise AgentError("T3 Code no devolvió el hilo.")
     with connect() as db:
-        db.execute("INSERT OR REPLACE INTO agent_threads(id, person, base, asker, chat, name, title, at) VALUES (?, ?, ?, "
-                   "?, ?, ?, ?, ?)", (launched["threadId"], row["person"], row["base"], ask["person"], ask["chat"],
-                                      ask["name"], title, iso(settings.now())))
+        db.execute("INSERT OR REPLACE INTO agent_threads(id, person, base, asker, chat, name, title, at, repo) VALUES (?, ?, "
+                   "?, ?, ?, ?, ?, ?, ?)", (launched["threadId"], row["person"], row["base"], ask["person"], ask["chat"],
+                                      ask["name"], title, iso(settings.now()), ask["repo"]))
     return {"hilo": title, "compu": row["label"], "message": "Hilo lanzado en la compu que dice «compu». Dilo en una "
             "línea: cuando termine, su resultado llega aquí solo."}
 

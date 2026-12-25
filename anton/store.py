@@ -26,7 +26,7 @@ WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "do
 MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
           "noviembre", "diciembre")
 
-VERSION = 3
+VERSION = 4
 GAME_TABLES = (
     """CREATE TABLE IF NOT EXISTS game_boards (chat TEXT NOT NULL, game TEXT NOT NULL, id TEXT NOT NULL UNIQUE,
   PRIMARY KEY(chat, game))""",
@@ -63,12 +63,14 @@ CREATE TABLE IF NOT EXISTS agents (person TEXT NOT NULL, base TEXT NOT NULL, ran
   label TEXT NOT NULL DEFAULT '', client TEXT NOT NULL DEFAULT '', token TEXT NOT NULL DEFAULT '',
   revoke TEXT NOT NULL DEFAULT '', token_url TEXT NOT NULL DEFAULT '', state TEXT, verifier TEXT, chat TEXT NOT NULL,
   at TEXT NOT NULL, PRIMARY KEY(person, base));
-CREATE TABLE IF NOT EXISTS agent_guests (person TEXT PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_guests (person TEXT PRIMARY KEY, name TEXT NOT NULL, org TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS agent_threads (id TEXT PRIMARY KEY, person TEXT NOT NULL, base TEXT NOT NULL,
   asker TEXT NOT NULL, chat TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, done TEXT NOT NULL DEFAULT '', asked TEXT NOT NULL DEFAULT '',
-  open INTEGER NOT NULL DEFAULT 1, down INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL);
+  open INTEGER NOT NULL DEFAULT 1, down INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL,
+  repo TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS agent_asks (person TEXT PRIMARY KEY, chat TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
-  request TEXT NOT NULL, project TEXT NOT NULL DEFAULT '', follow_up INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL);
+  request TEXT NOT NULL, project TEXT NOT NULL DEFAULT '', follow_up INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL,
+  repo TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS watches (id INTEGER PRIMARY KEY, chat TEXT NOT NULL, handle TEXT NOT NULL,
   about TEXT NOT NULL, by TEXT NOT NULL DEFAULT '', seen TEXT NOT NULL, down INTEGER NOT NULL DEFAULT 0,
   at TEXT NOT NULL);
@@ -120,6 +122,10 @@ def _upgrade(conn: sqlite3.Connection) -> None:
     if version < 3 and conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'finance_mails'").fetchone():
         for column in ("reader", "asked"):
             conn.execute(f"ALTER TABLE finance_mails ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+    if version < 4:
+        for table, column in (("agent_guests", "org"), ("agent_threads", "repo"), ("agent_asks", "repo")):
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
     conn.execute(f"PRAGMA user_version = {VERSION}")
     conn.commit()
 
