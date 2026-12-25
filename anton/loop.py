@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from importlib import import_module
 
 from . import agent, bridge, finance, github, group, moderation, quota, settings, store, watch
 
@@ -22,6 +23,7 @@ def start(ctx) -> None:
     unloaded = threading.Event()
     ctx.on_unload(unloaded.set)
     threading.Thread(target=_run, args=(ctx, unloaded), name="anton-loop", daemon=True).start()
+    threading.Thread(target=import_module, args=("openai.resources",), name="anton-model-client", daemon=True).start()
     agent.start(ctx.llm.complete, unloaded)
     watch.start(unloaded)
     github.start(unloaded)
