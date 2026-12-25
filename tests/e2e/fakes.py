@@ -26,6 +26,7 @@ import json
 import mimetypes
 import threading
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
@@ -301,7 +302,25 @@ class FakeT3(_Server):
             t = self.threads[thread]
             t["items"].append({"type": "assistant_message", "text": text, "runId": t["run"],
                                "position": len(t["items"]), "itemId": f"item-{len(t['items'])}"})
-            t.update(status="completed", question=None)
+            t.update(status="completed", question=None, ended=datetime.now(timezone.utc).isoformat())
+
+    def crash(self, thread: str, progress: str, reason: str) -> None:
+        self.finish(thread, progress)
+        with self.lock:
+            self.threads[thread].update(status="failed", error=reason)
+
+    def go_on_in_t3(self, thread: str, said: str, answer: str) -> None:
+        """The owner writes in T3 Code itself and the thread answers there."""
+        with self.lock:
+            self._more(self.threads[thread], said)
+        self.finish(thread, answer)
+
+    def _more(self, t: dict, text: str) -> None:
+        if t["status"] not in ("running", "waiting"):
+            t["runs"] += 1
+            t["run"] = f"run-{t['runs']}"
+        t.update(status="running", question=None, error="")
+        t["items"].append({"type": "user_message", "text": text, "runId": t["run"], "position": len(t["items"])})
 
 
 class _T3Handler(_Quiet):
@@ -392,23 +411,21 @@ class _T3Handler(_Quiet):
             return {"threadId": thread, "link": f"[{args['title']}](t3-thread://v2/env/{thread})", "status": "preparing"}
         t = t3.threads[args["threadId"]]
         if name == "t3_thread_send":
-            if t["status"] != "waiting":
-                t["runs"] += 1
-                t["run"] = f"run-{t['runs']}"
-            t.update(status="running", question=None)
-            t["items"].append({"type": "user_message", "text": args["message"], "runId": t["run"],
-                               "position": len(t["items"])})
+            t3._more(t, args["message"])
             return {"sequence": len(t["items"])}
         if name == "t3_pending_request":
             return {"requestId": "q1", "questions": [{"id": "color", "header": "Color", "question": t["question"],
                                                       "options": [{"label": "Azul", "description": ""},
                                                                   {"label": "Verde", "description": ""}]}]}
+        if args.get("view") == "activity":
+            return {"items": [{"type": "error", "text": t["error"], "runId": t["run"]}] if t.get("error") else []}
         waiting = t["question"] is not None
         offset, size = args.get("textOffset", 0), args.get("maxCharsPerItem", 500)
         items = [self._cut(i, offset, size) for i in t["items"] if args.get("itemId") in (None, i.get("itemId"))]
         return {"thread": {"threadId": args["threadId"], "status": t["status"], "latestRunId": t["run"],
                            "pendingRequestCount": int(waiting), **({"pendingQuestionRequestIds": ["q1"]} if waiting
                                                                    else {})},
+                "recentRuns": [{"runId": t["run"], "completedAt": t.get("ended")}],
                 "items": list(reversed(items))}
 
     def _cut(self, item: dict, offset: int, size: int) -> dict:

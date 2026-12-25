@@ -61,11 +61,15 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   button to approve it. A thread asked for before that, while the access is revoked or while the computer is off is
   kept and launches by itself once it can; a revoked access gets a new approve button without asking for the address
   again. Someone with several computers links each one: threads go to the first and, when it does not answer, to the
-  next. The captain can also let named people launch threads in his computers, only for repos of one GitHub organization:
-  any other request is refused, and the thread is told to stay inside that repo. Then «@anton lanza un hilo para…»
-  from any group or in private starts a T3 thread (Claude Code or Codex) on that person's computer, with
-  the request and what the group said that matters. When the thread finishes, its summary and links (a page, a PR, a repo) come back to the chat that asked, addressed to that person; a question it
-  asks comes back too, and «@anton dile al hilo que…» answers it. A change to Anton itself is one more thread, in the
+  next. The captain can also let named people use his computers, only for repos of one GitHub organization: any other
+  thread they ask for is refused, and so is going on in one that is not for it. Then «@anton lanza un hilo para…» from
+  any group or in private starts a T3 thread (Claude Code or Codex) on that person's computer, with the request and what the group said that matters. A thread belongs to the chat it
+  came from: Anton sees that chat's recent threads and what each one delivered, so «mergéalo» goes on in the same thread
+  whoever asked for it, from anyone allowed to use that computer, and a reply to a notice goes to that notice's thread.
+  «Cuando termine, …» is kept and sent when the thread finishes. The notices tag who asked and stay short (a long result
+  is summarized; «dame el detalle» brings it whole): it finished, it asks something, it crashed and why, or its computer
+  has not answered for 5 minutes. A thread that goes on inside T3 Code is told once, 10 quiet minutes after its last
+  answer. A change to Anton itself is one more thread, in the
   captain's T3 Code. «desvincula mi agente» revokes the access.
 
 ## Finances
@@ -266,10 +270,10 @@ Anton, with what was said intact.
    it answers. After that «@anton lanza un hilo para…» runs in the first computer that answers. Anyone else links theirs
    from WhatsApp («@anton vincula mi agente <address>»).
    `POST /admin/agent/people {"people": ["<name>", …], "organization": "<GitHub organization>"}` sets who else may launch
-   threads in the captain's computers, and the organization their threads must be for: the whole list each time,
-   by the name Anton has seen them write with. A name that matches nobody or several people is refused
-   with the matches. Those people run a coding agent with the captain's access, and what a thread does once launched is
-   held only by its instructions, so name only people he trusts.
+   threads in the captain's computers, and the organization their threads must be for: the whole list each time, by the
+   name Anton has seen them write with. A name that matches nobody or several people is refused with the matches. Those
+   people run a coding agent with the captain's access, and once a thread is launched only its instructions keep it in
+   that organization, so name only people he trusts.
 
 6. Watches set by the captain without a WhatsApp message: `POST /admin/watch {"chat": "<group name>" or "captain",
    "account": "@thsottiaux", "about": "cuando anuncie un reset de los límites de Codex"}` with the admin key. The

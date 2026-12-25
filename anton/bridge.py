@@ -38,12 +38,15 @@ def _call(method: str, path: str, payload: dict | None = None, timeout: float = 
         return {}
 
 
-def send(chat: str, text: str) -> None:
+def send(chat: str, text: str, mentions: list[str] | None = None) -> list[str]:
     from gateway.platforms.base import BasePlatformAdapter, utf16_len
+    keys = []
     for index, part in enumerate(BasePlatformAdapter.truncate_message(text, MESSAGE_LIMIT, utf16_len)):
         if index:
             time.sleep(SECONDS_BETWEEN_PARTS)
-        _call("POST", "send", {"chatId": chat, "message": part})
+        sent = _call("POST", "send", {"chatId": chat, "message": part, **({"mentions": mentions} if mentions else {})})
+        keys += sent.get("messageIds") or [str(sent.get("messageId") or "")]
+    return [key for key in keys if key]
 
 
 def poll(chat: str, question: str, options: list[str]) -> str:
