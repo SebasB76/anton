@@ -23,6 +23,7 @@ import mimetypes
 import os
 import re
 import shutil
+import socketserver
 import sqlite3
 import subprocess
 import threading
@@ -67,12 +68,16 @@ AGENT_PAGE = """<!doctype html>
 
 def start() -> None:
     try:
-        server = ThreadingHTTPServer(("0.0.0.0", settings.port()), Handler)
+        server = ServerWithoutNameLookup(("0.0.0.0", settings.port()), Handler)
     except OSError as exc:  # a plugin reload in the same gateway: the first server keeps serving
         log.info("web de Anton ya corriendo (%s)", exc)
         return
     threading.Thread(target=server.serve_forever, name="anton-web", daemon=True).start()
     log.info("web de Anton en el puerto %s", settings.port())
+
+
+class ServerWithoutNameLookup(ThreadingHTTPServer):
+    server_bind = socketserver.TCPServer.server_bind
 
 
 class Handler(BaseHTTPRequestHandler):
