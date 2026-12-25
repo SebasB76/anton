@@ -16,6 +16,7 @@ import secrets
 import sqlite3
 import zlib
 from datetime import datetime, timedelta
+from itertools import takewhile
 
 from . import bridge, games, moderation, settings
 from .store import (DEFAULT_COLOR, aliases, bare, connect, groups_of, human, is_admin, iso, jid, known, load, name_of,
@@ -357,10 +358,8 @@ def context(chat: str, ids: list[str], name: str, now: datetime) -> str:
     with connect() as conn:
         admin = is_admin(conn, chat, ids, now)
         data = load(conn, chat)
-        last_anton = conn.execute("SELECT MAX(id) m FROM messages WHERE chat = ? AND source = 'anton'",
-                                  (chat,)).fetchone()["m"]
-        rows = conn.execute("SELECT * FROM messages WHERE chat = ? AND id > ? AND source <> 'anton' "
-                            "ORDER BY id DESC LIMIT 40", (chat, last_anton or 0)).fetchall()
+        rows = list(takewhile(lambda r: r["source"] != "anton", conn.execute(
+            "SELECT * FROM messages WHERE chat = ? ORDER BY id DESC LIMIT 40", (chat,))))
         polls = [json.loads(r["data"]) for r in conn.execute(
             "SELECT data FROM decisions WHERE chat = ? ORDER BY at DESC LIMIT 5", (chat,))]
         admin_names = [name_of(conn, chat, p["ids"]) or "+" + min(p["ids"], key=len)
@@ -445,17 +444,19 @@ def rounds(now: datetime) -> list[str]:
             chat, data = row["chat"], json.loads(row["data"])
             if data.get("left_at") or not any(r.get("state") == "activo" for r in data.get("roles") or []):
                 continue
-            last = conn.execute("SELECT MAX(id) i, MAX(at) a FROM messages WHERE chat = ? AND source = 'live'",
-                                (chat,)).fetchone()
-            anton = conn.execute("SELECT MAX(id) i FROM messages WHERE chat = ? AND source = 'anton'", (chat,)).fetchone()
-            last_at = parse(last["a"])
-            if not last["i"] or (anton["i"] or 0) > last["i"] or last_at is None or now - last_at < quiet:
+            last = conn.execute("SELECT id, source FROM messages WHERE chat = ? AND source IN ('live', 'anton') "
+                                "ORDER BY id DESC LIMIT 1", (chat,)).fetchone()
+            if last is None or last["source"] == "anton":
                 continue
-            if last["i"] <= int(data.get("round_seen") or 0):
+            last_at = parse(conn.execute("SELECT MAX(at) a FROM messages WHERE chat = ? AND source = 'live'",
+                                         (chat,)).fetchone()["a"])
+            if last_at is None or now - last_at < quiet:
+                continue
+            if last["id"] <= int(data.get("round_seen") or 0):
                 continue
             if (parse(data.get("round_at")) or now - every) > now - every:
                 continue
-            data.update(round_at=iso(now), round_seen=last["i"])
+            data.update(round_at=iso(now), round_seen=last["id"])
             save(conn, chat, data)
             started.append((chat, data.get("mode")))
     for chat, mode in started:
