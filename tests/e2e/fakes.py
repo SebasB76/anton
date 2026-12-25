@@ -517,6 +517,12 @@ class _GitHubHandler(_Quiet):
         if parts == ["user", "repository_invitations"]:
             return self._json(200, [{"id": i, "expired": False, "repository": {"full_name": n}}
                                     for i, n in gh.invitations.items()])
+        if parts[0] == "orgs":
+            seen = [r for r in gh.repos.values() if r["joined"] and r["full_name"].lower().startswith(f"{parts[1].lower()}/")]
+            if not seen:
+                return self._json(404, {"message": "Not Found"})
+            return self._json(200, [{"full_name": r["full_name"]} for r in seen] if parts[2:] == ["repos"]
+                              else {"login": seen[0]["full_name"].split("/")[0]})
         repo = gh.repos.get("/".join(parts[1:3]).lower())
         if parts[0] != "repos" or not repo or not repo["joined"]:
             return self._json(404, {"message": "Not Found"})
@@ -531,6 +537,9 @@ class _GitHubHandler(_Quiet):
             return {"truncated": False, "tree": [{"path": p, "type": "blob"} for p in repo["files"][rest[2]]]}
         if rest == ["issues"]:
             return [{"number": n, "title": p["title"], "user": {"login": "angel"}, "pull_request": {"url": ""}}
+                    for n, p in repo["pulls"].items()]
+        if rest == ["pulls"]:
+            return [{"number": n, "title": p["title"], "user": {"login": "angel"}, "merged_at": p.get("merged_at")}
                     for n, p in repo["pulls"].items()]
         if rest[0] == "contents":
             path = "/".join(rest[1:])

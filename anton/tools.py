@@ -332,7 +332,7 @@ def x_watch(args: dict, t: Turn) -> dict:
 
 def github(args: dict, t: Turn) -> dict:
     if not args.get("link"):
-        return about(t.chat)
+        return about(t.chat, t.ids)
     return read(str(args.get("link") or ""), str(args.get("path") or ""), int(args.get("page") or 1), t.chat, t.ids, t.name)
 
 
@@ -425,11 +425,11 @@ TOOLS = [
      {"action": {"type": "string", "enum": ["add", "list", "remove"]}, "account": TEXT, "about": TEXT,
       "watch_id": {"type": "integer"}}, []),
     (github, "Lee GitHub con tu propia cuenta, también los repos privados donde te invitaron. Solo lee: no comenta ni "
-     "cambia nada. «link»: el enlace de un repo (o dueño/repo: descripción, PRs e issues abiertos y la lista de archivos), "
+     "cambia nada. «link»: el enlace de un repo (o dueño/repo: descripción, PRs e issues abiertos, los últimos PRs fusionados y la lista de archivos), "
      "de un archivo o carpeta, de un PR (descripción, comentarios y diff), de un issue o de un commit. «path»: un "
      "archivo o carpeta del repo, en la versión del enlace; con el enlace de un PR lees el archivo entero como queda en "
      "ese PR. Lo largo viene en páginas: pide la siguiente con «page». Si no puedes entrar, guarda el pedido, te dice a "
-     "qué cuenta invitar y lo retoma aquí cuando te inviten. Sin «link»: cuál es tu cuenta y qué repos privados lees aquí.",
+     "qué cuenta invitar y lo retoma aquí cuando te inviten. Sin «link»: cuál es tu cuenta y qué repos lees aquí, por si nombran un proyecto sin dar el enlace.",
      {"link": TEXT, "path": TEXT, "page": {"type": "integer"}}, []),
     (finance, "Las finanzas de una persona, en un grupo donde solo están ella y tú. Las lees de los avisos de su banco: no "
      "anotas gastos. action start: empezar aquí («lleva mis finanzas»); status: cómo va, si llega a fin de mes; spent: "
