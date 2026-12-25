@@ -48,8 +48,8 @@ reads the group's history instead of interviewing anyone, and it's configured fr
 - **Keeps your accounts without you writing anything.** In a group with only you and Anton, named «Finanzas» (or after
   «lleva mis finanzas»), it reads your bank's notices and works out the rest: whether you reach payday, cash spent
   between two ATM withdrawals, monthly payments, who paid their part of a purchase. It tells you
-  every movement minutes after the bank does, with what you have left, and asks what an expense was for when it cannot
-  tell. See [Finances](#finances).
+  every movement minutes after the bank does, with what you have left, asks what an expense was for when it cannot tell,
+  and proposes what to do with your money, one tap to accept. See [Finances](#finances).
 - **Learns.** What it can't do yet, it builds in the background while it keeps answering. Skills are shared across
   groups; facts about people stay in their group.
 - **Tells the captain what is left of his coding agents' week.** His laptops send the main weekly limit of Claude,
@@ -97,7 +97,7 @@ When it writes:
 
 - Every movement, when the script brings it: «Pagaste *$6.40* en Uber. Te quedan *$193.60* en el banco.» The ones of one
   run go in one message with the balance after all of them. A charge that repeats, a subscription that goes up, a payday
-  and money that will not last are told there too.
+  and money that will not last are told there too, with an idea when there is one.
 - Not the first 120 days, nor a notice Anton reads again, nor a second notice of the same movement, nor one that arrives
   more than 36 hours late: those only count.
 - Once, right after connecting, to ask how much there is in the bank.
@@ -105,6 +105,28 @@ When it writes:
 
 It answers questions about any of the last months: spent, received, latest movements, fixed payments, who owes, how much is
 left.
+
+What it proposes (`anton/ideas.py`), each a WhatsApp poll whose options are the plan, another amount or a no. Fixed rules
+compute every number from the movements; the model writes none of it and receives nothing for it:
+
+| Idea | When | Once accepted |
+|---|---|---|
+| Set part of the money apart until the next payday | the salary lands, or there is money left over | says when the pace no longer reaches it, and on payday whether it did |
+| Cut one kind of spending, by how much | the money will not last until payday | tells what is left of the limit after each purchase, and how it ended |
+| A shop paid 4 or more times in 30 days: a lower number of visits, and what that leaves in a year | it is seen | «Van 2 de 5» on each visit, and the total after 30 days |
+| A limit for a category well above last month's | it is seen | the same, until the month ends |
+| Drop a subscription, with its cost in a year and which ones do the same | it is seen, or one goes up | says if it charges again or no longer does |
+| An unusual deposit, more than a week of spending | it lands | adds to what is set apart; «No es mía» stops counting it |
+| Ask for the missing parts of a shared purchase | somebody pays theirs | gives the message to forward, and asks again in 3 days; Anton never writes to anyone else |
+| Claim a double charge | it is charged | gives the message for the bank, recognizes the refund, and asks again in 15 days |
+
+- What an event brings goes out with that event. The others go one at a time, the most money first: the next one waits for an
+  answer to the last question, or for Sunday. «¿Qué me propones?» brings one at any time.
+- A no is kept: that idea does not come back, except a subscription whose price goes up. Tapping another option changes the
+  answer.
+- Nothing is followed or proposed while the notices are not arriving. The bank does not say whether a subscription is used,
+  so Anton asks.
+- In the chat too: «quiero guardar 50», «máximo 80 en comida», «quiero dejar Netflix», «¿cómo va lo acordado?».
 
 What leaves the mailbox and what stays:
 
@@ -236,6 +258,8 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Bank notices to movements: amount, shop, date, category | `anton/bank.py` |
 | Movements to a picture: payday, monthly payments, cash, split purchases, forecast | `anton/money.py` |
 | Finance groups: mail intake, messages, page data, links, isolation | `anton/finance.py` |
+| What Anton proposes about someone's money and how it follows what they accept | `anton/ideas.py` |
+| How money and dates are written | `anton/wording.py` |
 | The captain's agent limits: what his laptops send, and the notice before each weekly reset | `anton/quota.py` |
 | Bridge patch: url buttons, group events, shared history, group metadata, admin actions, pairing | `anton/bridge/` |
 | Personality and skill (Spanish, what users read) | `anton/soul/` |

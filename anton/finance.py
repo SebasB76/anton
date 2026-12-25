@@ -13,16 +13,18 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
-from . import bank, bridge, group, money, settings
+from . import bank, bridge, group, ideas, money, settings
 from .group import GroupError
 from .money import DAY, Move, Picture, midnight, month_start, week_start
 from .store import MONTHS, WEEKDAYS, aliases, connect, iso, load, name_of, note_sent, own_ids, parse, plain
+from .wording import WHERE, count, early, listed, month_name, payday_name, short_date, some, usd
 
 log = logging.getLogger("anton")
 
 GROUP_NAMES = {"finance", "finances", "finanzas", "finanza", "plata", "gastos", "mis finanzas", "mis gastos", "mi plata",
                "dinero", "bolsillos", "presupuesto"}
 TOOLS_HERE = ("finance", "group_remind")
+PLANS = ("ideas", "plans", "accept", "dismiss", "goal", "limit", "drop", "quit")
 MAX_MAIL_BODY = 2 * 1024 * 1024
 TICKET_TTL = timedelta(days=1)
 DEVICE_TTL = timedelta(days=30)
@@ -36,13 +38,8 @@ SORT_AGAIN = 3600
 SORT_AT_ONCE = 60
 COOKIE = "anton_finance"
 CATEGORIES = [*bank.CATEGORIES, money.SAVED]
-WHERE = {"Supermercado": "en el súper", "Comida fuera": "en comida", "Café y snacks": "en cafés y snacks",
-         "Transporte": "en transporte", "Universidad": "en la U", "Suscripciones": "en suscripciones",
-         "Salud": "en salud", "Ocio": "en salidas", "Compras": "en compras", "Casa": "en la casa",
-         "Celular e internet": "en celular e internet", "Transferencias": "en transferencias",
-         "Otros": "en otros gastos", money.CASH: "en efectivo"}
 
-ASK = "ask:"
+ASK, IDEA = "ask:", "idea:"
 SOMETHING_ELSE = "Otra cosa"
 ASKED = ["Comida fuera", "Café y snacks", "Supermercado", "Transporte", "Universidad", "Salud", "Ocio", "Compras", "Casa",
          SOMETHING_ELSE]
@@ -69,28 +66,6 @@ STOPPED = "Borré tus movimientos y dejé de leer los avisos de tu banco."
 
 class Denied(Exception):
     pass
-
-
-def usd(value: float) -> str:
-    value = round(value, 2)
-    shown = f"{abs(value):,.0f}" if float(value).is_integer() else f"{abs(value):,.2f}"
-    return f"{'-' if value < 0 else ''}${shown}"
-
-
-def some(value: float) -> str:
-    return f"unos {usd(round(value))}"
-
-
-def count(n: int, one: str, many: str) -> str:
-    return f"{n} {one if n == 1 else many}"
-
-
-def listed(items: list[str]) -> str:
-    return " y ".join(filter(None, [", ".join(items[:-1]), items[-1]])) if items else ""
-
-
-def short_date(at: datetime) -> str:
-    return f"{at.day} {MONTHS[at.month - 1][:3]}"
 
 
 def _hash(key: str) -> str:
@@ -332,19 +307,6 @@ def _learn(chat: str, categories: dict[str, str]) -> None:
             _save(conn, chat, data)
 
 
-def _payday_name(p: Picture) -> str:
-    return f"{p.payday.name} del {p.until.day}"
-
-
-def _early(p: Picture) -> str:
-    days = max(1, (midnight(p.until) - midnight(p.runs_out)).days)
-    return f"{count(days, 'día', 'días')} antes del {p.payday.name}"
-
-
-def month_name(at: datetime) -> str:
-    return MONTHS[at.month - 1]
-
-
 def month_line(p: Picture) -> str:
     month = p.month()
     closed = month.end <= p.now
@@ -425,11 +387,11 @@ def _short(p: Picture, cause: str = "") -> str:
     if p.free <= 0 and p.bills:
         return f"Te faltan *{usd(max(1, round(-p.free)))}* para los pagos fijos que vienen{cause}."
     if p.free <= 0:
-        return f"Ya no te queda plata{f' hasta el {_payday_name(p)}' if p.payday else ''}{cause}."
+        return f"Ya no te queda plata{f' hasta el {payday_name(p)}' if p.payday else ''}{cause}."
     limit = f"Para llegar, gasta hasta *{usd(int(p.free / p.days))} al día*."
     if not p.payday:
         return f"Si no te entra más, la plata te alcanza hasta el *{p.runs_out.day} de {month_name(p.runs_out)}*{cause}.\n{limit}"
-    return f"La plata se te acaba el *{p.runs_out.day}*, {_early(p)}{cause}.\n{limit}"
+    return f"La plata se te acaba el *{p.runs_out.day}*, {early(p)}{cause}.\n{limit}"
 
 
 def arrival(p: Picture) -> str:
@@ -441,7 +403,7 @@ def arrival(p: Picture) -> str:
         return f"Si no te entra más, terminas {month_name(p.until - DAY)} con *{some(p.leftover)}*."
     if p.balance is None:
         return f"De este {p.payday.name} te sobrarán *{some(p.leftover)}*."
-    return f"Llegas al {_payday_name(p)} con *{some(p.leftover)}*."
+    return f"Llegas al {payday_name(p)} con *{some(p.leftover)}*."
 
 
 def _introduce(conn: sqlite3.Connection, chat: str, data: dict, now: datetime) -> tuple | None:
@@ -528,20 +490,34 @@ def _tell(conn: sqlite3.Connection, chat: str, data: dict, now: datetime) -> lis
         return []
     data["news"] = [r["id"] for r in conn.execute("SELECT id FROM finance_moves WHERE chat = ? AND at > ?",
                                                   (chat, iso(now + timedelta(minutes=1)))) if r["id"] in news]
-    lines, unclear, alerts, button = [], defaultdict(list), [], ()
+    lines, unclear, alerts, button, offers = [], defaultdict(list), [], (), []
     for m in _between_his_own(moves):
         twin, before = p.charged_twice(m), p.raised(m)
+        told, idea = _told(m) + (f" Subió: antes eran {usd(before)} al mes." if before else ""), None
         if twin:
             apart = max(1, round((m.at - twin.at).total_seconds() / 60))
-            alerts.append(f"{m.label} te cobró 2 veces *{usd(m.amount)}*, con {count(apart, 'minuto', 'minutos')} de "
-                          "diferencia.\nSi fue una sola compra, reclama el segundo cobro a tu banco.")
-            button = ("Ver los 2 cobros", "moves")
+            idea = ideas.claim(m, twin, f"{m.label} te cobró 2 veces {usd(m.amount)}, con {count(apart, 'minuto', 'minutos')} "
+                                        "de diferencia.")
         elif p.unclear(m):
             unclear[m.key].append(m)
+            continue
+        elif before:
+            idea = ideas.pricier(p, m, before, told)
+        elif m.settles:
+            told = f"{told[:-1]}, su parte de {m.settles.buy.label}."
+            idea = ideas.owed(p, m.settles, told)
+        elif m.kind == "in":
+            idea = ideas.windfall(p, data, m, told)
+        if ideas.is_open(data, idea):
+            offers.append(idea)
         else:
-            lines.append(_told(m) + (f" Subió: antes eran {usd(before)} al mes." if before else ""))
-        if m.kind == "in" and p.payday and m.at == p.payday.last:
-            alerts.append(arrival(p).replace(f"al {_payday_name(p)}", f"al próximo, el {p.until.day},"))
+            lines.append(told)
+    follow = ideas.follow(p, data, moves)
+    if p.payday and any(m.kind == "in" and m.at == p.payday.last for m in moves):
+        if ideas.is_open(data, saving := ideas.goal(p, data)):
+            offers.append(saving)
+        else:
+            alerts.append(arrival(p).replace(f"al {payday_name(p)}", f"al próximo, el {p.until.day},"))
             if p.leftover is not None and p.leftover < 0:
                 data["short"] = iso(p.until)
     spends = [m for m in moves if p.is_spend(m)]
@@ -549,24 +525,45 @@ def _tell(conn: sqlite3.Connection, chat: str, data: dict, now: datetime) -> lis
     if spends and knows and p.leftover is not None and p.leftover < 0 and data.get("short") != iso(p.until):
         data["short"] = iso(p.until)
         most = max(spends, key=p.cost)
-        where = f"de {most.name}" if most.label not in money.UNNAMED else "del último pago"
-        alerts.append(_short(p, f", por los {usd(most.amount)} {where}"))
-        button = button or ("Abrir mis cuentas", "summary")
-    left, polls = _left(p, data, moves) if moves else "", []
+        cause = f", por los {usd(most.amount)} {f'de {most.name}' if most.label not in money.UNNAMED else 'del último pago'}"
+        if ideas.is_open(data, plan := ideas.cut(p, data, _short(p, cause).split("\n")[0])):
+            offers.append(plan)
+        else:
+            alerts.append(_short(p, cause))
+            button = ("Abrir mis cuentas", "summary")
+    left = _left(p, data, moves) if moves else ""
+    questions = []
     for key, each in unclear.items():
-        text = _told(replace(each[-1], amount=round(sum(m.amount for m in each), 2)))
-        text = text if len(each) == 1 else f"{text[:-1]}, en {len(each)} pagos."
-        ending = left if key == [*unclear][-1] else ""
-        polls.append((" ".join(filter(None, [text, ending, "¿En qué fue?"])).replace("*", ""), "", f"{ASK}{key}"))
+        told = _told(replace(each[-1], amount=round(sum(m.amount for m in each), 2)))
+        questions.append((told if len(each) == 1 else f"{told[:-1]}, en {len(each)} pagos.", "¿En qué fue?", f"{ASK}{key}"))
         data["asking"] = {"about": "spend", "key": key}
         data["asked"] = [*data.get("asked", []), *({each[0].label} - {*data.get("asked", [])})]
-    alerts = [alert for alert in alerts if alert]
-    if polls:
-        said = [("\n".join(lines),) if lines else None, *polls, ("\n\n".join(alerts), *button) if alerts else None]
-    else:
-        opening = "\n".join(filter(None, [*lines, left]))
-        said = [("\n\n".join(filter(None, [opening, *alerts])), *button)]
-    return [each for each in said if each and each[0]]
+    notices = [n for n, idea in enumerate(offers) if idea.told and idea.key.split(":")[0] != "cut"]
+    in_text = not questions and not notices
+    if questions or offers:
+        alerts = [*follow, *alerts]
+    said = [("\n".join(filter(None, [*lines, left if in_text else "", *([] if questions or offers else follow)])),)]
+    said += [(" ".join(filter(None, [told, left if n == len(questions) and not notices else "", question])).replace("*", ""), "", tab)
+             for n, (told, question, tab) in enumerate(questions, 1)]
+    said += [_offer(data, idea, left if notices and n == notices[-1] else "") for n, idea in enumerate(offers)]
+    alerts = "\n\n".join(filter(None, alerts))
+    if alerts and len(said) == 1:
+        said = [("\n\n".join(filter(None, [said[0][0], alerts])), *button)]
+    elif alerts:
+        said.append((alerts, *button))
+    data["look"] = True
+    return [each for each in said if each[0]]
+
+
+def _offer(data: dict, idea: ideas.Idea, left: str = "") -> tuple:
+    data.setdefault("ideas", {})[idea.key] = {"options": idea.options}
+    data["asking"] = {"about": "idea", "key": idea.key}
+    return " ".join(filter(None, [idea.told, left, idea.question])).replace("*", ""), "", f"{IDEA}{idea.key}"
+
+
+def _best_offer(conn: sqlite3.Connection, chat: str, data: dict, now: datetime, repeat: bool = False) -> list[tuple]:
+    idea = ideas.best(picture(conn, chat, data, now), data, repeat)
+    return [_offer(data, idea)] if idea else []
 
 
 def _split_text(split: money.Split) -> str:
@@ -614,7 +611,20 @@ def vote(chat: str, poll: str, option: str, voters: list[str], now: datetime) ->
     with _changing() as conn:
         data = _data(conn, chat)
         key = (data or {}).get("polls", {}).get(poll)
-        if not key or option not in ASKED or not set(aliases(voters)) & set(aliases(data["owner"])):
+        if not key or not set(aliases(voters)) & set(aliases(data["owner"])):
+            return
+        if key.startswith(IDEA):
+            texts = _choose(picture(conn, chat, data, now), data, key[len(IDEA):], option)
+            _save(conn, chat, data)
+    if key.startswith(IDEA):
+        for text in texts:
+            note(chat, text, now)
+        return
+    if option not in ASKED:
+        return
+    with _changing() as conn:
+        data = _data(conn, chat)
+        if data is None:
             return
         last = _asked_about(picture(conn, chat, data, now), key)
         if last is None:
@@ -626,6 +636,20 @@ def vote(chat: str, poll: str, option: str, voters: list[str], now: datetime) ->
         note(chat, f"{done} Me {'falta' if left == 1 else 'faltan'} {left} por ordenar.", now, "Ordenar el resto", "unsorted")
     else:
         note(chat, done, now)
+
+
+def _choose(p: Picture, data: dict, key: str, option: str) -> list[str]:
+    do, texts = ideas.choose(p, data, key, option)
+    if do:
+        for _, other in data["ideas"][key]["options"]:
+            for name, what in (("ignored", other.get("ignore")), ("not_mine", other.get("not_mine"))):
+                data["fixes"][name] = [each for each in data["fixes"].get(name, []) if each != what]
+    if "ignore" in do:
+        ignore(data, do["ignore"])
+    if "not_mine" in do:
+        set_mine(data, do["not_mine"], False)
+    data["look"] = True
+    return texts
 
 
 def _asked_about(p: Picture, key: str) -> Move | None:
@@ -677,7 +701,7 @@ def _due(chat: str, data: dict, now: datetime) -> list[tuple]:
         data = _data(conn, chat)
         if data is None:
             return []
-        before = json.dumps(data)
+        before, weekend = json.dumps(data), False
         last = parse((conn.execute("SELECT MAX(at) a FROM finance_moves WHERE chat = ?", (chat,)).fetchone() or {})["a"])
         if now - (parse(data.get("mail_at")) or now) > SILENT_AFTER:
             if not data.get("silent"):
@@ -690,9 +714,11 @@ def _due(chat: str, data: dict, now: datetime) -> list[tuple]:
             p = picture(conn, chat, data, now)
             said = [(monthly(p), "Ver mis gastos", "summary")] if p.month().spent else []
         elif data.get("introduced") and local.weekday() == 6 and local.hour >= 19 and data.get("week") != _week_key(local):
-            data["week"] = _week_key(local)
+            data["week"], weekend = _week_key(local), True
             p = picture(conn, chat, data, now)
-            said = [each for each in ((weekly(p), "Abrir mis cuentas", "summary"), _question(p, data)) if each]
+            going = ideas.progress(p, data)
+            text = "\n\n".join([weekly(p), *(["\n".join(["Así va lo que acordamos:", *going])] if going else [])])
+            said = [each for each in ((text, "Abrir mis cuentas", "summary"), _question(p, data)) if each]
             if p.leftover is not None and p.leftover < 0:
                 data["short"] = iso(p.until)
         if data.get("introduced") and data.get("news"):
@@ -702,6 +728,14 @@ def _due(chat: str, data: dict, now: datetime) -> list[tuple]:
             if picture(conn, chat, data, now).balance is None:
                 data["asking"] = {"about": "balance"}
                 said.append((ASK_BALANCE,))
+        if data.get("introduced") and not data.get("silent") and not data.get("quiet"):
+            if ideas.waiting(data, now):
+                texts, again = ideas.check(picture(conn, chat, data, now), data, now)
+                said += [*((text,) for text in texts), *(_offer(data, idea) for idea in again)]
+            asking, today = (data.get("asking") or {}).get("about") in ("balance", "idea"), f"{local:%Y-%m-%d}"
+            if weekend or not said and not asking and (data.get("look") or data.get("looked") != today):
+                data["look"], data["looked"] = False, today
+                said += _best_offer(conn, chat, data, now)
         if json.dumps(data) != before:
             _save(conn, chat, data)
     return said
@@ -732,6 +766,9 @@ def deliver(now: datetime) -> bool:
             if row["tab"].startswith(ASK):
                 poll = bridge.poll(chat, row["text"], ASKED)
                 _remember_poll(chat, poll, row["tab"][len(ASK):])
+            elif row["tab"].startswith(IDEA):
+                options = data.get("ideas", {}).get(row["tab"][len(IDEA):], {}).get("options", [])
+                _remember_poll(chat, bridge.poll(chat, row["text"], [label for label, _ in options]), row["tab"])
             elif row["button"]:
                 bridge.page(chat, row["text"], row["button"], link(chat, row["tab"], now))
             else:
@@ -791,6 +828,7 @@ def state_balance(data: dict, amount, cash, now: datetime) -> None:
                                               for value in told.values()):
         raise GroupError("dime cuánto tienes en el banco o en efectivo, en dólares.")
     data.update({name: {"at": iso(now), "amount": round(float(value), 2)} for name, value in told.items() if value is not None})
+    data["look"] = True
     if amount is not None and (data.get("asking") or {}).get("about") == "balance":
         data["asking"] = None
 
@@ -976,8 +1014,55 @@ def answer(chat: str, args: dict, ids: list[str], name: str, now: datetime) -> d
                             str(args.get("name" if action == "rename" else "category") or ""))
             _save(conn, chat, data)
             return {"respuesta": _in_markdown(done)}
+        if action in PLANS:
+            said = _plan(p, conn, chat, data, action, args, now)
+            _save(conn, chat, data)
+    if action in PLANS:
+        for each in said:
+            note(chat, each[0], now, *each[1:])
+        return {"message": "Ya se lo escribí yo. Responde exactamente [SILENT]."}
     said = "\n".join([_reply(p, action, args), *([KEEPING_BALANCE] if first_balance else [])])
     return {"respuesta": _in_markdown(said), "nota": "Dilo así, sin agregar números ni consejos."}
+
+
+def _plan(p: Picture, conn: sqlite3.Connection, chat: str, data: dict, action: str, args: dict, now: datetime) -> list[tuple]:
+    what, amount = str(args.get("what") or ""), args.get("amount")
+    if action == "ideas":
+        return _best_offer(conn, chat, data, now, True) or [(ideas.NOTHING_NEW,)]
+    if action == "plans":
+        going = ideas.progress(p, data)
+        return [("\n".join(["Así va lo que acordamos:", *going]) if going else "Todavía no acordamos nada. Pídeme una idea.",)]
+    if action in ("accept", "dismiss"):
+        key = (data.get("asking") or {}).get("key", "")
+        options = data.get("ideas", {}).get(key, {}).get("options", [])
+        if not options:
+            raise GroupError("no hay una idea esperando respuesta.")
+        fits = [label for label, do in options if ("plan" in do if action == "accept" else not {"plan", "ignore", "not_mine"} & do.keys())]
+        if fits:
+            return [(text,) for text in _choose(p, data, key, fits[0])]
+        data["asking"], data["no"], data["look"] = None, [*data.get("no", []), key], True
+        return [(ideas.NOT_AGAIN,)]
+    if action == "quit":
+        want = {*plain(what).split()}
+        return [(ideas.quit_plan(data, lambda name: bool(want & {*plain(name).split()})),)]
+    if action in ("goal", "limit") and (type(amount) not in (int, float) or amount <= 0):
+        raise GroupError("falta «amount»: cuánto.")
+    found = next((m for m in reversed(p.moves) if m.kind == "spend" and _called(what, m)), None)
+    if action == "goal":
+        plan, text = ideas.asked_goal(p, amount)
+    elif action == "limit":
+        category = next((c for c in bank.CATEGORIES if plain(what) and plain(what) in plain(c)), "")
+        if not category and not found:
+            raise GroupError(f"no hay gastos de «{what}».")
+        plan, text = ideas.asked_limit(p, amount, category, "" if category else found.label)
+    else:
+        if not found:
+            raise GroupError(f"no hay pagos de «{what}».")
+        plan, text = ideas.asked_drop(p, found.label)
+    if plan:
+        ideas.keep(data, plan)
+        data["asking"] = None
+    return [(text,)]
 
 
 def _in_markdown(text: str) -> str:
@@ -1031,7 +1116,7 @@ def _reply(p: Picture, action: str, args: dict) -> str:
         if p.leftover is None:
             return "Todavía no sé cuánto tienes. Dime cuánta plata hay en tu banco y te digo si te alcanza."
         after = p.leftover - amount
-        when = f"al {_payday_name(p)}" if p.payday else f"a fin de {month_name(p.until - DAY)}"
+        when = f"al {payday_name(p)}" if p.payday else f"a fin de {month_name(p.until - DAY)}"
         if after >= 0:
             return f"*Sí.* Llegas {when} con {some(after)}."
         return f"*Todavía no.* Te faltarían {usd(round(-after))}." + (f" Espera {when}." if p.payday else "")
@@ -1125,7 +1210,9 @@ def _spent(p: Picture, period: str, what: str) -> str:
     return f"Gastaste *{usd(round(total))}* {when}, sobre todo en:\n{top}"
 
 
-PENDING = {"balance": "\n\nLe preguntaste cuánto tiene en el banco y no ha contestado: si escribe un número, es eso "
+PENDING = {"idea": "\n\nLe propusiste algo para su plata y no ha contestado: si dice que sí, action accept; si dice que no, "
+                   "action dismiss; si cambia el monto, action goal, limit o drop.",
+           "balance": "\n\nLe preguntaste cuánto tiene en el banco y no ha contestado: si escribe un número, es eso "
                       "(action balance, «amount»).",
            "spend": "\n\nLe preguntaste en qué fue un gasto y no ha contestado: si te lo dice, usa action category con su "
                     "«category» y sin «what»."}
@@ -1141,7 +1228,8 @@ def context(chat: str, name: str, now: datetime) -> str:
     return (f"Ahora: {WEEKDAYS[local.weekday()]} {local.day} de {MONTHS[local.month - 1]}, {local:%H:%M} de {local.year}.\n\n"
             f"Este es el grupo de finanzas de {name or 'esta persona'}: solo están esa persona y tú, y te habla sin "
             "mencionarte. Todo lo de su plata sale de la herramienta `finance`; nunca inventes ni calcules un número. "
-            "Contesta con «respuesta» tal cual, sin agregar nada, sin sarcasmo ni consejos. Si te cuenta un gasto, dile que "
+            "Contesta con «respuesta» tal cual, sin agregar nada ni ser sarcástico. Las ideas para su plata las arma la "
+            "herramienta con sus movimientos (action ideas): no inventes otras ni les pongas números. Si te cuenta un gasto, dile que "
             "no hace falta anotarlo: lo lees de su banco, y el efectivo lo calculas con los retiros."
             + PENDING.get(_asking(chat), ""))
 
@@ -1165,7 +1253,9 @@ def status(conn: sqlite3.Connection, chat: str) -> dict | None:
     older = conn.execute("SELECT COUNT(*) n FROM finance_mails WHERE chat = ? AND reader < ?", (chat, bank.READER)).fetchone()["n"]
     return {"mail_at": data.get("mail_at"), "synced": data.get("synced"), "mails": results, "older_reader": older,
             "set_aside": sum(len(each.deposits) for each in p.passing), "spends": len(spends),
-            "unsorted": sum(m.category in money.UNSORTED for m in spends), "learned": len(data.get("learned", {}))}
+            "unsorted": sum(m.category in money.UNSORTED for m in spends), "learned": len(data.get("learned", {})),
+            "offered": len(data.get("ideas", {})), "plans": [plan["kind"] for plan in data.get("plans", {}).values()],
+            "dismissed": len(data.get("no", []))}
 
 
 def add_to_group(chat: str, ids: list[str], now: datetime) -> str:
