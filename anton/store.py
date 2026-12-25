@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS messages (
   name TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'text', key TEXT NOT NULL,
   source TEXT NOT NULL DEFAULT 'live', UNIQUE(chat, key));
 CREATE INDEX IF NOT EXISTS messages_chat_at ON messages(chat, at);
+CREATE INDEX IF NOT EXISTS messages_chat ON messages(chat);
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text, name, content='messages', content_rowid='id',
   tokenize='unicode61 remove_diacritics 2');
 CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
