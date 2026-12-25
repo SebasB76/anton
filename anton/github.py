@@ -17,11 +17,11 @@ log = logging.getLogger("anton")
 POLL = 60
 PAGE_CHARS = 40_000
 PER_PAGE = 100
+MERGED_SHOWN = 10
 LINK = re.compile(r"(?i)(?:https?://)?(?:www\.)?github\.com/([\w.-]+)/([\w.-]+)([^\s?#]*)")
 NAME = re.compile(r"([\w.-]+)/([\w.-]+)")
-OPENED_TURN = ("[Sistema: ya entraste al repo {repo} de GitHub: aceptaste la invitación que esperabas. {by} te había pedido "
-               "algo de {link} y no pudiste entrar. Hazlo ahora con `github` y responde aquí con el resultado, "
-               "nombrando a {by}.]")
+OPENED_TURN = ("[Sistema: ya puedes leer el repo {repo} de GitHub. {by} te había pedido algo de {link} y no pudiste entrar. "
+               "Hazlo ahora con `github` y responde aquí con el resultado, nombrando a {by}.]")
 _account: dict[str, str] = {}
 
 
@@ -109,8 +109,13 @@ def _open(conn, chat: str, repo: dict) -> None:
                  "SET name = excluded.name", (repo["id"], chat, repo["full_name"]))
 
 
+def _org(name: str) -> str:
+    return name.split("/")[0].lower()
+
+
 def _may_open(conn, repo: dict, chat: str, ids: list[str]) -> bool:
-    holders = {r["chat"] for r in conn.execute("SELECT chat FROM github_repos WHERE repo = ?", (repo["id"],))}
+    holders = {r["chat"] for r in conn.execute("SELECT chat FROM github_repos WHERE repo = ? UNION SELECT chat FROM "
+                                               "github_orgs WHERE org = ?", (repo["id"], _org(repo["full_name"])))}
     own = aliases(ids)
     if chat in holders:
         return True
@@ -119,6 +124,17 @@ def _may_open(conn, repo: dict, chat: str, ids: list[str]) -> bool:
             _open(conn, chat, repo)
         return True
     return False
+
+
+def _opened(conn, chat: str, ids: list[str]) -> tuple[list[str], list[str]]:
+    chats = [chat] if chat.endswith("@g.us") else [chat, *map(jid, aliases(ids)), *groups_of(conn, ids)]
+    marks = ",".join("?" * len(chats))
+    return tuple([r["name"] for r in conn.execute(f"SELECT DISTINCT name FROM {table} WHERE chat IN ({marks}) ORDER BY "
+                                                  "name", chats)] for table in ("github_orgs", "github_repos"))
+
+
+def _repos_of(org: str) -> list[str]:
+    return [r["full_name"] for r in _all(f"/orgs/{quote(org, safe='')}/repos?sort=pushed")]
 
 
 def _reach(name: str, link: str, chat: str, ids: list[str], by: str) -> dict:
@@ -131,7 +147,12 @@ def _reach(name: str, link: str, chat: str, ids: list[str], by: str) -> dict:
                           "públicos hasta que el capitán me conecte una.")
     with connect() as conn:
         if repo and _may_open(conn, repo, chat, ids):
+            conn.execute("DELETE FROM github_asks WHERE name = ? AND chat = ?", (name, chat))
             return repo
+        orgs, _ = _opened(conn, chat, ids)
+    if not repo and _org(name) in map(str.lower, orgs):
+        raise Missing(f"no hay un repo {name}. Los que hay: {', '.join(_repos_of(_org(name)))}. Si está claro cuál es, "
+                      "llama otra vez con ese.")
     if invited := _accept(name):
         with connect() as conn:
             _open(conn, chat, invited)
@@ -142,18 +163,54 @@ def _reach(name: str, link: str, chat: str, ids: list[str], by: str) -> dict:
                      "UPDATE SET link = excluded.link, by = excluded.by, at = excluded.at",
                      (name, chat, link, by, iso(settings.now())))
     raise GitHubError(
-        f"no puedo entrar a {name}: no existe o es privado. Guardé el pedido. Quien administra el repo invita a la cuenta "
-        f"@{login} en https://github.com/{name}/settings/access; yo acepto la invitación y sigo aquí sin que nadie "
-        "repita nada. Si ya me invitaron desde otro grupo, que lo pida aquí alguien de ese grupo o el capitán.")
+        f"no puedo entrar a {name} desde este chat: no existe o es privado. Guardé el pedido. Si ya lo leo en otro "
+        "grupo, basta con que el capitán o alguien de ese grupo me lo pida aquí una vez. Si no, quien administra el "
+        f"repo invita a la cuenta @{login} en https://github.com/{name}/settings/access; yo acepto la invitación y sigo aquí "
+        "sin que nadie repita nada. Di las dos opciones.")
 
 
-def about(chat: str) -> dict:
+def about(chat: str, ids: list[str]) -> dict:
     login = account()
     if not login:
         raise GitHubError("todavía no tengo cuenta de GitHub: solo leo repos públicos hasta que el capitán me conecte una.")
     with connect() as conn:
-        opened = [r["name"] for r in conn.execute("SELECT name FROM github_repos WHERE chat = ? ORDER BY name", (chat,))]
-    return {"account": f"@{login}", "private_repos_in_this_chat": opened}
+        orgs, repos = _opened(conn, chat, ids)
+    return {"account": f"@{login}", "private_repos_in_this_chat": repos,
+            "organizations_in_this_chat": {org: _repos_of(org) for org in orgs}}
+
+
+def context(chat: str, ids: list[str]) -> str:
+    if not settings.github_token():
+        return ""
+    with connect() as conn:
+        orgs, repos = _opened(conn, chat, ids)
+    reach = [f"todos los repos de {org}, también los privados" for org in orgs] + repos
+    return (f"GitHub: aquí ya lees {'; '.join(reach)}. No hace falta permiso ni invitación, aunque antes hayas dicho que no "
+            "podías: si algo depende del código, míralo con `github` antes de contestar.") if reach else ""
+
+
+def open_org(org: str, chats: list[str]) -> dict:
+    try:
+        name = _call(f"/orgs/{quote(org, safe='')}")["login"]
+    except Missing:
+        raise GitHubError(f"no hay una organización «{org}» en GitHub.") from None
+    repos = _repos_of(name)
+    with connect() as conn:
+        conn.execute("DELETE FROM github_orgs WHERE org = ?", (name.lower(),))
+        conn.executemany("INSERT INTO github_orgs(org, chat, name) VALUES (?, ?, ?)",
+                         [(name.lower(), chat, name) for chat in dict.fromkeys(chats)])
+        asks = [dict(r) for r in conn.execute("SELECT * FROM github_asks ORDER BY at")
+                if _org(r["name"]) == name.lower() and r["chat"] in chats]
+    for ask in asks:
+        if repo := _find(ask["name"]):
+            with connect() as conn:
+                conn.execute("DELETE FROM github_asks WHERE name = ? AND chat = ?", (ask["name"], ask["chat"]))
+            _retake(ask, repo)
+    return {"organization": name, "repos": repos}
+
+
+def _retake(ask: dict, repo: dict) -> None:
+    group.queue_turn(ask["chat"], OPENED_TURN.format(repo=repo["full_name"], by=ask["by"] or "alguien", link=ask["link"]))
 
 
 def read(link: str, path: str, page: int, chat: str, ids: list[str], by: str) -> dict:
@@ -196,11 +253,15 @@ def _overview(base: str, repo: dict) -> str:
     files = [t["path"] for t in tree["tree"] if t["type"] == "blob"]
     open_items = [f"- {'PR' if i.get('pull_request') else 'Issue'} #{i['number']} «{i['title']}», de {i['user']['login']}"
                   for i in _call(f"{base}/issues?state=open&per_page={PER_PAGE}")]
+    closed = _call(f"{base}/pulls?state=closed&sort=updated&direction=desc&per_page={PER_PAGE}")
+    merged = sorted((p for p in closed if p.get("merged_at")), key=lambda p: p["merged_at"], reverse=True)[:MERGED_SHOWN]
     return "\n\n".join([
         f"{repo['full_name']}: {repo.get('description') or 'sin descripción'}. Rama principal: {repo['default_branch']}. "
         f"Último push: {repo.get('pushed_at')}.",
         f"PRs e issues abiertos{f' (los {PER_PAGE} más nuevos)' if len(open_items) == PER_PAGE else ''}:\n"
         + ("\n".join(open_items) or "(ninguno)"),
+        "Últimos PRs fusionados:\n" + ("\n".join(
+            f"- PR #{p['number']} «{p['title']}», de {p['user']['login']}, {p['merged_at']}" for p in merged) or "(ninguno)"),
         f"Archivos{' (la lista viene cortada: abre las carpetas con «path»)' if tree.get('truncated') else ''}:\n"
         + ("\n".join(files) or "(vacío)")])
 
@@ -273,7 +334,10 @@ def status(conn) -> dict:
         login = account()
     except GitHubError as exc:
         login = f"error: {exc}"
-    return {"account": login or None,
+    orgs: dict[str, list[str]] = {}
+    for r in conn.execute("SELECT o.name org, g.data FROM github_orgs o LEFT JOIN groups g ON g.chat = o.chat ORDER BY o.org"):
+        orgs.setdefault(r["org"], []).append(json.loads(r["data"] or "{}").get("name") or "?")
+    return {"account": login or None, "organizations": orgs,
             "repos": [r["name"] for r in conn.execute("SELECT name FROM github_repos ORDER BY name")],
             "waiting": [r["name"] for r in conn.execute("SELECT name FROM github_asks ORDER BY name")]}
 
@@ -306,5 +370,4 @@ def _resume() -> None:
         with connect() as conn:
             _open(conn, ask["chat"], repo)
             conn.execute("DELETE FROM github_asks WHERE name = ?", (invited,))
-        group.queue_turn(ask["chat"], OPENED_TURN.format(repo=repo["full_name"], by=ask["by"] or "alguien",
-                                                         link=ask["link"]))
+        _retake(ask, repo)

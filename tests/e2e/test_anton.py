@@ -1303,6 +1303,35 @@ def test_github(tmp_path):
         assert "no puedo entrar" in by_hand, fail(f"una invitación aceptada a mano no abre el repo: {by_hand}")
         captain = text_of(say(CAPTAIN, CAPTAIN, "mira https://github.com/otro/ajeno", "Capi"))
         assert "README.md" in captain, fail(f"el capitán sí entra: {captain}")
+        github.repo("equipo/App", {"main": {"README.md": "La app"}}, pulls={
+            3: {"title": "Pagos", "merged_at": "2026-12-19T10:00:00Z"}, 4: {"title": "Descartado"}})
+        github.repos["equipo/app"]["joined"] = True
+        refused = text_of(say(GROUP, LEO, "@anton mira https://github.com/equipo/App", "Leo", group=True))
+        assert "no puedo entrar" in refused and "el capitán" in refused and "@anton-bot" in refused, \
+            fail(f"dice las dos formas de abrirlo: {refused}")
+        admin, mark = f"http://127.0.0.1:{w.port}/admin/github", len(wa.sent)
+        assert _http("POST", admin, {"organization": "equipo", "groups": [wa.subjects[GROUP]]}, key="otra")[0] == 404
+        assert _http("POST", admin, {"organization": "nadie", "groups": []}, key=ADMIN_KEY)[0] == 400
+        code, opened = _http("POST", admin, {"organization": "Equipo", "groups": [wa.subjects[GROUP]]}, key=ADMIN_KEY)
+        assert code == 200 and opened == {"organization": "equipo", "repos": ["equipo/App"]}, opened
+        retaken = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 60)
+        assert retaken and "PR #3 «Pagos», de angel, 2026-12-19" in retaken[0]["message"], \
+            fail(f"al abrir la organización, retoma lo que pidieron: {retaken}")
+        assert "Descartado" not in retaken[0]["message"].split("fusionados:")[1], "un PR cerrado sin fusionar no cuenta"
+        asked = len(w.llm.requests)
+        known = text_of(say(GROUP, MARTA, "@anton cuál es tu cuenta de github", "Marta", group=True))
+        assert "equipo/App" in known, fail(f"sabe qué repos hay sin que le den el enlace: {known}")
+        assert any("aquí ya lees todos los repos de equipo" in json.dumps(r["messages"], ensure_ascii=False)
+                   for r in w.llm.requests[asked:]), "cada turno le dice lo que ya puede leer"
+        typo = text_of(say(GROUP, MARTA, "@anton mira https://github.com/equipo/Ap", "Marta", group=True))
+        assert "Los que hay: equipo/App" in typo, fail(f"un repo mal escrito: dice cuáles hay: {typo}")
+        apart = text_of(say(PASEO, CAMILA, "@anton mira https://github.com/equipo/App", "Camila", group=True))
+        assert "no puedo entrar" in apart, fail(f"la organización no se abre en otro grupo: {apart}")
+        hub = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)[1]["github"]
+        assert hub["organizations"] == {"equipo": [wa.subjects[GROUP]]}, hub
+        assert _http("POST", admin, {"organization": "equipo", "groups": []}, key=ADMIN_KEY)[0] == 200
+        shut = text_of(say(GROUP, MARTA, "@anton mira https://github.com/equipo/App", "Marta", group=True))
+        assert "no puedo entrar" in shut, fail(f"sin grupos en la lista, se cierra: {shut}")
         assert {m for m, _ in github.calls} == {"GET", "PATCH"} and [
             p.rsplit("/", 1)[0] for m, p in github.calls if m == "PATCH"] == ["/user/repository_invitations"], \
             "solo lee: lo único que cambia es aceptar una invitación"
