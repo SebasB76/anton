@@ -1601,7 +1601,9 @@ def _reload_plugins(home: Path) -> dict:
 
 def test_nothing_piles_up(tmp_path):
     with world(tmp_path, linked=False) as w:
-        gateway = next(pid for pid in _running(w.proc.pid) if "anton-loop" in _threads(pid))
+        gateway = w.wa.wait_for(
+            lambda b: next((pid for pid in _running(w.proc.pid) if "anton-loop" in _threads(pid)), None), 30)
+        assert gateway, w.fail("el reloj de Anton no arrancó")
 
         def clocks() -> list[str]:
             return sorted(name for name in _threads(gateway) if name in ("anton-loop", "anton-agents", "anton-x"))
