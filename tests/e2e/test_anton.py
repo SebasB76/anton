@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import gzip
 import hashlib
 import json
 import os
@@ -901,15 +902,31 @@ def test_games(tmp_path):
         chosen = say(GROUP, LEO, "@anton mándanos un juego", "Leo", group=True, expect=2)
         assert _page(next(m for m in chosen if m["path"] == "send-url-button")["url"]) == menu
 
-        loaded, pending = set(), {"app.js"}
+        def fetch(name: str, **headers) -> tuple[int, dict, bytes]:
+            try:
+                with urllib.request.urlopen(urllib.request.Request(web + name, headers=headers), timeout=20) as resp:
+                    return resp.status, resp.headers, resp.read()
+            except urllib.error.HTTPError as exc:
+                return exc.code, exc.headers, exc.read()
+
+        loaded, pending = {}, {("", ""), ("finance.html", "")}
         while pending:
-            script = pending.pop()
-            status, body = _http("GET", web + script)
-            assert status == 200, script
-            loaded.add(script)
-            pending |= set(re.findall(r'from "\./([\w-]+\.js)', body["text"])) - loaded
-        assert {"ui.js", "page.js", "quiz.js", "config.js", "dino.js", "older.js", "rather.js", "games.js"} <= loaded, \
+            name, version = pending.pop()
+            status, headers, body = fetch(f"{name}?v={version}" if version else name)
+            assert status == 200, name
+            assert headers["Cache-Control"] == ("public, max-age=31536000, immutable" if version else "public, max-age=300"), name
+            assert not version or version == hashlib.sha256(body).hexdigest()[:12], \
+                f"la dirección de {name} cambia cuando cambia algo de lo que carga"
+            assert loaded.setdefault(name, version) == version, f"todos piden la misma versión de {name}"
+            pending |= {(n.decode(), v.decode()) for n, v in re.findall(rb"((?:[\w-]+/)*[\w-]+\.\w+)\?v=(\w+)", body)} - loaded.items()
+        assert {"ui.js", "page.js", "quiz.js", "config.js", "dino.js", "older.js", "rather.js", "games.js", "finance.js",
+                "older.json", "rather.json", "fonts/google-sans-flex-latin.woff2"} <= loaded.keys(), \
             f"la página carga sus pantallas: {loaded}"
+        whole = fetch("app.css")[2]
+        status, headers, body = fetch("app.css", **{"Accept-Encoding": "gzip"})
+        assert headers["Content-Encoding"] == "gzip" and len(body) < len(whole) / 2 and gzip.decompress(body) == whole
+        assert fetch("app.css", **{"If-None-Match": headers["ETag"]})[::2] == (304, b"")
+        assert fetch("app.css?v=11")[1]["Cache-Control"] == "no-cache", "una versión que ya no es no se guarda"
         for face in ("anton", "anton-happy", "anton-oops"):
             assert "<svg" in _http("GET", f"{web}{face}.svg")[1]["text"], face
         cards = _http("GET", f"{web}older.json")[1]

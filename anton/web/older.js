@@ -55,7 +55,7 @@ export async function older(d) {
   let deck;
   try {
     await lettersReady();
-    const res = await fetch("older.json");
+    const res = await fetch("older.json?v=11");
     if (!res.ok) throw new Error(res.status);
     deck = (await res.json()).map(([mark, name, what, year, note]) => ({ mark, name, what, year, note }));
   } catch {
