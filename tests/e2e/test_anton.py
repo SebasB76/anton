@@ -306,6 +306,12 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _move_clock(home: Path, seconds: float) -> None:
+    written = home / "anton" / "clock-shift.new"
+    written.write_text(str(seconds))
+    written.replace(home / "anton" / "clock-shift")
+
+
 def _http(method: str, url: str, body: dict | None = None, key: str | None = None) -> tuple[int, dict]:
     req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
                                  headers={"Content-Type": "application/json",
@@ -838,7 +844,7 @@ def test_group_admin(tmp_path):
         mark = len(wa.sent)
         assert "tiene que ser admin" in vote(MARTA, poll, 0) and not orders(mark), "quien dejó de ser admin no confirma"
         wa.admins[GROUP] |= {MARTA}
-        (w.home / "anton" / "clock-shift").write_text("660")
+        _move_clock(w.home, 660)
         mark = len(wa.sent)
         assert "ya caducó" in vote(MARTA, poll, 0) and not orders(mark), "una confirmación vieja no vale"
 
@@ -861,8 +867,7 @@ def test_reminders(tmp_path):
         promised = text_of(say(LEO, LEO, "recuérdame lo de la cuota", "Leo"))
         assert "Programado" in promised, fail(f"recordatorio por privado: {promised}")
         mark = len(wa.sent)
-        shift = w.home / "anton" / "clock-shift"
-        shift.write_text(str((due - datetime.now(TZ)).total_seconds() - 5))
+        _move_clock(w.home, (due - datetime.now(TZ)).total_seconds() - 5)
         time.sleep(3)
         assert not wa.sent[mark:], fail(f"un recordatorio no sale antes de su hora: {wa.sent[mark:]}")
         ring = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if m["message"].startswith("⏰")], 30)
@@ -1540,7 +1545,7 @@ def test_limits(tmp_path):
         for hours, says, quiet in ((13, ["Claude, Weekly"], ["Codex"]), (43, ["Claude, Weekly", "Codex, Weekly: le "
                                                                               "queda 10%"], ["Antigravity"])):
             mark = len(wa.sent)
-            shift.write_text(str(hours * 3600))
+            _move_clock(w.home, hours * 3600)
             ring = wa.wait_for(lambda b: b.sent_to(CAPTAIN, mark), 30)
             assert ring and all(s in ring[0]["message"] for s in says) and not any(
                 q in ring[0]["message"] for q in quiet), fail(f"aviso con el reloj {hours} h adelante: {ring}")
@@ -1643,7 +1648,6 @@ def _post(w, name: str, body: dict, cookie: str = "") -> tuple[int, dict, str]:
 def test_finance(tmp_path):
     with world(tmp_path) as w:
         wa, say, fail = w.wa, w.say, w.fail
-        shift = w.home / "anton" / "clock-shift"
         now = datetime.now(TZ)
         box = three_months(now)
         secret = box.add(now - timedelta(days=9), "Compra en línea", "Tu código de seguridad para la compra por $45.00 es:",
@@ -1782,7 +1786,7 @@ def test_finance(tmp_path):
         assert _post(w, "renew", {**opened, "kind": "page"})[0] == 200
         told(mark, "enlace nuevo")
 
-        shift.write_text("1800")
+        _move_clock(w.home, 1800)
         later = datetime.now(TZ) + timedelta(minutes=30)
         mark = len(wa.sent)
         box.card(later - timedelta(minutes=9), "UBER *TRIP", 6.4)
@@ -1807,7 +1811,7 @@ def test_finance(tmp_path):
         sunday = (now + timedelta(days=3)).replace(hour=19, minute=5)
         sunday += timedelta(days=6 - sunday.weekday())
         mark = len(wa.sent)
-        shift.write_text(str((sunday - now).total_seconds()))
+        _move_clock(w.home, (sunday - now).total_seconds())
         assert "Conectar correos" == told(mark, "no recibo los avisos")["buttonText"]
         box.card(sunday - timedelta(days=1), "SUPERMAXI CENTRO", 60)
         run_google()
@@ -1831,7 +1835,7 @@ def test_finance(tmp_path):
         first = (sunday.replace(day=28) + timedelta(days=5)).replace(day=1, hour=9, minute=5)
         mark = len(wa.sent)
         box.card(first - timedelta(days=1), "SUPERMAXI CENTRO", 20)
-        shift.write_text(str((first - now).total_seconds()))
+        _move_clock(w.home, (first - now).total_seconds())
         run_google()
         assert "Donde más gastaste fue" in told(mark, "gastaste *$")["message"], "el día 1 cierra el mes"
 
