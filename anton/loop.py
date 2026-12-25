@@ -29,13 +29,13 @@ def start(ctx) -> None:
 
 def _run(ctx, unloaded: threading.Event) -> None:
     last_rounds = last_quota = finance_from = 0.0
-    while not unloaded.wait(TICK):
+    while not unloaded.wait(settings.seconds("ANTON_TICK", TICK).total_seconds()):
         for step in (lambda: _turns(ctx), _reminders, lambda: moderation.expire(settings.now())):
             try:
                 step()
             except Exception:
                 log.exception("anton-loop")
-        if time.monotonic() - last_rounds >= ROUNDS_EVERY:
+        if time.monotonic() - last_rounds >= settings.seconds("ANTON_ROUNDS_EVERY", ROUNDS_EVERY).total_seconds():
             last_rounds = time.monotonic()
             try:
                 group.rounds(settings.now())

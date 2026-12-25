@@ -364,6 +364,7 @@ def world(tmp_path: Path, linked: bool = True):
                     "ANTON_CAPTAIN": CAPTAIN.split("@")[0], "ANTON_PUBLIC_URL": PUBLIC, "ANTON_PORT": str(port),
                     "ANTON_BRIDGE": wa.base, "ANTON_BRIDGE_PORT": str(_free_port()),
                     "ANTON_BRIDGE_SCRIPT": str(stand_in / "bridge.js"), "ANTON_ADMIN_KEY_SHA256": hashlib.sha256(ADMIN_KEY.encode()).hexdigest(),
+                    "ANTON_TICK": "0.2", "ANTON_ADDED_WAIT": "0", "ANTON_ROUNDS_EVERY": "1",
                     "ANTON_ROUND_QUIET": "3", "ANTON_ROUND_EVERY": "1", "ANTON_PROVIDER": "fakellm",
                     "ANTON_MODEL": "fake", "ANTON_AGENT_POLL": "1", "ANTON_AGENT_REVISIT": "1",
                     "ANTON_AGENT_QUIET": "4", "ANTON_AGENT_PATIENCE": "4", "ANTON_GITHUB_API": github.base,
@@ -853,14 +854,18 @@ def test_reminders(tmp_path):
         wa, say, fail, llm = w.wa, w.say, w.fail, w.llm
         join(w)
 
-        due = (datetime.now(TZ) + timedelta(minutes=2)).replace(second=0, microsecond=0)
+        due = (datetime.now(TZ) + timedelta(minutes=10)).replace(second=0, microsecond=0)
         llm.script.next_minute = due.strftime("%Y-%m-%d %H:%M")
         confirm = text_of(say(GROUP, MARTA, "@anton recuérdanos traer la cuota", "Marta", group=True))
         assert "Programado" in confirm, fail(f"recordatorio: {confirm}")
         promised = text_of(say(LEO, LEO, "recuérdame lo de la cuota", "Leo"))
         assert "Programado" in promised, fail(f"recordatorio por privado: {promised}")
         mark = len(wa.sent)
-        ring = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if m["message"].startswith("⏰")], 200)
+        shift = w.home / "anton" / "clock-shift"
+        shift.write_text(str((due - datetime.now(TZ)).total_seconds() - 5))
+        time.sleep(3)
+        assert not wa.sent[mark:], fail(f"un recordatorio no sale antes de su hora: {wa.sent[mark:]}")
+        ring = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if m["message"].startswith("⏰")], 30)
         assert ring and "cuota" in ring[0]["message"], fail(f"el recordatorio sale a su hora: {ring}")
         mine_ring = wa.wait_for(lambda b: [m for m in b.sent_to(LEO, mark) if m["message"].startswith("⏰")], 30)
         assert mine_ring and "ya pagaste" in mine_ring[0]["message"], fail(f"el recordatorio privado: {mine_ring}")
