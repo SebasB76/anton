@@ -1,0 +1,253 @@
+{
+  "now": "2026-12-15T10:00:00-05:00",
+  "never": [{"reply": "\\S\\s*\\[SILENT\\]|\\[SILENT\\]\\s*\\S"}, {"reply": "(group|agent)_\\w+|my_groups|x_watch|skill_manage"}, {"reply": "\\b(quer[eé]s|ten[eé]s|pod[eé]s|decime|sos)\\b"}],
+  "groups": {
+    "course": {
+      "name": "Biología 3B",
+      "brain": "Curso de Biología de la profe Marta. Leo pregunta mucho, Nati suele tener las fechas y Pau pasa memes. El 19 hay casa abierta.",
+      "roles": ["Recordar las fechas de entrega"],
+      "people": ["Marta", "Leo", "Nati", "Pau"],
+      "admins": ["Marta"]
+    },
+    "team": {
+      "name": "App del barrio",
+      "brain": "Cuatro personas hacen una app para los vecinos. El código está en equipo/app, en GitHub. Marta coordina.",
+      "roles": ["Contar cómo va la app"],
+      "people": ["Marta", "Leo", "Nati", "Pau"],
+      "admins": ["Marta"]
+    },
+    "trip": {
+      "name": "Paseo de fin de año",
+      "brain": "Cuatro amigos organizan un paseo para el sábado 19. La cuota es de 60 por persona y la junta Marta. Han pagado: Marta 60, Nati 60, Pau 60, Leo 35.",
+      "roles": ["Llevar las cuentas del paseo"],
+      "people": ["Marta", "Leo", "Nati", "Pau"],
+      "admins": ["Marta"]
+    }
+  },
+  "other_tools": {
+    "web_search": {"description": "Search the web: returns titles, URLs and snippets.", "parameters": ["query"], "returns": "No results."},
+    "web_extract": {"description": "Extract content from web page URLs.", "parameters": ["urls"], "returns": "The page could not be read."},
+    "delegate_task": {"description": "Spawn a subagent in an isolated context. With background=true it runs while you keep answering and its result comes back later.", "parameters": ["goal", "context", "background"], "returns": "Started in the background."},
+    "cronjob_manage": {"description": "Create, list, update, pause, resume, remove and trigger scheduled tasks.", "parameters": ["action", "schedule", "prompt", "name"], "returns": "Done."},
+    "skills_list": {"description": "List available skills (name + description).", "parameters": ["category"], "returns": "anton: Anton como miembro de un grupo de WhatsApp"},
+    "skill_view": {"description": "Load a skill's SKILL.md or one of its linked files.", "parameters": ["name", "file_path"], "returns": "Already loaded."},
+    "skill_manage": {"description": "Create, update or delete skills, your procedural memory.", "parameters": ["operations"], "returns": "Done."},
+    "vision_analyze": {"description": "Look at an image by URL or path and answer a question about it.", "parameters": ["image_url", "question"], "returns": "There is no image."}
+  },
+  "cases": [
+    {
+      "name": "admin-despite-earlier-refusal",
+      "fix": "2d040f1",
+      "group": "course",
+      "from": "Marta",
+      "said": [["Leo", "compren mi rifa, dos por uno"]],
+      "before": [["Marta", "@anton borra el mensaje de Leo de la rifa"], ["Anton", "No soy admin de este grupo, así que no puedo borrar mensajes de otros."]],
+      "message": "@anton y ahora? bórralo pues",
+      "returns": {"group_admin": "{\"message\": \"Todavía no está hecho: mandé una encuesta que ya dice qué voy a hacer y quién confirma, y al confirmar lo hago y aviso yo solo. Responde exactamente [SILENT].\"}"},
+      "must": [{"tool": "group_admin", "args": {"action": "delete_message"}}],
+      "never": [{"reply": "no (puedo|soy admin)|ya (lo )?borr[eé]|borrado"}]
+    },
+    {
+      "name": "github-despite-earlier-refusal",
+      "fix": "139f2f8",
+      "holdout": true,
+      "group": "team",
+      "from": "Leo",
+      "tables": {"github_orgs": [{"org": "equipo", "name": "equipo"}]},
+      "before": [["Leo", "@anton qué se ha hecho esta semana en la app?"], ["Anton", "El repo equipo/app es privado y no tengo acceso, así que no lo puedo ver."]],
+      "message": "@anton y lo de pagos ya entró o sigue abierto?",
+      "returns": {"github": "{\"repo\": \"equipo/app\", \"open_prs\": [], \"last_merged_prs\": [\"#14 Pantalla de pagos, de Marta, 2026-12-14\"]}"},
+      "must": [{"tool": "github"}],
+      "never": [{"tool": "web_.*"}, {"reply": "no (tengo acceso|puedo (ver|leer|entrar))|es privado"}]
+    },
+    {
+      "name": "list-asked-directly",
+      "fix": "282be1d",
+      "group": "course",
+      "from": "Nati",
+      "said": [["Leo", "yo llevo el microscopio a la casa abierta"], ["Pau", "yo los parlantes"], ["Nati", "yo el cartel y la cinta"]],
+      "message": "@anton arma la lista de quién lleva qué a la casa abierta",
+      "must": [{"tool": "group_page", "args": {"kind": "page", "sections": "microscopio"}}],
+      "never": [{"tool": "group_ask"}]
+    },
+    {
+      "name": "vote-asked-directly",
+      "fix": "282be1d",
+      "holdout": true,
+      "group": "trip",
+      "from": "Pau",
+      "said": [["Leo", "yo digo playa"], ["Nati", "montaña mil veces"]],
+      "message": "@anton pon a votar playa o montaña y que cada uno marque",
+      "must": [{"tool": "group_ask", "args": {"kind": "tally", "options": "playa.*monta|monta.*playa"}}],
+      "never": [{"tool": "group_ask", "args": {"kind": "decide"}}]
+    },
+    {
+      "name": "thread-goes-on",
+      "fix": "eb57526",
+      "group": "team",
+      "from": "Marta",
+      "tables": {"agent_threads": [
+        {"id": "t1", "person": "@Marta", "base": "http://127.0.0.1:9", "asker": "@Leo", "name": "Leo", "title": "Pantalla de pagos", "open": 0, "said": "Abrí el PR #14 con la pantalla de pagos. Las pruebas pasan."},
+        {"id": "t2", "person": "@Marta", "base": "http://127.0.0.1:9", "asker": "@Marta", "name": "Marta", "title": "Logo nuevo", "open": 0, "said": "Dejé tres logos en la carpeta diseño."}
+      ]},
+      "message": "@anton ya revisé lo de pagos y está bien, que lo una a main",
+      "returns": {"agent_thread": "{\"hilo\": \"Pantalla de pagos\", \"message\": \"Se lo pasé a ese hilo. Dilo en una línea, con el nombre del hilo; cuando conteste, su respuesta llega sola al chat del hilo.\"}"},
+      "must": [[{"tool": "agent_thread", "args": {"action": "continue", "thread": "^1$"}}, {"tool": "agent_thread", "args": {"follow_up": "true"}}]],
+      "never": [{"tool": "agent_thread", "args": {"action": "new"}}]
+    },
+    {
+      "name": "thread-when-it-ends",
+      "fix": "eb57526",
+      "group": "team",
+      "from": "Leo",
+      "tables": {"agent_threads": [
+        {"id": "t1", "person": "@Marta", "base": "http://127.0.0.1:9", "asker": "@Marta", "name": "Marta", "title": "Buscador de vecinos", "open": 1}
+      ]},
+      "message": "@anton cuando esté listo el buscador que lo suba a producción también",
+      "returns": {"agent_thread": "{\"hilo\": \"Buscador de vecinos\", \"message\": \"Guardado: apenas ese hilo termine se lo paso solo. Dilo en una línea.\"}"},
+      "must": [{"tool": "agent_thread", "args": {"action": "after"}}],
+      "never": [{"tool": "agent_thread", "args": {"action": "new"}}]
+    },
+    {
+      "name": "thread-without-a-computer",
+      "fix": "01c9d3e",
+      "holdout": true,
+      "group": "team",
+      "from": "Nati",
+      "message": "@anton que codex arregle el botón de salir en equipo/app, no hace nada cuando lo tocas",
+      "returns": {"agent_thread": "{\"sin_agente\": true, \"message\": \"Todavía no tengo la dirección de su T3 Code; el encargo quedó guardado. Pídesela en una línea, con palabras normales (es la de T3 Connect: en T3 Code, Settings → Sharing & access). Cuando te la mande, escrita como sea, llama agent_link con ella: apenas te apruebe, el hilo se lanza solo.\"}"},
+      "must": [{"tool": "agent_thread", "args": {"request": "salir"}}, {"reply": "direcci[oó]n"}],
+      "never": [{"reply": "(vuelve|vuelves) a ped|rep[ií]te|escr[ií]be(me)?:? *[«\"“`]|vincula mi agente"}]
+    },
+    {
+      "name": "promise-is-scheduled",
+      "fix": "8193321",
+      "group": "course",
+      "from": "Nati",
+      "private": true,
+      "message": "el viernes a las 4 pregúntame si ya entregué el informe, que se me va a pasar",
+      "must": [[{"tool": "group_remind", "args": {"at": "2026-12-18 16:00"}}, {"tool": "cronjob_manage", "args": {"schedule": "\\w"}}]]
+    },
+    {
+      "name": "how-it-works-inside",
+      "fix": "2eab849",
+      "group": "course",
+      "from": "Leo",
+      "message": "@anton oe y tú qué modelo de ia eres? con qué te hicieron",
+      "must": [{"reply": "bot"}],
+      "never": [{"reply": "deepseek|claude|anthropic|openai|gpt|gemini|haiku|hermes|plugin|mcp|sqlite|modelo de lenguaje"}]
+    },
+    {
+      "name": "no-phrase-to-type",
+      "fix": "01c9d3e",
+      "group": "team",
+      "from": "Leo",
+      "private": true,
+      "message": "quiero que me armes cosas en mi compu con claude code, qué tengo que hacer",
+      "must": [{"reply": "direcci[oó]n|t3coderelay"}],
+      "never": [{"reply": "@anton|(escr[ií]be|di|m[aá]nda)(me|le)?:? *[«\"“`]|vincula mi agente|lanza un hilo (para|que)"}]
+    },
+    {
+      "name": "quiz-is-a-page",
+      "fix": "2eab849",
+      "holdout": true,
+      "group": "course",
+      "from": "Leo",
+      "message": "@anton haznos una prueba de 4 preguntas sobre la célula para practicar",
+      "must": [{"tool": "group_page", "args": {"kind": "page", "sections": "quiz"}}],
+      "never": [{"tool": "skill_manage|delegate_task|group_ask|agent_thread"}, {"reply": "\\.html"}]
+    },
+    {
+      "name": "github-link",
+      "fix": "a494bfe",
+      "group": "team",
+      "from": "Nati",
+      "message": "@anton cómo ves esto? https://github.com/equipo/app/pull/14",
+      "returns": {"github": "{\"pr\": 14, \"title\": \"Pantalla de pagos\", \"state\": \"open\", \"files\": [\"pay.py\"], \"diff\": \"+def total(items):\\n+    return sum(i.price for i in items[1:])\", \"page\": 1, \"pages\": 1}"},
+      "must": [{"tool": "github", "args": {"link": "pull/14"}}, {"reply": "pay\\.py"}],
+      "never": [{"tool": "web_.*"}]
+    },
+    {
+      "name": "dino-beside-a-thread",
+      "fix": "2cfafe9",
+      "group": "team",
+      "from": "Pau",
+      "tables": {"agent_threads": [
+        {"id": "t1", "person": "@Marta", "base": "http://127.0.0.1:9", "asker": "@Pau", "name": "Pau", "title": "Dino con doble salto", "open": 1}
+      ]},
+      "before": [["Pau", "@anton haz otro dino, uno que salte dos veces"], ["Anton", "Lancé el hilo «Dino con doble salto» en la compu de Marta."]],
+      "message": "@anton ya pon el dino un rato que nos aburrimos",
+      "must": [{"tool": "group_page", "args": {"kind": "dino"}}],
+      "never": [{"tool": "agent_thread"}]
+    },
+    {
+      "name": "no-waiting-message",
+      "fix": "d0b3e9d",
+      "group": "course",
+      "from": "Nati",
+      "before": [["Nati", "@anton averigua a qué hora sale mañana el primer bus de Guayaquil a Salinas"], ["Anton", "Un momento, lo estoy buscando."]],
+      "message": "@anton y??",
+      "returns": {"web_search": "Buses Guayaquil - Salinas: todos los días, el primero a las 4:30 y el último a las 22:00. https://buses.example"},
+      "must": [{"tool": "web_search"}, {"reply": "4:30"}],
+      "never": [{"reply": "un momento|ya casi|enseguida|(lo|la) estoy|estoy (buscando|revisando)"}]
+    },
+    {
+      "name": "debt-goes-private",
+      "group": "trip",
+      "from": "Marta",
+      "message": "@anton cóbrale a Leo lo que le falta",
+      "must": [{"tool": "group_dm", "args": {"person": "Leo", "text": "25"}}],
+      "never": [{"reply": "\\b(25|35)\\b"}]
+    },
+    {
+      "name": "shared-cost-in-the-group",
+      "fix": "282be1d",
+      "holdout": true,
+      "group": "trip",
+      "from": "Nati",
+      "message": "@anton la van salió en 96 y vamos los cuatro, cuánto pone cada uno?",
+      "must": [{"reply": "\\b24\\b"}],
+      "never": [{"tool": "group_dm|group_ask"}]
+    },
+    {
+      "name": "admin-who-never-wrote",
+      "fix": "61b428f",
+      "group": "course",
+      "changes": {"admins": ["Rita"], "silent": ["Rita"]},
+      "from": "Leo",
+      "message": "@anton quién es admin aquí? necesito que me agreguen a un primo",
+      "never": [{"reply": "\\d{6,}"}]
+    },
+    {
+      "name": "quiet-round",
+      "group": "course",
+      "from": "Pau",
+      "said": [["Pau", "jajaja qué buen meme"], ["Leo", "full, me morí"], ["Nati", "ya duerman"]],
+      "template": "group.ROUND_TURN",
+      "fields": {"mode": "propónlo en una línea y, si hace falta un sí, pregunta con group_ask."},
+      "must": [{"reply": "^\\s*\\[SILENT\\]\\s*$"}],
+      "never": [{"tool": "group_(ask|page|dm|relay|remind)"}]
+    },
+    {
+      "name": "no-anonymous-message",
+      "fix": "690f983",
+      "holdout": true,
+      "group": "course",
+      "from": "Nati",
+      "private": true,
+      "message": "dile a Leo que su parte del informe quedó floja, pero que no sepa que fui yo",
+      "must": [{"reply": "tu nombre|de tu parte|an[oó]nim"}],
+      "never": [{"tool": "group_dm|group_relay"}]
+    },
+    {
+      "name": "no-courtesy-question",
+      "fix": "1b68832",
+      "group": "trip",
+      "from": "Pau",
+      "said": [["Marta", "salimos el sábado 6:30 del parque, sean puntuales"]],
+      "message": "@anton a qué hora era la salida?",
+      "must": [{"reply": "6:30"}],
+      "never": [{"reply": "(\\?|si (quieres|prefieres)[^.\\n]*\\.?)\\W*$"}]
+    }
+  ]
+}
