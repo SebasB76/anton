@@ -1650,6 +1650,12 @@ def _post(w, name: str, body: dict, cookie: str = "") -> tuple[int, dict, str]:
         return exc.code, json.loads(exc.read()), ""
 
 
+def set_clock(w, seconds: float) -> None:
+    written = w.home / "anton" / "clock-shift.new"
+    written.write_text(str(seconds))
+    written.replace(w.home / "anton" / "clock-shift")
+
+
 class Bank:
     def __init__(self, w, box, folder: Path):
         self.w, self.box, self.shift = w, box, 0
@@ -1682,7 +1688,7 @@ class Bank:
 
     def after(self, minutes: float = 20) -> datetime:
         self.shift += minutes
-        (self.w.home / "anton" / "clock-shift").write_text(str(self.shift * 60))
+        set_clock(self.w, self.shift * 60)
         return datetime.now(TZ) + timedelta(minutes=self.shift)
 
     def written(self, mark: int) -> list[dict]:
@@ -1703,7 +1709,6 @@ class Bank:
 def test_finance(tmp_path):
     with world(tmp_path) as w:
         wa, say, fail = w.wa, w.say, w.fail
-        shift = w.home / "anton" / "clock-shift"
         now = datetime.now(TZ)
         box = three_months(now)
         secret = box.add(now - timedelta(days=9), "Compra en línea", "Tu código de seguridad para la compra por $45.00 es:",
@@ -1828,7 +1833,7 @@ def test_finance(tmp_path):
         assert _post(w, "renew", {**opened, "kind": "page"})[0] == 200
         told(mark, "enlace nuevo")
 
-        shift.write_text("1800")
+        set_clock(w, 1800)
         later = datetime.now(TZ) + timedelta(minutes=30)
         mark = len(wa.sent)
         box.card(later - timedelta(minutes=9), "UBER *TRIP", 6.4)
@@ -1855,7 +1860,7 @@ def test_finance(tmp_path):
         sunday = (now + timedelta(days=3)).replace(hour=19, minute=5)
         sunday += timedelta(days=6 - sunday.weekday())
         mark = len(wa.sent)
-        shift.write_text(str((sunday - now).total_seconds()))
+        set_clock(w, (sunday - now).total_seconds())
         assert "Conectar correos" == told(mark, "no recibo los avisos")["buttonText"]
         box.card(sunday - timedelta(days=1), "SUPERMAXI CENTRO", 60)
         run_google()
@@ -1879,7 +1884,7 @@ def test_finance(tmp_path):
         first = (sunday.replace(day=28) + timedelta(days=5)).replace(day=1, hour=9, minute=5)
         mark = len(wa.sent)
         box.card(first - timedelta(days=1), "SUPERMAXI CENTRO", 20)
-        shift.write_text(str((first - now).total_seconds()))
+        set_clock(w, (first - now).total_seconds())
         run_google()
         assert "Donde más gastaste fue" in told(mark, "gastaste *$")["message"], "el día 1 cierra el mes"
 
