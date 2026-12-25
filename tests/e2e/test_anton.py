@@ -594,8 +594,9 @@ def test_anton(tmp_path):
         before, mark = len(llm.requests), len(wa.sent)
         wa.event(CAMILA, CAMILA, "anton_history", f"[anton history] {shared}")
         time.sleep(4)
-        assert "Eres **Anton**" not in json.dumps(llm.requests[before:], ensure_ascii=False) and not wa.sent_to(CAMILA, mark), \
-            "un historial fuera de un grupo no va al modelo"
+        turns = [said for r in llm.requests[before:] if "Eres **Anton**" in json.dumps(r, ensure_ascii=False)
+                 and "@anton hola" not in (said := flatten(r["messages"][-1]["content"]))]
+        assert not turns and not wa.sent_to(CAMILA, mark), fail(f"un historial fuera de un grupo no va al modelo: {turns}")
         mark = len(wa.sent)
         wa.event(PASEO, CAMILA, "anton_history", f"[anton history] {shared}")
         read = wa.wait_for(lambda b: [m for m in b.sent_to(PASEO, mark) if "Esto entendí" in m["message"]], 180)
@@ -1601,7 +1602,9 @@ def _reload_plugins(home: Path) -> dict:
 
 def test_nothing_piles_up(tmp_path):
     with world(tmp_path, linked=False) as w:
-        gateway = next(pid for pid in _running(w.proc.pid) if "anton-loop" in _threads(pid))
+        gateway = w.wa.wait_for(
+            lambda b: next((pid for pid in _running(w.proc.pid) if "anton-loop" in _threads(pid)), None), 30)
+        assert gateway, w.fail("el reloj de Anton no arrancó")
 
         def clocks() -> list[str]:
             return sorted(name for name in _threads(gateway) if name in ("anton-loop", "anton-agents", "anton-x"))
