@@ -1,12 +1,13 @@
-import { config } from "./config.js?v=11";
-import { dino } from "./dino.js?v=11";
-import { games } from "./games.js?v=11";
-import { older } from "./older.js?v=11";
-import { page } from "./page.js?v=11";
-import { rather } from "./rather.js?v=11";
 import { accent, el, icon, keep, kept, message } from "./ui.js?v=11";
 
-const SCREENS = { config, dino, games, older, page, rather };
+const SCREENS = {
+  config: () => import("./config.js?v=11"),
+  dino: () => import("./dino.js?v=11"),
+  games: () => import("./games.js?v=11"),
+  older: () => import("./older.js?v=11"),
+  page: () => import("./page.js?v=11"),
+  rather: () => import("./rather.js?v=11"),
+};
 const MENU = { k: "games", t: "Minijuegos" };
 
 function leaveGame() {
@@ -23,14 +24,19 @@ function exit() {
   return el("nav", { class: "exit" }, button);
 }
 
-function open(data, game) {
-  const shown = game ? { ...data, ...game } : data;
+async function open(data, game) {
+  const shown = game ? { ...data, ...game } : data, name = SCREENS[shown.k] ? shown.k : "page";
+  const screen = (await SCREENS[name]())[name];
   if (shown.games && shown.k !== MENU.k) document.body.prepend(exit());
-  (SCREENS[shown.k] || page)(shown, (chosen) => {
+  screen(shown, (chosen) => {
     history.pushState({ game: chosen }, "", location.pathname);
     scrollTo(0, 0);
-    open(data, chosen);
+    open(data, chosen).catch(broken);
   });
+}
+
+function broken() {
+  message("anton-oops", "No pude abrir esta página", "Pídemela otra vez por WhatsApp.");
 }
 
 async function decode(payload) {
@@ -54,9 +60,9 @@ async function main() {
     const data = await decode(payload);
     keep(payload);
     accent(data.c);
-    open(data, history.state?.game);
+    await open(data, history.state?.game);
   } catch {
-    message("anton-oops", "No pude abrir esta página", "Pídemela otra vez por WhatsApp.");
+    broken();
   }
 }
 

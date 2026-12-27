@@ -20,7 +20,7 @@ export async function rather(d) {
   const spicy = d.deck === "spicy", path = `picks/${encodeURIComponent(d.board)}`, done = `picks-${d.board}`;
   let questions, picks = {}, name = playerName(), at = "", busy = false, waiting = 0;
   try {
-    const res = await fetch("rather.json");
+    const res = await fetch("rather.json?v=11");
     if (!res.ok) throw new Error(res.status);
     await lettersReady();
     questions = (await res.json())[d.deck];

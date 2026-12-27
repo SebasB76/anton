@@ -219,7 +219,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Each person's T3 Code: OAuth link, MCP calls, threads watched until they finish | `anton/agent.py` |
 | GitHub with Anton's own account: repos, files, PRs, issues, commits; invitations, and which chat may read each private repo | `anton/github.py` |
 | X accounts a chat watches: their new posts (FxTwitter, else vxTwitter) come back as a turn | `anton/watch.py` |
-| Page screens: router (`app.js`), shared pieces (`ui.js`), built pages (`page.js`, `quiz.js`), roles (`config.js`), games (`games.js` the menu, `game.js` what they share, `pixels.js` and `worlds.css` their pixel look, `dino.js`, `dino-scene.js`, `older.js`, `rather.js`), their cards (`older.json`, `rather.json`), Anton's face (`anton*.svg`) | `anton/web/` |
+| Page screens: router (`app.js`), shared pieces (`ui.js`), built pages (`page.js`, `quiz.js`), roles (`config.js`), games (`games.js` the menu, `game.js` what they share, `pixels.js` and `worlds.css` their pixel look, `dino.js`, `dino-scene.js`, `older.js`, `rather.js`), their cards (`older.json`, `rather.json`), Anton's face (`anton*.svg`). `web.py` replaces every `?v=` with a hash of that file and phones keep it for a year, so nobody bumps it; a new screen's script also goes in `index.html` as `modulepreload` | `anton/web/` |
 | Bank notices to movements: amount, shop, date, category | `anton/bank.py` |
 | Movements to a picture: payday, monthly payments, cash, split purchases, forecast | `anton/money.py` |
 | Finance groups: mail intake, messages, page data, links, isolation | `anton/finance.py` |
