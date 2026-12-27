@@ -228,6 +228,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Personality and skill (Spanish, what users read) | `anton/soul/` |
 | Words Anton uses for each thing, and the design skills agents follow here | `ux-writing.json`, `.agents/skills/` |
 | Hermes home setup, on every boot | `anton/setup.py`, `deploy/` |
+| Past failures replayed on a real model | `evals/` |
 
 One Hermes home serves everything (no profiles), with one conversation per group (`group_sessions_per_user: false`).
 
@@ -299,6 +300,26 @@ uv sync
 uv run pytest        # the E2E: real Hermes gateway, stand-in WhatsApp bridge, scripted model
 uvx ruff check .
 ```
+
+### Evals
+
+```bash
+uv run python evals/run.py                                  # every case three times on Haiku, a few cents at list price
+uv run python evals/run.py --only debt --save runs.json     # some cases, with what the model called and said
+uv run python evals/run.py --ref origin/main --repeat 10    # the soul, skill and tools of another commit
+uv run python evals/run.py --ref bug                        # each case on the commit before its fix
+```
+
+The E2E proves the code with a scripted model; this scores what a real one does with Anton's words. `evals/cases.json` holds
+failures from real use, retold with invented people. Each one runs in Claude Code (`claude -p`, your own login) with
+`SOUL.md`, `SKILL.md`, Anton's real tools over a throwaway database, and the context of a real turn; only WhatsApp, T3 Code,
+GitHub and Hermes' own tools are stand-ins. `must` and `never` check the tool calls and the reply with regular expressions.
+
+- To edit a case, change its message, what was said before or its checks. To add one, copy another; `fix` names the commit
+  that fixed it.
+- Cases with `"holdout": true` are never used to tune a prompt: only their score is shown. A change that raises the tuning
+  score and lowers that one is taken back.
+- Production runs another model behind Hermes, so a pass here is a good sign, not proof. GitHub's checks do not run this.
 
 ### Playground
 

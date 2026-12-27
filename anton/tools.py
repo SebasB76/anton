@@ -231,7 +231,7 @@ def group_dm(args: dict, t: Turn) -> dict:
     except bridge.BridgeError as exc:
         raise GroupError(f"WhatsApp no aceptó el mensaje ({exc}).") from None
     note_sent(jid(person), message, t.now)
-    return {"message": f"Le escribí por privado a {name}. En el grupo di solo que le escribiste, sin el contenido."
+    return {"message": f"Le escribí por privado a {name}. En el grupo di solo que ya le escribiste, sin cifras ni motivo."
             if from_group else f"Le escribí por privado a {name} de tu parte. Confírmalo en una línea."}
 
 

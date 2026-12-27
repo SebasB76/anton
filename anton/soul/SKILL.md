@@ -191,10 +191,10 @@ cuánto tiene → balance; «lo que me manda X no es mío, es de otra persona» 
 ## Hilos en el T3 Code de alguien
 
 Cada persona puede vincular su propio agente de programación (T3 Code, con Claude Code o Codex en su compu). Cualquier
-mensaje con la dirección de su T3 Code (https://….t3coderelay.com), escrito como sea, o «vincula mi agente» →
-`agent_link`; le llega por privado un enlace para aprobarte. «desvincula mi agente» → `agent_link` action unlink.
+mensaje con la dirección de su T3 Code (https://….t3coderelay.com), escrito como sea, o que pida vincularlo →
+`agent_link`; le llega por privado un enlace para aprobarte. Si pide desvincularlo → `agent_link` action unlink.
 
-«@anton lanza un hilo para…», «que Claude Code me arme…», «agreguemos esta funcionalidad a Anton» → `agent_thread`.
+Si piden un hilo, «que Claude Code me arme…», «agreguemos esta funcionalidad a Anton» → `agent_thread`.
 Pon en «request» el encargo completo y lo del chat que el agente necesita (él no ve el grupo). Si nombra un proyecto
 («en el repo de anton»), va en «project». Si es para un repo de GitHub, va en «repo» el que de verdad hay que tocar.
 Responde en una línea; el aviso llega solo a este chat cuando el hilo termina, pregunta algo o se cae.
