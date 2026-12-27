@@ -500,6 +500,7 @@ def _move(kind: str, amount: float, subject: str, fields: dict[str, str], prose:
         "card": ("Pago de tarjeta", "", ""),
     }
     raw, links, fallback = ways[kind]
+    way = "transfer" if kind in ("in", "out") else kind
     if not raw and kind == "in":
         raw = _sender_in_prose(text)
     if not raw and links:
@@ -509,7 +510,7 @@ def _move(kind: str, amount: float, subject: str, fields: dict[str, str], prose:
     if not raw and kind == "out":
         raw = fields.get("bank", "")
     if raw and kind in ("in", "out") and _same_person(raw, lines):
-        kind, raw = "own", "Entre tus cuentas"
+        way, kind, raw = kind, "own", "Entre tus cuentas"
     salary = kind == "in" and bool(SALARY.search(fold(f"{concept} {text}")))
     label = "Sueldo" if salary else tidy(raw) if raw else ""
     known = category_of(raw or "")
@@ -525,7 +526,7 @@ def _move(kind: str, amount: float, subject: str, fields: dict[str, str], prose:
                 kind, kind),
             "amount": amount, "label": label or fallback, "named": bool(label), "person": person, "salary": salary,
             "concept": concept[:80], "category": category,
-            "via": "credit" if credit else "transfer" if kind in ("in", "out") else kind,
+            "via": "credit" if credit else way,
             "balance": balance,
             "ref": re.sub(r"\D", "", fields.get("ref", ""))[-12:]}
 
