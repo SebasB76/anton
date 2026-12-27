@@ -10,7 +10,8 @@ first: it maps every file.
 - Brutally simple: one Hermes plugin, Python standard library only, one SQLite file. Add a dependency or a service
   only with a reason a reviewer would accept.
 - No unit tests. The E2E (`tests/e2e/test_anton.py`) drives the real Hermes gateway through a stand-in bridge and a
-  scripted model. Extend it for every behavior change and run `uv run pytest` once, after all changes.
+  scripted model. Extend it for every behavior change and run only the tests your change touches, after all changes:
+  GitHub's checks run the whole suite.
 - A tool reads its chat and sender from the Hermes session (`tools.Turn`), never from its arguments: one group must
   never reach another's data.
 - Anything a person reads or taps (pages in `anton/web/`, WhatsApp messages): use the skills in `.agents/skills/`
@@ -22,7 +23,7 @@ first: it maps every file.
 
 ## Done means
 
-1. `uvx ruff check .` and `uv run pytest` pass.
+1. `uvx ruff check .` and the E2E tests your change touches pass.
 2. PR against `main`, checks green, merged.
 3. The captain presses Redeploy in Coolify (its API stays off on purpose). Then check `GET /admin/status` with the
    admin key: `paired`, the groups, the end of the logs.
@@ -32,7 +33,7 @@ first: it maps every file.
 
 ```bash
 uv sync
-uv run pytest
+uv run pytest -k "threads or games"   # the tests a change touches; without -k, all of them (what GitHub runs)
 uvx ruff check .
 docker build -t anton:local .
 # ANTON_ADMIN_KEY: the key whose sha256 is the app's ANTON_ADMIN_KEY_SHA256
