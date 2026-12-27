@@ -123,8 +123,9 @@ compute every number from the movements; the model writes none of it and receive
 | Ask for the missing parts of a shared purchase | somebody pays theirs | gives the message to forward, and asks again in 3 days; Anton never writes to anyone else |
 | Claim a double charge | it is charged | gives the message for the bank, recognizes the refund, and asks again in 15 days |
 
-- What an event brings goes out with that event. The others go one at a time, the most money first: the next one waits for an
-  answer to the last question, or for Sunday. «¿Qué me propones?» brings one at any time.
+- What an event brings goes out with that event. The others go at most one a day, from 9:00, the most money first: the next
+  one also waits for an answer to the last question, or for Sunday. «¿Qué me propones?» brings one at any time, and that is
+  the day's.
 - A no is kept: that idea does not come back, except a subscription whose price goes up. Tapping another option changes the
   answer.
 - Nothing is followed or proposed while the notices are not arriving. The bank does not say whether a subscription is used,

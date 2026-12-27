@@ -563,7 +563,10 @@ def _offer(data: dict, idea: ideas.Idea, left: str = "") -> tuple:
 
 def _best_offer(conn: sqlite3.Connection, chat: str, data: dict, now: datetime, repeat: bool = False) -> list[tuple]:
     idea = ideas.best(picture(conn, chat, data, now), data, repeat)
-    return [_offer(data, idea)] if idea else []
+    if not idea:
+        return []
+    data["proposed"] = f"{now.astimezone(settings.tz()):%Y-%m-%d}"
+    return [_offer(data, idea)]
 
 
 def _split_text(split: money.Split) -> str:
@@ -733,7 +736,8 @@ def _due(chat: str, data: dict, now: datetime) -> list[tuple]:
                 texts, again = ideas.check(picture(conn, chat, data, now), data, now)
                 said += [*((text,) for text in texts), *(_offer(data, idea) for idea in again)]
             asking, today = (data.get("asking") or {}).get("about") in ("balance", "idea"), f"{local:%Y-%m-%d}"
-            if weekend or not said and not asking and (data.get("look") or data.get("looked") != today):
+            new = data.get("look") or data.get("looked") != today
+            if data.get("proposed") != today and (weekend or not said and not asking and local.hour >= 9 and new):
                 data["look"], data["looked"] = False, today
                 said += _best_offer(conn, chat, data, now)
         if json.dumps(data) != before:
