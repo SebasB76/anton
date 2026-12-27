@@ -151,6 +151,11 @@ def _quoted(db, chat: str, message: str) -> str:
     return row["thread"] if row else ""
 
 
+def answers_a_thread(chat: str, message: str) -> bool:
+    with connect() as db:
+        return bool(_quoted(db, chat, message))
+
+
 def _recent(rows: list, now: datetime) -> list:
     return [r for r in rows if r["open"] or (parse(r["at"]) or now) >= now - LISTED_FOR][:LISTED]
 

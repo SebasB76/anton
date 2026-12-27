@@ -374,9 +374,10 @@ def context(**_):
         ids = [i for i in (get_session_env("HERMES_SESSION_USER_ID", ""),
                            get_session_env("HERMES_SESSION_USER_ID_ALT", "")) if i]
         chat, name = get_session_env("HERMES_SESSION_CHAT_ID", ""), get_session_env("HERMES_SESSION_USER_NAME", "")
-        if finance.on(chat):
-            return {"context": finance.context(chat, name, settings.now())}
         message = get_session_env("HERMES_SESSION_MESSAGE_ID", "")
+        if finance.on(chat):
+            parts = [finance.context(chat, name, settings.now()), agent.context(ids, chat, message, settings.now())]
+            return {"context": "\n\n".join(p for p in parts if p)}
         parts = [group.context(chat, ids, name, settings.now()), github.context(chat, ids),
                  agent.context(ids, chat, message, settings.now())]
         return {"context": "\n\n".join(p for p in parts if p)}
