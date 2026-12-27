@@ -288,7 +288,7 @@ class World:
             if self.proc is None or self.proc.poll() is not None:
                 self.status = "se cayó (mira el log)"
                 return
-            if self.wa.served >= served + 2:
+            if self.wa.served > served:
                 self.status = "listo"
                 return
             time.sleep(0.3)

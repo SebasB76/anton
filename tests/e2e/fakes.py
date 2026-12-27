@@ -2,7 +2,7 @@
 
 FakeWhatsApp stands in for Hermes' WhatsApp bridge (bridge.js plus anton/bridge/*.js, a Baileys client on
 localhost): Hermes starts BRIDGE_JS as its bridge, which proves the session's token and hands every call to
-FakeWhatsApp. It gives Hermes what people write on GET /messages and records every message it sends (POST /send, /send-poll, /send-url-button…). GET /anton/group/<id> lists a group's
+FakeWhatsApp. It gives Hermes what people write on GET /messages, held as anton/bridge/long_poll.js does, and records every message it sends (POST /send, /send-poll, /send-url-button…). GET /anton/group/<id> lists a group's
 participants with their admin flag, as anton/bridge/groups.js does.
 
 ScriptedLLM stands in for the model's OpenAI-compatible API: a script reads each request and answers with text or
@@ -30,6 +30,9 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
+
+
+LONG_POLL = Path(__file__).resolve().parents[2] / "anton" / "bridge" / "long_poll.js"
 
 
 class _Server:
@@ -66,6 +69,16 @@ class _Quiet(BaseHTTPRequestHandler):
 
 BRIDGE_JS = """const http = require('node:http');
 const { createHmac } = require('node:crypto');
+const whatsapp = '%s';
+const queue = [];
+const held = import('%s').then(({ waitForMessages }) => waitForMessages(queue));
+async function receive() {
+  try {
+    for (const message of await (await fetch(whatsapp + '/inbox')).json()) queue.push(message);
+  } catch {}
+  setTimeout(receive, 50);
+}
+held.then(receive);
 const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
 const token = process.env.HERMES_WHATSAPP_BRIDGE_TOKEN || '';
 http.createServer((req, res) => {
@@ -74,7 +87,14 @@ http.createServer((req, res) => {
     res.setHeader('Content-Type', 'application/json');
     return res.end(JSON.stringify({ authProof }));
   }
-  const call = http.request('%s' + req.url, { method: req.method, headers: req.headers }, (answer) => {
+  if (req.url === '/messages') {
+    fetch(whatsapp + '/polled').catch(() => {});
+    return held.then((hold) => hold(req, res, () => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(queue.splice(0)));
+    }));
+  }
+  const call = http.request(whatsapp + req.url, { method: req.method, headers: req.headers }, (answer) => {
     res.writeHead(answer.statusCode, answer.headers);
     answer.pipe(res);
   });
@@ -91,7 +111,7 @@ class FakeWhatsApp(_Server):
     def __init__(self, script: Path):
         super().__init__(_WhatsAppHandler)
         self.script = script
-        script.write_text(BRIDGE_JS % self.base)
+        script.write_text(BRIDGE_JS % (self.base, LONG_POLL.as_uri()))
         self.inbox: list[dict] = []
         self.sent: list[dict] = []
         self.members: dict[str, set[str]] = {}
@@ -185,11 +205,14 @@ class _WhatsAppHandler(_Quiet):
         if path == "/health":
             return self._json(200, {"status": "connected", "scriptHash": bridge.script_hash(),
                                     "sendReadReceipts": False, "queueLength": len(bridge.inbox)})
-        if path == "/messages":
+        if path == "/inbox":
             with bridge.lock:
                 batch, bridge.inbox = bridge.inbox, []
-                bridge.served += 1
             return self._json(200, batch)
+        if path == "/polled":
+            with bridge.lock:
+                bridge.served += 1
+            return self._json(200, {})
         if path.startswith("/anton/group/"):
             chat = unquote(path[len("/anton/group/"):])
             with bridge.lock:

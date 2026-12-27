@@ -11,6 +11,10 @@ const ONE_VOTE_PER_PERSON_AND_OPTION = 'const dedupeId = `poll:${pollId}:'
 let source = readFileSync(new URL('./bridge.js', import.meta.url), 'utf8');
 if (source.includes(ONE_VOTE_PER_OPTION)) source = source.replace(ONE_VOTE_PER_OPTION, () => ONE_VOTE_PER_PERSON_AND_OPTION);
 else console.warn('[anton] bridge.js counts votes another way: check that two people can pick the same option');
+const POLL = "app.get('/messages', (req, res) => {";
+const HELD_POLL = "app.get('/messages', waitForMessages(messageQueue), (req, res) => {";
+if (source.includes(POLL)) source = source.replace(POLL, () => HELD_POLL);
+else console.warn('[anton] bridge.js answers /messages another way: messages wait for the next poll');
 const firstImport = source.indexOf('\nimport ');
 
 if (source.includes(ANCHOR) && firstImport !== -1) {
@@ -22,6 +26,7 @@ if (source.includes(ANCHOR) && firstImport !== -1) {
     + "'connected', enqueueSend, messageStore });\n";
   const patched = `${source.slice(0, firstImport)}\nimport { registerUrlButton } from './url_button.js';`
     + `\nimport { registerGroups } from './groups.js';`
+    + `\nimport { waitForMessages } from './long_poll.js';`
     + `\nimport { registerProfile } from './profile.js';`
     + `\nimport { registerModeration } from './moderation.js';`
     + source.slice(firstImport).replace(ANCHOR, `\n${register}${ANCHOR}`);
