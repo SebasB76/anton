@@ -2077,14 +2077,14 @@ def test_finance_notices(tmp_path):
 def test_finance_ideas(tmp_path):
     with world(tmp_path) as w:
         wa, say = w.wa, w.say
-        now = datetime.now(TZ)
+        now = (datetime.now(TZ) + timedelta(days=1)).replace(hour=10, minute=0)
         box = Mailbox(now)
-        for days in (75, 60, 45, 30, 15):
+        for days in (68, 53, 38, 23, 8):
             box.income(now - timedelta(days=days, hours=3), "EMPRESA DE PRUEBA S.A.", 400, "ROL DE PAGOS")
         for days in (70, 40, 10):
             box.card(now - timedelta(days=days), "NETFLIX.COM", 9.19)
             box.card(now - timedelta(days=days, hours=1), "DISNEY PLUS", 7.99)
-        for days in range(2, 74, 3):
+        for days in range(1, 74, 3):
             box.card(now - timedelta(days=days, hours=2), "KFC URDESA", 9)
         bank = Bank(w, box, tmp_path)
         after, asks, tap = bank.after, bank.asks, bank.tap
@@ -2102,6 +2102,7 @@ def test_finance_ideas(tmp_path):
             return mark
 
         join(w)
+        after((now - datetime.now(TZ)) / timedelta(minutes=1))
         bank.connect()
         bank.told(0, "¿Cuánto tienes ahora en el banco?")
         assert not wa.polls_to(FINANCE), "una propuesta espera a que conteste el saldo"
@@ -2113,18 +2114,26 @@ def test_finance_ideas(tmp_path):
         assert re.fullmatch(r"Apartar \$\d+: hasta \$\d+ al día", apart), saving
         amount = int(re.search(r"\d+", apart)[0])
         assert f"apartamos *${amount}*" in tap(saving, apart, "Listo")["message"]
+        box.card(after(), "FYBECA CENTRO", 5)
+        bring("Pagaste *$5* en Fybeca")
+        time.sleep(5)
+        assert not wa.polls_to(FINANCE, mark), "una propuesta al día, también si ya contestó"
+        after(24 * 60)
+        bank.run_google()
         habit = asks(mark, "Pagaste 10 veces en KFC en 30 días: $90. Con 5 te quedan $45 al mes, $540 al año.")
         mark = len(wa.sent)
         assert "tope de *5 veces* en KFC" in tap(habit, "Hasta 5 veces en 30 días", "Listo")["message"]
-        paid = asks(mark, "Pagas 2 suscripciones: $17.18 al mes, $206 al año. Disney+ y Netflix sirven para lo mismo.")
+        time.sleep(5)
+        assert not wa.polls_to(FINANCE, mark), "la siguiente es de otro día"
+        paid = asks(speak("qué me propones"), "Pagas 2 suscripciones: $17.18 al mes, $206 al año. Disney+ y Netflix sirven para lo mismo.")
         assert "Cancela Netflix en su app antes del" in tap(paid, "Dejar Netflix: $110 al año", "Listo")["message"]
 
         box.card(after(), "KFC URDESA", 9)
         mark = bring()
         assert "Van *1 de 5* en KFC" in bank.told(mark, "Pagaste *$9* en KFC")["message"], "lo aceptado se sigue en cada aviso"
         payday = int(re.search(r"sueldo del (\d+)", saving["question"])[1])
-        days_left = next(days for days in range(1, 32) if (now + timedelta(days=days)).day == payday)
-        box.card(after(), "ZX9 VENTAS", 191 - amount - 2 * days_left)
+        days_left = next(days for days in range(1, 32) if (now + timedelta(days=1 + days)).day == payday)
+        box.card(after(), "ZX9 VENTAS", 186 - amount - 2 * days_left)
         off = bank.told(bring(), "A este paso no llegas con los")["message"]
         assert f"los ${amount} que apartaste" in off, off
         box.card(after(), "NETFLIX.COM", 9.19)
