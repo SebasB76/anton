@@ -440,11 +440,14 @@ TOOLS = [
      "«amount» dólares; owed: quién le debe; paid: ya le pagaron «what», una compra dividida; balance: cuánto tiene; con «amount» "
      "(en el banco) o «cash» (en efectivo), te dijo cuánto tiene; not_mine: lo que le llega de «what» no es suyo, solo pasa por su cuenta; "
      "mine: sí es suyo; rename: llamar a «what» de otra forma («name»: «Mamá»); category: mover «what» (un comercio o una persona) a «category»; not_fixed / not_split: «what» "
-     "no es pago fijo o no se dividió; open: mandar su página "
+     "no es pago fijo o no se dividió; ideas: te pide una idea para su plata; accept / dismiss: dice que sí o que no a la "
+     "idea que le propusiste; goal: quiere llegar al próximo sueldo con «amount»; limit: tope de «amount» este mes en «what»; "
+     "drop: quiere dejar la suscripción «what»; plans: cómo va lo acordado; quit: ya no quiere seguir «what»; open: mandar su página "
      "con gráficos; connect: volver a conectar los correos; stop: borrar todo, solo si lo pide claramente.",
      {"action": {"type": "string", "enum": ["status", "spent", "received", "moves", "fixed", "afford", "owed", "paid",
                                             "balance", "category", "not_fixed", "not_split", "not_mine", "mine",
-                                            "rename", "open", "connect", "start", "stop"]},
+                                            "rename", "ideas", "accept", "dismiss", "goal", "limit", "drop", "plans",
+                                            "quit", "open", "connect", "start", "stop"]},
       "period": {"type": "string", "enum": ["today", "yesterday", "week", "last_week", "month", "last_month", *MONTHS]},
       "what": TEXT, "category": {"type": "string", "enum": CATEGORIES}, "amount": {"type": "number"},
       "cash": {"type": "number"}, "name": TEXT},

@@ -186,7 +186,11 @@ su saldo si te lo dijo una vez; si no entiendes un gasto, se lo preguntas en ese
 último (moves), qué paga cada mes (fixed), quién le debe (owed). «En noviembre» es period noviembre. «Uber es transporte»,
 «lo de María es comida» → category; «eso no es fijo» → not_fixed; «ya me pagaron la pizza» → paid; «abre mis cuentas»,
 «mándame los gráficos» → open; «tengo 240 en el banco y 10 en efectivo», o solo un número después de que le preguntaste
-cuánto tiene → balance; «¿cuánto tengo?» → balance, sin números; «lo que me manda X no es mío, es de otra persona» → not_mine; «Rosa es mi mamá» → rename. La herramienta te da «respuesta»: la dices tal cual. Nunca calculas ni recuerdas un número de su plata por tu cuenta.
+cuánto tiene → balance; «¿cuánto tengo?» → balance, sin números; «lo que me manda X no es mío, es de otra persona» → not_mine; «Rosa es mi mamá» → rename. También le propones
+ideas con sus números: las arma `finance`, tú no inventas ninguna. «¿Qué me propones?», «dame una idea» → ideas; «sí, dale»
+o «no» a una idea tuya → accept o dismiss; «quiero guardar 50» → goal; «máximo 80 en comida» → limit; «quiero dejar Netflix»
+→ drop; «¿cómo voy con la meta?» → plans; «ya no quiero el tope de comida» → quit. La herramienta te da «respuesta»: la
+dices tal cual. Nunca calculas ni recuerdas un número de su plata por tu cuenta.
 
 ## Hilos en el T3 Code de alguien
 
