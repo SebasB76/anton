@@ -365,7 +365,7 @@ def github(args: dict, t: Turn) -> dict:
 
 
 def finance(args: dict, t: Turn) -> dict:
-    return answer(t.group(), args, t.ids, t.name, t.now)
+    return answer(t.group(), args, t.ids, t.name, t.now, t.message)
 
 
 TEXT = {"type": "string"}
@@ -464,8 +464,10 @@ TOOLS = [
      "ese PR. Lo largo viene en páginas: pide la siguiente con «page». Si no puedes entrar, guarda el pedido, te dice a "
      "qué cuenta invitar y lo retoma aquí cuando te inviten. Sin «link»: cuál es tu cuenta y qué repos lees aquí, por si nombran un proyecto sin dar el enlace.",
      {"link": TEXT, "path": TEXT, "page": {"type": "integer"}}, []),
-    (finance, "Las finanzas de una persona, en un grupo donde solo están ella y tú. Las lees de los avisos de su banco: no "
-     "anotas gastos. action start: empezar aquí («lleva mis finanzas»); status: cómo va, si llega a fin de mes; spent: "
+    (finance, "Las finanzas de una persona, en un grupo donde solo están ella y tú. Las lees de los avisos de su banco, y "
+     "anotas lo que te cuente que gastó. action note_spend: gastó «amount» en «what», con su «category» («gasté 4.6 en el sweet», «3 de taxi en "
+     "efectivo»); «paid» solo si dijo cómo pagó, «days_ago» si no fue hoy, y una llamada por cada gasto; undo_spend: borrar un gasto que te "
+     "contó («what» o «amount»; sin nada, el último); para corregirlo, undo_spend y otra vez note_spend; start: empezar aquí («lleva mis finanzas»); status: cómo va, si llega a fin de mes; spent: "
      "cuánto gastó en «period» y, si lo pide, en «what» (una categoría, un comercio o una persona a la que le pasa plata); "
      "received: cuánto le entró en «period» y, si lo pide, de quién («what»); moves: sus últimos movimientos, o los de «what»; "
      "fixed: sus pagos fijos y suscripciones; afford: si le alcanza para algo de "
@@ -476,13 +478,14 @@ TOOLS = [
      "idea que le propusiste; goal: quiere llegar al próximo sueldo con «amount»; limit: tope de «amount» este mes en «what»; "
      "drop: quiere dejar la suscripción «what»; plans: cómo va lo acordado; quit: ya no quiere seguir «what»; open: mandar su página "
      "con gráficos; connect: volver a conectar los correos; stop: borrar todo, solo si lo pide claramente.",
-     {"action": {"type": "string", "enum": ["status", "spent", "received", "moves", "fixed", "afford", "owed", "paid",
+     {"action": {"type": "string", "enum": ["note_spend", "undo_spend", "status", "spent", "received", "moves", "fixed", "afford", "owed", "paid",
                                             "balance", "category", "not_fixed", "not_split", "not_mine", "mine",
                                             "rename", "ideas", "accept", "dismiss", "goal", "limit", "drop", "plans",
                                             "quit", "open", "connect", "start", "stop"]},
       "period": {"type": "string", "enum": ["today", "yesterday", "week", "last_week", "month", "last_month", *MONTHS]},
       "what": TEXT, "category": {"type": "string", "enum": CATEGORIES}, "amount": {"type": "number"},
-      "cash": {"type": "number"}, "name": TEXT},
+      "cash": {"type": "number"}, "paid": {"type": "string", "enum": ["cash", "bank"]}, "days_ago": {"type": "integer"},
+      "name": TEXT},
      ["action"]),
 ]
 

@@ -284,6 +284,20 @@ class Script:
                 pending = "Le propusiste algo" in text or ask["action"] not in ("accept", "dismiss")
                 return _call("finance", **(ask if pending else {"action": "status"}))
             return {"content": "[SILENT]" if "Ya se lo escribí yo" in results[-1] else results[-1]}
+        if spent := re.search(r"gasté ([\d.]+) en (.+?)( en efectivo)?$", said):
+            if not called:
+                return _call("finance", action="note_spend", amount=float(spent[1]), what=spent[2],
+                             category={"almuerzo": "Comida fuera", "taxi": "Transporte", "el sweet": "Café y snacks"}.get(spent[2]),
+                             **({"paid": "cash"} if spent[3] else {}))
+            return {"content": _json(results[-1]).get("respuesta") or results[-1]}
+        if "ese no" in said:
+            if not called:
+                return _call("finance", action="undo_spend")
+            return {"content": _json(results[-1]).get("respuesta") or results[-1]}
+        if "arréglame esto" in said:
+            if not called:
+                return _call("agent_thread", action="new", request="Arreglar esto.")
+            return {"content": f"Bloqueado: {results[-1]}"}
         if any(words in said for words in ("en el banco hay", "cuánto tengo", "eso fue un almuerzo")):
             if not called:
                 asked = "en qué fue un gasto" in text
@@ -2185,3 +2199,103 @@ def test_finance_ideas(tmp_path):
         bank.told(mark, "En 30 días pagaste 1 vez en KFC; antes, 10. Lo lograste.")
         offered = [m["question"] for m in wa.polls_to(FINANCE)]
         assert len([q for q in offered if "suscripciones" in q]) == 1 and len(offered) == len({*offered}), offered
+
+
+def test_finance_told(tmp_path):
+    with world(tmp_path) as w:
+        wa, t3, say, fail = w.wa, w.t3, w.say, w.fail
+        real = datetime.now(TZ)
+        now = real.replace(day=26, hour=10, minute=0)
+        if now < real:
+            now = (now.replace(day=28) + timedelta(days=5)).replace(day=26)
+        box = Mailbox(now)
+        for days in range(1, 76, 3):
+            shop = ("KFC URDESA", "UBER *TRIP", "FYBECA CENTRO", "SUPERMAXI CENTRO", "DE PRATI CENTRO")[days % 5]
+            box.card(now - timedelta(days=days, hours=2), shop, 4 + days % 3)
+        box.cash(now - timedelta(days=5), 40)
+        bank = Bank(w, box, tmp_path)
+        after = bank.after
+
+        def leo(text: str) -> str:
+            return text_of(say(FINANCE, LEO, text, "Leo", group=True))
+
+        def page() -> dict:
+            return _post(w, "page", {}, cookie)[1]
+
+        def noted(amount: float) -> list[tuple]:
+            return [(m["name"], m["category"]) for m in page()["moves"] if m["amount"] == amount and m["spend"]]
+
+        join(w)
+        after((now - real) / timedelta(minutes=1))
+        bank.connect()
+        intro = bank.told(0, "en los avisos de tu banco")
+        cookie = _post(w, "open", {"ticket": intro["url"].split("=", 1)[1]})[2]
+        bank.told(0, "¿Cuánto tienes ahora en el banco?")
+        leo("en el banco hay 200")
+        spent, wallet = page()["month"]["spent"], page()["wallet"]
+
+        said = leo("gasté 4.6 en el sweet")
+        assert "Anotado: Sweet, *$4.60*." in said and "Lo cuento como efectivo" in said, fail(said)
+        told = page()
+        assert noted(4.6) == [("Sweet", "Café y snacks")] and told["balance"] == 200, told["moves"][:3]
+        assert told["wallet"] < wallet and spent < told["month"]["spent"] <= spent + 4.6, (spent, wallet, told["month"], told["wallet"])
+        mark = len(wa.sent)
+        box.card(after(), "SWEET AND COFFEE", 4.6)
+        bank.run_google()
+        assert bank.told(mark, "Sweet")["message"] == (
+            "Pagaste *$4.60* en Sweet & Coffee. Es lo que me contaste.\nTe quedan *$195.40* en el banco.")
+        assert noted(4.6) == [("Sweet & Coffee", "Café y snacks")], "el aviso y lo que contó son un solo gasto"
+
+        mark = len(wa.sent)
+        box.card(after(), "KFC URDESA", 6.5)
+        bank.run_google()
+        bank.told(mark, "Pagaste *$6.50* en KFC")
+        assert "Ese ya me llegó de tu banco: KFC, *$6.50*" in leo("gasté 6.5 en kfc")
+        assert len(noted(6.5)) == 1, "lo que el banco ya avisó no se suma otra vez"
+
+        leo("gasté 8.4 en almuerzo")
+        at, mark = after(), len(wa.sent)
+        box.add(at, "Aviso de consumo", "Se realizó un consumo con tu tarjeta de débito.", "Valor: USD 8.40",
+                f"Fecha: {at:%d/%m/%Y %H:%M}")
+        bank.run_google()
+        assert "Pagaste *$8.40* en Almuerzo" in bank.told(mark, "8.40")["message"]
+        assert noted(8.4) == [("Almuerzo", "Comida fuera")] and not [
+            m for m in wa.polls_to(FINANCE, mark) if "¿En qué fue?" in m["question"]], "no pregunta lo que ya le contaron"
+
+        said = leo("gasté 3.3 en taxi en efectivo")
+        assert "Anotado: Taxi, *$3.30*." in said and "tarjeta" not in said, fail(said)
+        mark = len(wa.sent)
+        box.card(after(), "UBER *TRIP", 3.3)
+        bank.run_google()
+        bank.told(mark, "Pagaste *$3.30* en Uber.")
+        assert sorted(noted(3.3)) == [("Taxi", "Transporte"), ("Uber", "Transporte")], "en efectivo es otro gasto"
+        assert "borré Taxi, *$3.30*" in leo("ese no") and noted(3.3) == [("Uber", "Transporte")]
+
+        def proposed() -> str:
+            mark = len(wa.sent)
+            wa.say(FINANCE, LEO, "qué me propones", name="Leo", group=True)
+            assert wa.wait_for(lambda b: bank.written(mark), 60), fail("no contestó qué propone")
+            return bank.written(mark)[0].get("question") or bank.written(mark)[0]["message"]
+
+        assert "Apartamos" not in proposed(), "sin sueldo, no propone apartar a días de fin de mes"
+        early = (now.replace(day=28) + timedelta(days=5)).replace(day=8)
+        mark = len(wa.sent)
+        box.card(after((early - now) / timedelta(minutes=1)), "FYBECA CENTRO", 5)
+        bank.run_google()
+        bank.told(mark, "Pagaste *$5* en Fybeca")
+        assert re.match(r"Llegas a fin de \w+ con unos \$\d+\. ¿Apartamos una parte\?", proposed())
+
+        blocked = leo("arréglame esto")
+        assert "cuando esa persona pide un hilo" in blocked and not t3.threads, fail(f"nada sale si no pide un hilo: {blocked}")
+        w.llm.script.t3 = t3.base
+        admin = f"http://127.0.0.1:{w.port}/admin/agent"
+        approve(w, {"message": _http("POST", admin, {"addresses": [t3.base]}, key=ADMIN_KEY)[1]["agents"][0]["url"]})
+        assert wa.wait_for(lambda b: _http("POST", f"{admin}/people", {"people": ["Leo"], "organization": "Los-Del-Paseo"},
+                                           key=ADMIN_KEY)[0] == 200, 20), fail("permiso para Leo")
+        said = leo("lanza un hilo para hacer la página en Los-Del-Paseo/web")
+        assert "Lancé el hilo" in said and len(t3.threads) == 1, fail(said)
+        mark = len(wa.sent)
+        t3.finish([*t3.threads][0], "PR abierto.")
+        done = bank.told(mark, "terminó el hilo")
+        wa.say(FINANCE, LEO, "mergéalo", name="Leo", group=True, reply_to=(done["messageId"], FakeWhatsApp.BOT, done["message"]))
+        bank.told(mark, "Se lo pasé a")

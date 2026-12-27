@@ -17,6 +17,7 @@ STILL_CLAIMED = timedelta(days=15)
 CHARGED_BY = timedelta(days=5)
 CLOSES = timedelta(hours=9)
 MOST_SUBSCRIPTIONS = 9
+WORTH_SETTING_APART = 7
 FIRST = 1e6
 NOT_AGAIN = "Listo, no te lo vuelvo a proponer."
 EXPIRED = "Esa idea ya venció. Si vuelve a hacer falta, te la propongo con los números al día."
@@ -219,7 +220,8 @@ def is_open(data: dict, idea: Idea | None) -> bool:
 def best(p: Picture, data: dict, repeat: bool = False) -> Idea | None:
     if p.balance is not None and p.balance < 0:
         return None
-    found = [cut(p, data), *(owed(p, split) for split in p.splits), goal(p, data), *habits(p), jump(p), subscriptions(p, data)]
+    saving = goal(p, data) if p.payday or p.days >= WORTH_SETTING_APART else None
+    found = [cut(p, data), *(owed(p, split) for split in p.splits), saving, *habits(p), jump(p), subscriptions(p, data)]
     return max((idea for idea in found if is_open(data, idea) and (repeat or idea.key not in data.get("ideas", {}))), key=lambda idea: idea.worth, default=None)
 
 

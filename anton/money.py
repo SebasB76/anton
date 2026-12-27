@@ -15,11 +15,15 @@ DAY = timedelta(days=1)
 SAME_NOTICE = timedelta(minutes=3)
 CASH, SAVED = "Efectivo", "Ahorro"
 SHAREABLE = ("Comida fuera", "Ocio", "Transporte", "Supermercado", "Café y snacks", "Suscripciones", "Casa")
-UNNAMED = ("Compra con tarjeta", "Débito", "Débito automático", "Pago", "Transferencia", "Depósito")
+NAMELESS_SPEND = "Gasto"
+UNNAMED = (NAMELESS_SPEND, "Compra con tarjeta", "Débito", "Débito automático", "Pago", "Transferencia", "Depósito")
 UNSORTED = ("Otros", "Transferencias")
 MANY_PAYEES = re.compile(r"^deuna$|banco|cooperativa", re.I)
 LAST_DAY = 31
 ONE_OFF = 8
+TOLD, TOLD_CASH, TOLD_BANK = "told", "told_cash", "told_bank"
+TOLD_LATE, TOLD_EARLY = timedelta(hours=6), timedelta(hours=1)
+ROUNDED = 0.5
 
 
 @dataclass
@@ -49,10 +53,18 @@ class Move:
         return self.id if self.label in UNNAMED or MANY_PAYEES.search(self.label) else self.label
 
     @property
+    def told(self) -> bool:
+        return self.via in (TOLD, TOLD_CASH, TOLD_BANK)
+
+    @property
+    def pocket(self) -> bool:
+        return self.via in (TOLD, TOLD_CASH)
+
+    @property
     def effect(self) -> float:
         if self.kind == "card":
             return -self.amount
-        if self.via == "credit":
+        if self.via == "credit" or self.pocket:
             return 0.0
         if self.kind in ("in", "refund") or (self.kind, self.via) == ("own", "in"):
             return self.amount
@@ -119,6 +131,7 @@ class Span:
     start: datetime
     end: datetime
     amount: float
+    untold: float
     open: bool = False
 
 
@@ -178,6 +191,7 @@ class Picture:
 
     def _clean(self, moves: list[Move]) -> list[Move]:
         kept: list[Move] = []
+        told: list[Move] = []
         moves = sorted((m for m in moves if m.at <= self.now + timedelta(minutes=1)), key=lambda m: m.at)
         self._one_label_each(moves)
         for m in moves:
@@ -189,6 +203,10 @@ class Picture:
                 m.category if m.category != "Otros" or m.person else self.learned.get(m.label, m.category))
             m.split = m.settles = None
             m.canceled = False
+            if m.told:
+                m.repeats = []
+                told.append(m)
+                continue
             twin = next((k for k in reversed(kept[-12:]) if self._same_notice(k, m)), None)
             if twin is None:
                 m.repeats = []
@@ -216,7 +234,36 @@ class Picture:
                 if sent:
                     sent.canceled = m.canceled = True
         self._follow_concepts(kept)
-        return kept
+        return self._with_told(kept, told)
+
+    def _with_told(self, kept: list[Move], told: list[Move]) -> list[Move]:
+        self.noticed_too: dict[str, Move] = {}
+        claimed: set[str] = set()
+        for m in told:
+            same = [k for k in around(kept, midnight(m.at) - TOLD_LATE, m.at + TOLD_EARLY)
+                    if k.id not in claimed and self._same_spend(m, k)]
+            if not same:
+                continue
+            notice = min(same, key=lambda k: (abs(k.amount - m.amount), abs(k.at - m.at)))
+            claimed.add(notice.id)
+            self.noticed_too[m.id] = notice
+            if notice.category in UNSORTED and not {notice.id, notice.label} & {*self.categories}:
+                notice.category = m.category
+            if notice.label in UNNAMED and notice.via != "transfer":
+                notice.label, notice.name, notice.given = m.label, m.name, m.given
+        return sorted([*kept, *(m for m in told if m.id not in self.noticed_too)], key=lambda m: m.at)
+
+    @staticmethod
+    def _same_spend(told: Move, notice: Move) -> bool:
+        if told.via == TOLD_CASH or notice.kind != "spend" or notice.canceled:
+            return False
+        if notice.at > told.at + TOLD_EARLY or (notice.at < told.at - TOLD_LATE and notice.at.date() != told.at.date()):
+            return False
+        words = {w for w in plain(told.label).split() if len(w) > 2} if told.label not in UNNAMED else set()
+        named = bool(words & {*plain(f"{notice.name} {notice.label}").split()})
+        if abs(told.amount - notice.amount) > (ROUNDED if named else 0.005):
+            return False
+        return named or told.via == TOLD_BANK or told.label in UNNAMED or notice.category in (*UNSORTED, told.category)
 
     def _one_label_each(self, moves: list[Move]) -> None:
         first: dict[str, str] = {}
@@ -402,12 +449,21 @@ class Picture:
             held = sorted([*held, (stated[0].astimezone(self.tz), stated[1], stated[1])], key=lambda each: each[0])
         if not held:
             return [], 0.0, 0.0
-        spans = [Span(a[0], b[0], max(0.0, a[1] - b[2])) for a, b in zip(held, held[1:])]
+        spans = []
+        for a, b in zip(held, held[1:]):
+            amount = max(0.0, a[1] - b[2])
+            spans.append(Span(a[0], b[0], amount, max(0.0, amount - self.pocket_spent(a[0], b[0], self.moves))))
         recent, (at, amount, _) = spans[-6:], held[-1]
+        left = max(0.0, amount - self.pocket_spent(at, self.now + DAY, self.moves))
         days = sum((s.end - s.start) / DAY for s in recent)
         per_day = sum(s.amount for s in recent) / days if days >= 3 else amount / 14
-        spans.append(Span(at, at + DAY * (amount / per_day if per_day else 14), amount, True))
-        return spans, round(per_day, 2), round(max(0.0, amount - per_day * ((self.now - at) / DAY)), 2)
+        untold = sum(s.untold for s in recent) / days if days >= 3 else left / 14
+        spans.append(Span(at, at + DAY * (left / untold if untold else 14), amount, left if untold else 0.0, True))
+        return spans, round(per_day, 2), round(max(0.0, left - untold * ((self.now - at) / DAY)), 2)
+
+    @staticmethod
+    def pocket_spent(start: datetime, end: datetime, moves: list[Move]) -> float:
+        return sum(m.amount for m in moves if m.pocket and not m.canceled and start <= m.at < end)
 
     def cash_spent(self, start: datetime, end: datetime) -> float:
         end = min(end, self.now)
@@ -415,7 +471,7 @@ class Picture:
         for s in self.spans:
             shared = min(end, s.end) - max(start, s.start)
             if shared > timedelta(0):
-                total += s.amount * (shared / max(s.end - s.start, timedelta(minutes=1)))
+                total += s.untold * (shared / max(s.end - s.start, timedelta(minutes=1)))
         return total
 
     def spends(self, start: datetime, end: datetime) -> list[Move]:

@@ -106,6 +106,11 @@ When it writes:
 - Once, right after connecting, to ask how much there is in the bank.
 - Sundays at 19:00 (the week) and the 1st at 9:00 (the month that closed).
 
+What the bank does not write about, you tell it: «gasté 4.60 en el Sweet» is noted with its category and counts at once. When
+the notice of that same purchase is there or comes later, the two are one: same day, same amount (or the same shop within
+50 cents), and a notice that names nobody takes the name you gave. Without «con tarjeta» or a notice it is cash, and comes
+out of the estimate of the last withdrawal instead of adding to it. «Ese no» takes back the last one.
+
 It answers questions about any of the last months: spent, received, latest movements, fixed payments, who owes, how much is
 left.
 
@@ -128,6 +133,7 @@ compute every number from the movements; the model writes none of it and receive
   the day's.
 - A no is kept: that idea does not come back, except a subscription whose price goes up. Tapping another option changes the
   answer.
+- Without a payday, nothing is proposed to set apart in the last week of the month: the plan would end in days.
 - Nothing is followed or proposed while the notices are not arriving. The bank does not say whether a subscription is used,
   so Anton asks.
 - In the chat too: «quiero guardar 50», «máximo 80 en comida», «quiero dejar Netflix», «¿cómo va lo acordado?».
@@ -143,7 +149,7 @@ What leaves the mailbox and what stays:
   category; the text is discarded. To sort shops it does not know, Anton sends the model their names alone, without
   amounts or dates, and never a name that sounds like a person's. A notice it cannot read leaves only its shape, with every name and digit masked.
 - The model sees what the `finance` tool answers (totals, shop and first names), and in that group it can use no other
-  tool but reminders. The group does not appear in anyone's private chat or in other groups.
+  tool but reminders and, when the person's own message asks for a thread or answers one, `agent_thread` to their own T3 Code. The group does not appear in anyone's private chat or in other groups.
 - If someone else joins the group, Anton stops talking about money there.
 - The page (`/g/finance.html`) carries no data in its link: a link works once, for 24 hours, and that phone keeps access
   for 30 days.
