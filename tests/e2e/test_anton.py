@@ -2070,7 +2070,9 @@ def test_finance_ideas(tmp_path):
         box.card(after(), "KFC URDESA", 9)
         mark = bring()
         assert "Van *1 de 5* en KFC" in bank.told(mark, "Pagaste *$9* en KFC")["message"], "lo aceptado se sigue en cada aviso"
-        box.card(after(), "ZX9 VENTAS", 171 - amount)
+        payday = int(re.search(r"sueldo del (\d+)", saving["question"])[1])
+        days_left = next(days for days in range(1, 32) if (now + timedelta(days=days)).day == payday)
+        box.card(after(), "ZX9 VENTAS", 191 - amount - 2 * days_left)
         off = bank.told(bring(), "A este paso no llegas con los")["message"]
         assert f"los ${amount} que apartaste" in off, off
         box.card(after(), "NETFLIX.COM", 9.19)
