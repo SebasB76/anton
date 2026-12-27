@@ -33,6 +33,9 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   - «pon qué prefieres»: two options, and after choosing, what each person in the group chose and who agrees with you most.
   - «pon qué prefieres lámpara»: the same with crude questions. It is not in the menu and Anton never offers it. Nobody's
     choice is shown or stored with a name; percentages appear from three votes on.
+- **Printable documents**: a chronicle, a report or a certificate as an A4 HTML file, always in the same design
+  (`anton/soul/assets/document.html`: its tokens and every piece with an example). Anton writes only the sheets;
+  `group_document` adds the design and sends the file.
 - **Hears everything, speaks little.** It answers whoever mentions it. Every hour it answers a question nobody
   answered, or stays silent.
 - **Listens to voice notes.** A voice note, a forwarded audio or an audio someone replies to reaches Anton as text:
@@ -262,7 +265,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | How money and dates are written | `anton/wording.py` |
 | The captain's agent limits: what his laptops send, and the notice before each weekly reset | `anton/quota.py` |
 | Bridge patch: messages handed to Hermes as they arrive, url buttons, group events, shared history, group metadata, admin actions, pairing | `anton/bridge/` |
-| Personality and skill (Spanish, what users read) | `anton/soul/` |
+| Personality and skill (Spanish, what users read), the design of printable documents | `anton/soul/` |
 | Words Anton uses for each thing, and the design skills agents follow here | `ux-writing.json`, `.agents/skills/` |
 | Hermes home setup, on every boot | `anton/setup.py`, `deploy/` |
 | Past failures replayed on a real model | `evals/` |

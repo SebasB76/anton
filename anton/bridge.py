@@ -8,6 +8,7 @@ import logging
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from . import settings
 
@@ -65,6 +66,11 @@ def page(chat: str, text: str, button: str, url: str) -> None:
         except BridgeError as exc:
             log.warning("botón de página no enviado (%s): va como enlace", exc)
     send(chat, f"{text}\n\n{url}")
+
+
+def document(chat: str, file: Path, name: str, caption: str) -> None:
+    _call("POST", "send-media", {"chatId": chat, "filePath": str(file), "mediaType": "document", "fileName": name,
+                                 "caption": caption}, timeout=60)
 
 
 def group(chat: str) -> dict:
