@@ -11,7 +11,9 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import sys
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
@@ -25,7 +27,7 @@ from . import settings
 TOOLSETS = ["anton", "web", "skills", "delegation", "cronjob", "vision"]
 BLOCKED = ["terminal", "file", "code_execution", "memory", "session_search", "browser", "clarify"]
 MENTION = r"(?<![\w@])@?anton\b"
-BRIDGE_FILES = ("anton-bridge.js", "url_button.js", "groups.js", "profile.js")
+BRIDGE_FILES = ("anton-bridge.js", "long_poll.js", "url_button.js", "groups.js", "profile.js", "moderation.js")
 # What adopting a home leaves in place: Anton's own folder, WhatsApp's linked session, the bridge Hermes runs, and
 # Hermes' runtime (its installed environment and identity, the shell's dotfiles).
 KEEP = {"anton", "platforms", "scripts", "installs", "install_id", ".install_id.lock", ".local", ".bashrc", ".profile",
@@ -70,7 +72,11 @@ def write_config(path: Path, managed: dict) -> None:
     current = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
     merged = _merge(current if isinstance(current, dict) else {}, managed)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(merged, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    fresh = path.with_name(f"{path.name}.new")
+    fresh.write_text(yaml.safe_dump(merged, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    if path.exists():
+        shutil.copymode(path, fresh)
+    os.replace(fresh, path)
 
 
 def write_env(path: Path, values: dict, drop: tuple = ()) -> None:
@@ -97,11 +103,20 @@ def bridge(home: Path) -> str | None:
     return str(folder / "anton-bridge.js")
 
 
+def refresh_open_conversations(home: Path) -> None:
+    state = home / "state.db"
+    if not state.exists():
+        return
+    with closing(sqlite3.connect(state, timeout=30)) as db, db:
+        db.execute("UPDATE sessions SET system_prompt = NULL, system_prompt_hash = NULL, tool_names = NULL")
+
+
 def main() -> int:
     home = settings.home()
     legacy = adopt(home)
     if legacy:
         print(f"[anton] lo que había en {home} quedó apartado en {legacy}")
+    shutil.rmtree(home / "hook_outputs", ignore_errors=True)
     plugin = home / "plugins" / "anton"
     shutil.rmtree(plugin, ignore_errors=True)
     shutil.copytree(settings.PACKAGE, plugin, ignore=shutil.ignore_patterns("__pycache__"))
@@ -114,6 +129,7 @@ def main() -> int:
     # WHATSAPP_ENABLED=false in .env loses to Hermes' plugin pass, which enables it again from the keys below.
     whatsapp = {"enabled": settings.whatsapp_linked(), "reply_prefix": "",
                 "unauthorized_dm_behavior": "ignore", "mention_patterns": [MENTION],
+                "text_batch_delay_seconds": 0,
                 "bridge_port": int(os.environ.get("ANTON_BRIDGE_PORT") or 3000)}
     script = bridge(home)
     if script:
@@ -135,7 +151,8 @@ def main() -> int:
         "auxiliary": {"background_review": {"enabled": False}},
         "approvals": {"destructive_slash_confirm": False},
         "curator": {"enabled": False},
-        "stt": {"language": "es", "echo_transcripts": False},
+        "hooks": {"output_spill": {"max_chars": 40_000}},
+        "stt": {"enabled": False, "echo_transcripts": False},
         "onboarding": {"profile_build": "off"},
         "whatsapp": whatsapp,
         "plugins": {"enabled": ["anton"], "entries": {"anton": {"allow_gateway_injection": True}}},
@@ -145,6 +162,7 @@ def main() -> int:
            # Without a home channel Hermes tells whoever writes first to run /sethome: nobody in a group should read that.
            "WHATSAPP_HOME_CHANNEL": settings.captain() or "none"}
     write_env(home / ".env", env, drop=("WHATSAPP_ENABLED",))
+    refresh_open_conversations(home)
     print(f"[anton] listo en {home} (WhatsApp {'vinculado' if whatsapp['enabled'] else 'sin vincular'})")
     return 0
 

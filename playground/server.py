@@ -197,7 +197,7 @@ class World:
         self.sent_seen = 0
         self.typing: dict[str, float] = {}
         self.added_at: dict[str, float] = {}
-        self.port = 0
+        self.port = self.bridge_port = 0
         self.root = DATA / "world"
         self.home = self.root / "home" / ".hermes"
         self.replay: dict = {"name": "", "step": 0, "total": 0, "running": False}
@@ -228,7 +228,7 @@ class World:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HERMES_", "ANTON_", "XDG_", "PYTEST_"))}
         env.update({"HOME": str(self.root / "home"), "HERMES_HOME": str(self.home), "PYTHONPATH": str(REPO),
                     "ANTON_CAPTAIN": CAPTAIN.split("@")[0], "ANTON_PUBLIC_URL": PUBLIC, "ANTON_PORT": str(self.port),
-                    "ANTON_BRIDGE": self.wa.base, "ANTON_BRIDGE_PORT": self.wa.base.rsplit(":", 1)[1],
+                    "ANTON_BRIDGE": self.wa.base, "ANTON_BRIDGE_PORT": str(self.bridge_port),
                     "ANTON_BRIDGE_SCRIPT": str(self.root / "whatsapp-bridge" / "bridge.js"),
                     "ANTON_ADMIN_KEY_SHA256": hashlib.sha256(secrets.token_hex(16).encode()).hexdigest(),
                     "ANTON_PROVIDER": "playground", "ANTON_MODEL": MODELS[0],
@@ -245,7 +245,6 @@ class World:
             shutil.rmtree(self.root, ignore_errors=True)
             stand_in = self.root / "whatsapp-bridge"
             (stand_in / "node_modules").mkdir(parents=True)
-            (stand_in / "bridge.js").write_text("// playground: FakeWhatsApp is the bridge\n")
             (stand_in / "package.json").write_text("{}\n")
             (stand_in / "node_modules" / ".hermes-pkg-hash").write_text(hashlib.sha256(b"{}\n").hexdigest()[:16])
             session = self.home / "platforms" / "whatsapp" / "session"
@@ -254,7 +253,7 @@ class World:
                 "id": f"{FakeWhatsApp.BOT.split('@')[0]}:7@s.whatsapp.net",
                 "lid": FakeWhatsApp.BOT_LID.replace("@", ":7@")}}))
             self.wa = FakeWhatsApp(stand_in / "bridge.js").__enter__()
-            self.port = free_port()
+            self.port, self.bridge_port = free_port(), free_port()
             self.log, self.polls, self.sent_seen = [], {}, 0
             self.people = [dict(p) for p in PEOPLE]
             self.groups = {}
@@ -270,7 +269,6 @@ class World:
             config["providers"] = {"playground": {"api": f"{self.rec.base}/v1", "api_key": "playground",
                                                   "discover_models": False, "models": MODELS}}
             config["model"]["context_length"] = 64_000
-            config["stt"] = {"enabled": False}
             config_file.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
             self.start()
 
@@ -290,7 +288,7 @@ class World:
             if self.proc is None or self.proc.poll() is not None:
                 self.status = "se cayó (mira el log)"
                 return
-            if self.wa.served >= served + 2:
+            if self.wa.served > served:
                 self.status = "listo"
                 return
             time.sleep(0.3)

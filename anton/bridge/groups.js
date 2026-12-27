@@ -2,7 +2,8 @@
 //
 // GET /anton/group/:id   the group's subject and participants, each with its phone, LID and admin flag.
 // A synthetic event on the bridge's queue when someone adds Anton to a group (mediaType anton_added) or removes it
-//   (anton_removed), so the plugin greets the group with no one having to call Anton.
+//   (anton_removed), so the plugin greets the group with no one having to call Anton. Another (anton_admins) when an
+//   admin is made or removed, so the plugin reads the group's admins again.
 // The recent messages a group admin shares with a new member (WhatsApp's «share chat history» when adding someone):
 //   they arrive as a messageHistoryBundle, an encrypted file like any media. Decoded here into a JSON list
 //   [{ts, sender, name, text}] and handed over as a anton_history event whose body ends with that file's path.
@@ -91,12 +92,12 @@ export function registerGroups(app, { getSock, messageQueue, maxQueue, sessionDi
   };
   const ownIds = (sock) => new Set([bareId(sock.user?.id), bareId(sock.user?.lid)].filter(Boolean));
 
-  const notices = [];
+  let notice = { chatId: '', at: 0 };
   const groupOf = (msg, bundle) => {
     const direct = [msg.key.remoteJid, bundle.contextInfo?.remoteJid].find((jid) => String(jid || '').endsWith('@g.us'));
     if (direct) return direct;
     const since = Date.now() - 15 * 60 * 1000;
-    return notices.filter((n) => n.at > since).pop()?.chatId || '';
+    return notice.at > since ? notice.chatId : '';
   };
 
   async function onBundle(sock, msg, bundle) {
@@ -124,6 +125,10 @@ export function registerGroups(app, { getSock, messageQueue, maxQueue, sessionDi
 
   function attach(sock) {
     sock.ev.on('group-participants.update', ({ id, author, authorPn, participants, action }) => {
+      if (action === 'promote' || action === 'demote') {
+        enqueue({ chatId: id, senderId: authorPn || author || '', mediaType: 'anton_admins', body: '[anton admins]' });
+        return;
+      }
       const mine = ownIds(sock);
       const ids = (participants || []).flatMap((p) => (typeof p === 'string' ? [p] : [p.id, p.phoneNumber, p.lid]));
       if (!ids.some((p) => mine.has(bareId(p)))) return;
@@ -142,7 +147,7 @@ export function registerGroups(app, { getSock, messageQueue, maxQueue, sessionDi
         const m = normalizeMessageContent(msg.message) || {};
         if (m.messageHistoryNotice) {
           const chatId = msg.key.remoteJid;
-          if (String(chatId).endsWith('@g.us')) notices.push({ chatId, at: Date.now() });
+          if (String(chatId).endsWith('@g.us')) notice = { chatId, at: Date.now() };
           console.log(`[anton] group history notice in ${chatId}: `
             + JSON.stringify(m.messageHistoryNotice.messageHistoryMetadata || {}));
         }

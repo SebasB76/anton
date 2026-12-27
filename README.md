@@ -14,20 +14,45 @@ reads the group's history instead of interviewing anyone, and it's configured fr
 - **Asks first.** By default Anton proposes and waits for a yes. «@anton modo yolo» lets it act and report after.
 - **Admins decide.** Anyone can propose a change. It becomes a poll where only an admin's vote counts: WhatsApp's
   group admins plus whoever added Anton.
+- **Does an admin's work, after a yes.** Once a group makes Anton an admin, «@anton borra este mensaje» (as a reply to
+  it) deletes it for everyone. It also removes, adds, promotes and demotes people, and changes the group's name or
+  description. Each one waits for a confirmation. See [Group admin actions](#group-admin-actions).
 - **Goals, not just tasks.** Anton plans the steps toward a goal and reports on them, using scheduled jobs.
 - **Sensitive things go privately.** A grade or a debt goes to that person's chat, and the group only reads that it
   was sent.
-- **Pages** inside WhatsApp in the group's color: calendars, quizzes, checklists, tables.
+- **Pages** inside WhatsApp in the group's color: calendars that put today first and fold what already happened,
+  quizzes with one question at a time and a retry of the missed ones, checklists, tables, who is who. Links work and a
+  reload keeps the page.
+- **Games.** «@anton pon los minijuegos» sends a button that opens a menu inside WhatsApp; each game also has its own words.
+  Those requests skip the model (`games.py`), so nothing said before in the chat can change the answer. Each player types
+  a name once, for every game. «Juegos», the bar on top of every game, goes back to the menu, also from a game opened by
+  its own button.
+  - «pon el dino»: a dinosaur runner with one ranking per group.
+  - «pon qué fue primero»: two signs, touch the older thing before the sun sets; one mistake ends the run, and pairs
+    get closer in time. One ranking per group; «¿quién va ganando?» works in the chat for both.
+  - «pon qué prefieres»: two options, and after choosing, what each person in the group chose and who agrees with you most.
+  - «pon qué prefieres lámpara»: the same with crude questions. It is not in the menu and Anton never offers it. Nobody's
+    choice is shown or stored with a name; percentages appear from three votes on.
 - **Printable documents**: a chronicle, a report or a certificate as an A4 HTML file, always in the same design
   (`anton/soul/assets/document.html`: its tokens and every piece with an example). Anton writes only the sheets;
   `group_document` adds the design and sends the file.
 - **Hears everything, speaks little.** It answers whoever mentions it. Every hour it answers a question nobody
   answered, or stays silent.
+- **Listens to voice notes.** A voice note, a forwarded audio or an audio someone replies to reaches Anton as text:
+  «[audio transcrito, 0:12] …». See [Voice notes](#voice-notes).
 - **Across groups.** «@anton avísale al grupo del paseo…» passes a notice on. A private chat with Anton gathers
   everything from your groups.
+- **Reads GitHub.** «@anton revisa https://github.com/…/pull/12» makes Anton read the PR's description, comments, diff and
+  whole files with its own account. It also reads repos, files, issues and commits, and never writes. For a private repo
+  it says which account to invite, accepts the invitation and answers without being asked again. See [GitHub](#github).
 - **Watches X accounts.** «@anton avísame cuando @thsottiaux anuncie un reset de Codex» makes Anton read that
   account's posts every minute (FxTwitter's public API, or vxTwitter's when FxTwitter is down: free, no X login) and
   post in that chat only the ones about what was asked, with the time moved to local time.
+- **Keeps your accounts without you writing anything.** In a group with only you and Anton, named «Finanzas» (or after
+  «lleva mis finanzas»), it reads your bank's notices and works out the rest: whether you reach payday, cash spent
+  between two ATM withdrawals, monthly payments, who paid their part of a purchase. It tells you
+  every movement minutes after the bank does, with what you have left, and asks what an expense was for when it cannot
+  tell. See [Finances](#finances).
 - **Learns.** What it can't do yet, it builds in the background while it keeps answering. Skills are shared across
   groups; facts about people stay in their group.
 - **Tells the captain what is left of his coding agents' week.** His laptops send the main weekly limit of Claude,
@@ -39,11 +64,156 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   button to approve it. A thread asked for before that, while the access is revoked or while the computer is off is
   kept and launches by itself once it can; a revoked access gets a new approve button without asking for the address
   again. Someone with several computers links each one: threads go to the first and, when it does not answer, to the
-  next. The captain can also let named people launch threads in his computers. Then «@anton lanza un hilo para…» from any group or in private starts a T3 thread (Claude Code or Codex)
-  on that person's computer, with the request and what the group said that matters. When the thread finishes, its
-  summary and links (a page, a PR, a repo) come back to the chat that asked, addressed to that person; a question it
-  asks comes back too, and «@anton dile al hilo que…» answers it. A change to Anton itself is one more thread, in the
+  next. The captain can also let named people use his computers, only for repos of one GitHub organization: any other
+  thread they ask for is refused, and so is going on in one that is not for it. Then «@anton lanza un hilo para…» from
+  any group or in private starts a T3 thread (Claude Code or Codex) on that person's computer, with the request and what the group said that matters. A thread belongs to the chat it
+  came from: Anton sees that chat's recent threads and what each one delivered, so «mergéalo» goes on in the same thread
+  whoever asked for it, from anyone allowed to use that computer, and a reply to a notice goes to that notice's thread.
+  «Cuando termine, …» is kept and sent when the thread finishes. The notices tag who asked and stay short (a long result
+  is summarized; «dame el detalle» brings it whole): it finished, it asks something, it crashed and why, or its computer
+  has not answered for 5 minutes. A thread that goes on inside T3 Code is told once, 10 quiet minutes after its last
+  answer. A change to Anton itself is one more thread, in the
   captain's T3 Code. «desvincula mi agente» revokes the access.
+
+## Finances
+
+1. Create a WhatsApp group with only you and Anton, named «Finanzas» or «Finance». Anton sends «Conectar correos».
+2. Open it on a computer (WhatsApp Web shows the same button). The page gives you a Google Apps Script
+   (`anton/web/gmail.js`) to paste and run in the Gmail account your bank writes to.
+3. The script reads the last 120 days of notices, then runs every 5 minutes. Anton writes once with what it found.
+
+The page opens on this month against the last one to the same date, then what Anton noticed (who gets most of the
+transfers, a category that jumped, a habit, the expensive weekday), where the money goes, and whether it lasts. Every
+number opens the movements behind it.
+
+What each expense was for, in this order: what the person said, the shop's name against the reader's own list, the concept
+of the transfer (and of the other transfers to that person), and the model for shop names nobody knows. What is left goes
+to the person: the notice of that expense is itself a WhatsApp poll, «Le pasaste $21 a … ¿En qué fue?». One answer sorts
+that shop or person for good, so it is not asked again; when the notice names nobody, it sorts only that payment. What was
+there before connecting goes one by one with the Sunday message, and all of it on the page's «¿En qué fue?».
+
+Money that only passes through does not count: when someone's deposits go out whole to the same person within three days,
+twice or more, neither the deposit nor the transfers are the person's income or spending. «No es mía» and «Sí es mía»
+correct it. A person the bank writes with the surnames first and with the names first is one person, and can be renamed.
+
+When it writes:
+
+- Every movement, when the script brings it: «Pagaste *$6.40* en Uber. Te quedan *$193.60* en el banco.» The ones of one
+  run go in one message with the balance after all of them. A charge that repeats, a subscription that goes up, a payday
+  and money that will not last are told there too.
+- Not the first 120 days, nor a notice Anton reads again, nor a second notice of the same movement, nor one that arrives
+  more than 36 hours late: those only count.
+- Once, right after connecting, to ask how much there is in the bank.
+- Sundays at 19:00 (the week) and the 1st at 9:00 (the month that closed).
+
+It answers questions about any of the last months: spent, received, latest movements, fixed payments, who owes, how much is
+left.
+
+What leaves the mailbox and what stays:
+
+- The script runs in your Google account, under your permission. It sends Anton only messages whose address belongs to a
+  bank in its list, or one you typed before copying it. Anton cannot widen that list. Messages with a one-time code never
+  leave Gmail.
+- Google shows the permission as full access to Gmail: Apps Script's `GmailApp` has no narrower one. The script only
+  reads.
+- `anton/bank.py` reads each notice with fixed rules, no model. The database keeps amount, shop or person, date and
+  category; the text is discarded. To sort shops it does not know, Anton sends the model their names alone, without
+  amounts or dates, and never a name that sounds like a person's. A notice it cannot read leaves only its shape, with every name and digit masked.
+- The model sees what the `finance` tool answers (totals, shop and first names), and in that group it can use no other
+  tool but reminders. The group does not appear in anyone's private chat or in other groups.
+- If someone else joins the group, Anton stops talking about money there.
+- The page (`/g/finance.html`) carries no data in its link: a link works once, for 24 hours, and that phone keeps access
+  for 30 days.
+- «Borra mis finanzas», the page's «Borrar mis movimientos» or removing Anton from the group deletes everything and turns the script
+  off.
+
+Most notices carry no balance, so Anton asks for it once and from there adds and subtracts every movement, also money that
+only passes through and transfers with an account of yours it does not read. A payment the bank does not write about makes
+it drift: say how much there is, in the group or on the page, and it counts from there. If the count goes below zero Anton
+asks again instead of showing it. Until you tell it (cash too), notices go without a balance and the forecast counts from
+your last payday; without a payday there is no forecast until then, and the page compares months instead.
+
+The reader knows the formats of Pichincha, Deuna, Produbanco, Diners and the usual ways to word a purchase, a withdrawal
+or a transfer. For a new bank, copy the masked shape the page shows under «Avisos que no entendí», teach `anton/bank.py`
+and raise its `READER`: Anton then asks each script again for every notice an older version read, 100 per run, and
+replaces what it had stored. `older_reader` in `/admin/status` counts the ones left.
+
+## Group admin actions
+
+To turn it on in a group, a WhatsApp admin makes Anton one: group info → Anton → «Designar como admin. del grupo». There is
+no variable to set, and Anton knows at once: WhatsApp's notice of a new admin makes it read the admins again. Without that,
+Anton answers how to do it. It can delete its own messages in any group.
+
+If it says it cannot, look at the group in `GET /admin/status`: `anton_is_admin` is what Anton read from WhatsApp, and
+`model_tools` the tools the model got in that chat's last conversation (`group_admin` has to be there).
+
+1. Someone asks. The model can only fill in the request (`group_admin`): it never runs it.
+2. Anton posts a WhatsApp poll with exactly what will happen: whose message, when, its text, and the group. Example:
+   «Marta, ¿confirmas? Voy a borrar para todos el mensaje de Leo (…0003) del 23/12 a las 12:08: «compren mi rifa» en
+   «Curso de prueba». Caduca en 10 min.»
+3. `anton/moderation.py` counts the vote. When an admin asked, only their own «Sí» counts. When anyone else asked, it takes
+   an admin's. The person who asked or any admin can cancel. Replying «sí» or «no» to the poll counts like a vote.
+4. Anton reads the group's admins from WhatsApp again, does it once, and says what it did, who asked and who confirmed.
+   After 10 minutes with no yes, nothing happens. Yolo mode does not skip any of this.
+
+- WhatsApp only deletes for everyone during two days, and Anton can only delete messages sent since it joined.
+- Deleting a message also deletes the poll that quotes it and its text in the group's journal.
+- Every request, vote, refusal and result stays in the tables `admin_actions` and `admin_log`, with the text the poll
+  showed. `GET /admin/actions` returns the last 100 with the admin key.
+- A new action is one entry in `moderation._plan` and one in `anton/bridge/moderation.js`.
+
+## Voice notes
+
+Audio becomes text before the model sees the message, at no cost and with nothing to turn on:
+
+1. With `GROQ_API_KEY` set, Groq's `whisper-large-v3-turbo` transcribes it on the free tier.
+2. Without the key, or when Groq fails or is over its limit, `faster-whisper` transcribes it on the server's own CPU. The
+   Docker image ships it with the `small` model.
+
+| Variable | What |
+|---|---|
+| `GROQ_API_KEY` | optional: a free key from console.groq.com |
+| `WHISPER_PROVIDER` | `auto` (default: Groq, then local), `groq` or `local` (audio never leaves the server) |
+| `WHISPER_MODEL` | the local model, default `small`; `base` needs half the memory and writes worse. Any other than `small` downloads on first use |
+
+- The language is detected. A short audio the local model is unsure about counts as Spanish.
+- The model reads `[audio transcrito, 0:12, en inglés] …`, `[audio citado transcrito, 0:12] …` for the audio a message
+  replies to, or `[audio sin transcribir: <reason>]`. In a group, an audio that doesn't say «Anton» goes to the journal
+  and gets no answer.
+- An audio over 5 minutes is not transcribed. While one is transcribed the chat's other messages go on; the audios of one
+  chat keep their order.
+- The local model runs one audio at a time in its own low-priority process: 10 to 15 seconds for a voice note of up
+  to half a minute, with two cores, and up to 850 MB of memory that is freed when it ends.
+- Another service is one more function in `anton/voice.py`, listed in `PROVIDERS`.
+
+To try it: send Anton a voice note in private, then read `voice` in `GET /admin/status` (whether it has the key, and what
+transcribed the last audio, how long it took and why it failed, never its text). On a computer, with ffmpeg and
+faster-whisper:
+
+```bash
+uv run --with faster-whisper python -c "from anton import voice; print(voice.hear('note.ogg').written())"
+```
+
+## GitHub
+
+1. Create a GitHub account for Anton. In it, make a classic token (Settings → Developer settings → Personal access tokens →
+   Tokens (classic)) with the `repo` scope. A fine-grained token does not work: it cannot reach repos of other people that
+   invite the account.
+2. Set it as `ANTON_GITHUB_TOKEN` and redeploy. `GET /admin/status` shows the account under `github`.
+3. People invite that account to their repo (Settings → Collaborators), before or after asking Anton for it.
+
+Without the token, Anton reads public repos only.
+
+- One account serves every group, so each private repo is open only in the chats that may read it. The chat whose request
+  makes Anton accept the invitation gets it; when several asked, the last one. From there it opens in another chat only
+  when someone from a group that has it, or the captain, asks for it there.
+- `POST /admin/github {"organization": "<GitHub login>", "groups": ["<group name>", …]}` with the admin key opens every repo
+  of that organization, private and future ones included, in those groups: nobody has to ask first. The list is the whole
+  one each time; an empty one closes it. What someone had asked for there is answered by itself. The token must reach the
+  organization (a fine-grained one owned by it is enough and can be read-only).
+- Anton accepts only invitations to a repo someone asked for.
+- An invitation accepted by hand on github.com opens the repo in no chat: the captain asks for it once where it belongs.
+- `anton/github.py` only sends reads, plus the call that accepts an invitation. The `repo` scope itself allows writing.
 
 ## How it is built
 
@@ -55,18 +225,32 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Plugin entry: tools, hooks, web server, clock | `anton/__init__.py` |
 | Database: groups, journal with full-text search, polls, turns, reminders, page mailboxes | `anton/store.py` |
 | Roles, changes, polls, pages, turn context, rounds | `anton/group.py` |
+| Games: which exist, the words that ask for each, boards, scores, picks | `anton/games.py` |
+| Group admin actions: the poll, who may confirm, expiry, audit log | `anton/moderation.py` |
 | Tools the model calls | `anton/tools.py` |
 | WhatsApp wiring: journal everything, votes, events, dispatch | `anton/hooks.py` |
+| Voice notes to text: Groq, or `faster-whisper` in its own process | `anton/voice.py`, `anton/local_whisper.py` |
 | Turns back into a conversation, rounds, reminders | `anton/loop.py` |
-| Pages (`/g/`), their saves, the T3 Code sign-in callback, `/health`, admin API (`/admin/*`) | `anton/web.py`, `anton/web/` |
+| Pages (`/g/`), their saves, the games' scores and picks, the T3 Code sign-in callback, `/health`, admin API (`/admin/*`) | `anton/web.py`, `anton/web/` |
 | Each person's T3 Code: OAuth link, MCP calls, threads watched until they finish | `anton/agent.py` |
+| GitHub with Anton's own account: repos, files, PRs, issues, commits; invitations, and which chat may read each private repo | `anton/github.py` |
 | X accounts a chat watches: their new posts (FxTwitter, else vxTwitter) come back as a turn | `anton/watch.py` |
+| Page screens: router (`app.js`), shared pieces (`ui.js`), built pages (`page.js`, `quiz.js`), roles (`config.js`), games (`games.js` the menu, `game.js` what they share, `pixels.js` and `worlds.css` their pixel look, `dino.js`, `dino-scene.js`, `older.js`, `rather.js`), their cards (`older.json`, `rather.json`), Anton's face (`anton*.svg`). `web.py` replaces every `?v=` with a hash of that file and phones keep it for a year, so nobody bumps it; a new screen's script also goes in `index.html` as `modulepreload` | `anton/web/` |
+| Bank notices to movements: amount, shop, date, category | `anton/bank.py` |
+| Movements to a picture: payday, monthly payments, cash, split purchases, forecast | `anton/money.py` |
+| Finance groups: mail intake, messages, page data, links, isolation | `anton/finance.py` |
 | The captain's agent limits: what his laptops send, and the notice before each weekly reset | `anton/quota.py` |
-| Bridge patch: url buttons, group events, shared history, group metadata, pairing | `anton/bridge/` |
+| Bridge patch: messages handed to Hermes as they arrive, url buttons, group events, shared history, group metadata, admin actions, pairing | `anton/bridge/` |
 | Personality and skill (Spanish, what users read), the design of printable documents | `anton/soul/` |
+| Words Anton uses for each thing, and the design skills agents follow here | `ux-writing.json`, `.agents/skills/` |
 | Hermes home setup, on every boot | `anton/setup.py`, `deploy/` |
+| Past failures replayed on a real model | `evals/` |
 
 One Hermes home serves everything (no profiles), with one conversation per group (`group_sessions_per_user: false`).
+
+Hermes stores each conversation's system prompt and tool definitions and reuses them for as long as the conversation
+lives. `anton.setup` clears both on every boot, so a deploy's new skill and tools reach the groups already talking to
+Anton, with what was said intact.
 
 ## Deploy (Coolify)
 
@@ -81,6 +265,8 @@ One Hermes home serves everything (no profiles), with one conversation per group
    | `ANTON_ADMIN_KEY_SHA256` | the sha256 hex of a long random key you keep; `/admin/*` takes the key itself as a Bearer token |
    | `ANTON_PROVIDER`, `ANTON_MODEL` | the Hermes model provider and model, e.g. `deepseek` / `deepseek-flash` |
    | the provider's key | e.g. `DEEPSEEK_API_KEY` |
+   | `ANTON_GITHUB_TOKEN` | optional: the token of Anton's own [GitHub](#github) account |
+   | `GROQ_API_KEY` | optional and free: better and faster [voice notes](#voice-notes) |
    | `ANTON_TZ` | optional, default `America/Guayaquil` |
 
 3. Pair the number: `POST /admin/pair {"number": "<Anton's number>"}` with the admin key returns an 8-character
@@ -100,9 +286,11 @@ One Hermes home serves everything (no profiles), with one conversation per group
    one first, and returns the T3 page where he approves Anton on each. One that is off gets its button by WhatsApp when
    it answers. After that «@anton lanza un hilo para…» runs in the first computer that answers. Anyone else links theirs
    from WhatsApp («@anton vincula mi agente <address>»).
-   `POST /admin/agent/people {"people": ["<name>", …]}` sets who else may launch threads in the captain's computers: the
-   whole list each time, by the name Anton has seen them write with. A name that matches nobody or several people is
-   refused with the matches. Those people run a coding agent with the captain's access, so name only people he trusts.
+   `POST /admin/agent/people {"people": ["<name>", …], "organization": "<GitHub organization>"}` sets who else may launch
+   threads in the captain's computers, and the organization their threads must be for: the whole list each time, by the
+   name Anton has seen them write with. A name that matches nobody or several people is refused with the matches. Those
+   people run a coding agent with the captain's access, and once a thread is launched only its instructions keep it in
+   that organization, so name only people he trusts.
 
 6. Watches set by the captain without a WhatsApp message: `POST /admin/watch {"chat": "<group name>" or "captain",
    "account": "@thsottiaux", "about": "cuando anuncie un reset de los límites de Codex"}` with the admin key. The
@@ -111,6 +299,8 @@ One Hermes home serves everything (no profiles), with one conversation per group
 7. The captain's agent limits: his laptops `POST /admin/usage {"limits": [{"agent": "Claude", "name": "Weekly",
    "used": 0.23, "resets_at": "<ISO 8601>", "read_at": "<ISO 8601>"}]}` with the admin key (`used` from 0 to 1). The
    newest reading of each limit wins; `GET /admin/status` shows them under `quotas`.
+
+8. What Anton was asked to do as a group admin: `GET /admin/actions` with the admin key.
 
 ### On a volume another bot used
 
@@ -126,6 +316,26 @@ uv sync
 uv run pytest        # the E2E: real Hermes gateway, stand-in WhatsApp bridge, scripted model
 uvx ruff check .
 ```
+
+### Evals
+
+```bash
+uv run python evals/run.py                                  # every case three times on Haiku, a few cents at list price
+uv run python evals/run.py --only debt --save runs.json     # some cases, with what the model called and said
+uv run python evals/run.py --ref origin/main --repeat 10    # the soul, skill and tools of another commit
+uv run python evals/run.py --ref bug                        # each case on the commit before its fix
+```
+
+The E2E proves the code with a scripted model; this scores what a real one does with Anton's words. `evals/cases.json` holds
+failures from real use, retold with invented people. Each one runs in Claude Code (`claude -p`, your own login) with
+`SOUL.md`, `SKILL.md`, Anton's real tools over a throwaway database, and the context of a real turn; only WhatsApp, T3 Code,
+GitHub and Hermes' own tools are stand-ins. `must` and `never` check the tool calls and the reply with regular expressions.
+
+- To edit a case, change its message, what was said before or its checks. To add one, copy another; `fix` names the commit
+  that fixed it.
+- Cases with `"holdout": true` are never used to tune a prompt: only their score is shown. A change that raises the tuning
+  score and lowers that one is taken back.
+- Production runs another model behind Hermes, so a pass here is a good sign, not proof. GitHub's checks do not run this.
 
 ### Playground
 

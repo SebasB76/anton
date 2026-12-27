@@ -1,8 +1,8 @@
 """Local stand-ins for what Anton reaches outside its container, used only by the E2E.
 
 FakeWhatsApp stands in for Hermes' WhatsApp bridge (bridge.js plus anton/bridge/*.js, a Baileys client on
-localhost): Hermes adopts it as a bridge already running, takes what people write from GET /messages and records
-every message it sends (POST /send, /send-poll, /send-url-button…). GET /anton/group/<id> lists a group's
+localhost): Hermes starts BRIDGE_JS as its bridge, which proves the session's token and hands every call to
+FakeWhatsApp. It gives Hermes what people write on GET /messages, held as anton/bridge/long_poll.js does, and records every message it sends (POST /send, /send-poll, /send-url-button…). GET /anton/group/<id> lists a group's
 participants with their admin flag, as anton/bridge/groups.js does.
 
 ScriptedLLM stands in for the model's OpenAI-compatible API: a script reads each request and answers with text or
@@ -12,6 +12,9 @@ FakeT3 stands in for a person's T3 Code reached over T3 Connect (OAuth and its M
 
 FakeX stands in for the two free readers of X: FxTwitter (GET /2/profile/<handle>/statuses) and vxTwitter
 (GET /<handle>?with_tweets=true, any letter case). `down` holds the ones that fail.
+
+FakeGitHub stands in for GitHub's REST API as one account sees it: a private repo is a 404 until its invitation is
+accepted.
 """
 
 from __future__ import annotations
@@ -23,9 +26,13 @@ import json
 import mimetypes
 import threading
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
+
+
+LONG_POLL = Path(__file__).resolve().parents[2] / "anton" / "bridge" / "long_poll.js"
 
 
 class _Server:
@@ -60,6 +67,43 @@ class _Quiet(BaseHTTPRequestHandler):
             pass
 
 
+BRIDGE_JS = """const http = require('node:http');
+const { createHmac } = require('node:crypto');
+const whatsapp = '%s';
+const queue = [];
+const held = import('%s').then(({ waitForMessages }) => waitForMessages(queue));
+async function receive() {
+  try {
+    for (const message of await (await fetch(whatsapp + '/inbox')).json()) queue.push(message);
+  } catch {}
+  setTimeout(receive, 50);
+}
+held.then(receive);
+const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
+const token = process.env.HERMES_WHATSAPP_BRIDGE_TOKEN || '';
+http.createServer((req, res) => {
+  if (req.url === '/auth-proof') {
+    const authProof = createHmac('sha256', token).update(req.headers['x-hermes-bridge-challenge'] || '').digest('hex');
+    res.setHeader('Content-Type', 'application/json');
+    return res.end(JSON.stringify({ authProof }));
+  }
+  if (req.url === '/messages') {
+    fetch(whatsapp + '/polled').catch(() => {});
+    return held.then((hold) => hold(req, res, () => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(queue.splice(0)));
+    }));
+  }
+  const call = http.request(whatsapp + req.url, { method: req.method, headers: req.headers }, (answer) => {
+    res.writeHead(answer.statusCode, answer.headers);
+    answer.pipe(res);
+  });
+  call.on('error', () => res.writeHead(502).end());
+  return req.pipe(call);
+}).listen(port, '127.0.0.1');
+"""
+
+
 class FakeWhatsApp(_Server):
     BOT = "593990000000@s.whatsapp.net"
     BOT_LID = "880000000000001@lid"
@@ -67,11 +111,13 @@ class FakeWhatsApp(_Server):
     def __init__(self, script: Path):
         super().__init__(_WhatsAppHandler)
         self.script = script
+        script.write_text(BRIDGE_JS % (self.base, LONG_POLL.as_uri()))
         self.inbox: list[dict] = []
         self.sent: list[dict] = []
         self.members: dict[str, set[str]] = {}
         self.admins: dict[str, set[str]] = {}
         self.subjects: dict[str, str] = {}
+        self.refusal: dict | None = None
         self.served = 0  # how many times Hermes polled /messages
         self.lock = threading.Lock()
         self._ids = itertools.count(1)
@@ -92,9 +138,12 @@ class FakeWhatsApp(_Server):
         return message_id
 
     def say(self, chat: str, sender: str, text: str, *, name: str = "", group: bool = False,
-            quote: str | None = None) -> str:
-        """A message someone writes; with `quote`, a reply to a message of Anton's with that text."""
-        quoted = ({"hasQuotedMessage": True, "quotedMessageId": f"BOT{next(self._ids):06d}", "quotedText": quote,
+            quote: str | None = None, reply_to: tuple[str, str, str] | None = None) -> str:
+        """A message someone writes; with `quote`, a reply to a message of Anton's with that text; with `reply_to`, a
+        reply to the message (id, author, text)."""
+        quoted = ({"hasQuotedMessage": True, "quotedMessageId": reply_to[0], "quotedParticipant": reply_to[1],
+                   "quotedText": reply_to[2], "quotedRemoteJid": None} if reply_to else
+                  {"hasQuotedMessage": True, "quotedMessageId": f"BOT{next(self._ids):06d}", "quotedText": quote,
                    "quotedParticipant": self.BOT, "quotedRemoteJid": chat} if quote else {})
         return self._push(chat, sender, group, body=text, senderName=name or sender.split("@")[0],
                           chatName="Grupo" if group else name, **quoted)
@@ -105,13 +154,20 @@ class FakeWhatsApp(_Server):
                           mime=mimetypes.guess_type(path.name)[0] or "application/octet-stream",
                           fileName=path.name.split("_", 2)[-1], nativeType="documentMessage", mediaUrls=[str(path)])
 
-    def voice(self, chat: str, sender: str, path: Path, *, name: str = "", group: bool = False) -> str:
+    def voice(self, chat: str, sender: str, path: Path, *, name: str = "", group: bool = False,
+              kind: str = "ptt") -> str:
         """A voice note as bridge.js reports it: already in Hermes' audio cache, with the bridge's placeholder body."""
-        return self._push(chat, sender, group, senderName=name, hasMedia=True, mediaType="ptt", mime="audio/wav",
-                          body="[ptt received]", nativeType="audioMessage", mediaUrls=[str(path)])
+        return self._push(chat, sender, group, senderName=name, hasMedia=True, mediaType=kind, mime="audio/ogg",
+                          body=f"[{kind} received]", nativeType="audioMessage", mediaUrls=[str(path)])
+
+    def about_voice(self, chat: str, sender: str, text: str, author: str, voice_id: str, path: Path, *,
+                    name: str = "") -> str:
+        return self._push(chat, sender, True, body=text, senderName=name, hasQuotedMessage=True,
+                          quotedMessageId=voice_id, quotedText="sent a voice message", quotedParticipant=author,
+                          quotedRemoteJid=chat, quotedMediaUrls=[str(path)], quotedMediaType="ptt")
 
     def event(self, chat: str, sender: str, kind: str, body: str) -> None:
-        """What anton/bridge/groups.js puts on the queue: anton_added, anton_removed or anton_history."""
+        """What anton/bridge/groups.js puts on the queue: anton_added, anton_removed, anton_admins or anton_history."""
         self._push(chat, sender, True, messageId=f"anton:{kind}:{next(self._ids)}", body=body, mediaType=kind,
                    senderName="", botIds=[])
 
@@ -149,18 +205,22 @@ class _WhatsAppHandler(_Quiet):
         if path == "/health":
             return self._json(200, {"status": "connected", "scriptHash": bridge.script_hash(),
                                     "sendReadReceipts": False, "queueLength": len(bridge.inbox)})
-        if path == "/messages":
+        if path == "/inbox":
             with bridge.lock:
                 batch, bridge.inbox = bridge.inbox, []
-                bridge.served += 1
             return self._json(200, batch)
+        if path == "/polled":
+            with bridge.lock:
+                bridge.served += 1
+            return self._json(200, {})
         if path.startswith("/anton/group/"):
             chat = unquote(path[len("/anton/group/"):])
             with bridge.lock:
                 admins = bridge.admins.get(chat, set())
-                inside = sorted(bridge.members.get(chat, set()) | admins)
+                inside = sorted((bridge.members.get(chat, set()) | admins) - {bridge.BOT})
             return self._json(200, {"subject": bridge.subjects.get(chat, "Grupo"), "participants": [
-                {"id": p, "phone": p, "lid": "", "admin": p in admins} for p in inside]})
+                {"id": p, "phone": p, "lid": "", "admin": p in admins} for p in inside] + [
+                {"id": bridge.BOT_LID, "phone": bridge.BOT, "lid": bridge.BOT_LID, "admin": bridge.BOT in admins}]})
         if path.startswith("/chat/"):
             chat = unquote(path[len("/chat/"):])
             with bridge.lock:
@@ -181,7 +241,8 @@ class _WhatsAppHandler(_Quiet):
         with bridge.lock:
             message_id = f"OUT{len(bridge.sent) + 1:06d}"
             bridge.sent.append({"path": path, **payload, "messageId": message_id})
-        return self._json(200, {"success": True, "messageId": message_id})
+            refusal = bridge.refusal if path == "anton/moderate" else None
+        return self._json(200, {"success": False, **refusal} if refusal else {"success": True, "messageId": message_id})
 
 
 class ScriptedLLM(_Server):
@@ -263,8 +324,26 @@ class FakeT3(_Server):
         with self.lock:
             t = self.threads[thread]
             t["items"].append({"type": "assistant_message", "text": text, "runId": t["run"],
-                               "position": len(t["items"])})
-            t.update(status="completed", question=None)
+                               "position": len(t["items"]), "itemId": f"item-{len(t['items'])}"})
+            t.update(status="completed", question=None, ended=datetime.now(timezone.utc).isoformat())
+
+    def crash(self, thread: str, progress: str, reason: str) -> None:
+        self.finish(thread, progress)
+        with self.lock:
+            self.threads[thread].update(status="failed", error=reason)
+
+    def go_on_in_t3(self, thread: str, said: str, answer: str) -> None:
+        """The owner writes in T3 Code itself and the thread answers there."""
+        with self.lock:
+            self._more(self.threads[thread], said)
+        self.finish(thread, answer)
+
+    def _more(self, t: dict, text: str) -> None:
+        if t["status"] not in ("running", "waiting"):
+            t["runs"] += 1
+            t["run"] = f"run-{t['runs']}"
+        t.update(status="running", question=None, error="")
+        t["items"].append({"type": "user_message", "text": text, "runId": t["run"], "position": len(t["items"])})
 
 
 class _T3Handler(_Quiet):
@@ -332,6 +411,17 @@ class _T3Handler(_Quiet):
         return self._answer(msg, {"content": [{"type": "text", "text": json.dumps(result)}]},
                             stream=name == "t3_thread_read")
 
+    def do_DELETE(self):
+        t3: FakeT3 = self.server.owner
+        if t3.down:
+            return self._json(530, {"error": "tunnel"})
+        if urlsplit(self.path).path != "/mcp" or self.headers.get("Authorization") != f"Bearer {FakeT3.TOKEN}":
+            return self._json(404, {"error": "not found"})
+        t3.sessions.discard(self.headers.get("Mcp-Session-Id"))
+        self.send_response(204)
+        self.end_headers()
+        return None
+
     def _tool(self, t3: FakeT3, name: str, args: dict) -> dict:
         if name == "t3_environment_read":
             return {"environmentId": f"env-{t3.label}", "label": t3.label}
@@ -344,22 +434,28 @@ class _T3Handler(_Quiet):
             return {"threadId": thread, "link": f"[{args['title']}](t3-thread://v2/env/{thread})", "status": "preparing"}
         t = t3.threads[args["threadId"]]
         if name == "t3_thread_send":
-            if t["status"] != "waiting":
-                t["runs"] += 1
-                t["run"] = f"run-{t['runs']}"
-            t.update(status="running", question=None)
-            t["items"].append({"type": "user_message", "text": args["message"], "runId": t["run"],
-                               "position": len(t["items"])})
+            t3._more(t, args["message"])
             return {"sequence": len(t["items"])}
         if name == "t3_pending_request":
             return {"requestId": "q1", "questions": [{"id": "color", "header": "Color", "question": t["question"],
                                                       "options": [{"label": "Azul", "description": ""},
                                                                   {"label": "Verde", "description": ""}]}]}
+        if args.get("view") == "activity":
+            return {"items": [{"type": "error", "text": t["error"], "runId": t["run"]}] if t.get("error") else []}
         waiting = t["question"] is not None
+        offset, size = args.get("textOffset", 0), args.get("maxCharsPerItem", 500)
+        items = [self._cut(i, offset, size) for i in t["items"] if args.get("itemId") in (None, i.get("itemId"))]
         return {"thread": {"threadId": args["threadId"], "status": t["status"], "latestRunId": t["run"],
                            "pendingRequestCount": int(waiting), **({"pendingQuestionRequestIds": ["q1"]} if waiting
                                                                    else {})},
-                "items": list(reversed(t["items"]))}
+                "recentRuns": [{"runId": t["run"], "completedAt": t.get("ended")}],
+                "items": list(reversed(items))}
+
+    def _cut(self, item: dict, offset: int, size: int) -> dict:
+        units = item["text"].encode("utf-16-le")
+        cut = len(units) > 2 * (offset + size)
+        text = units[2 * offset:2 * (offset + size)].decode("utf-16-le", "surrogatepass")
+        return {**item, "text": text, "textTruncated": cut, **({"nextTextOffset": offset + size} if cut else {})}
 
     def _answer(self, msg: dict, result: dict, session: str = "", stream: bool = False) -> None:
         body = json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result})
@@ -374,6 +470,113 @@ class _T3Handler(_Quiet):
 
 
 _T3_IDS = itertools.count(1)
+
+
+class FakeGroq(_Server):
+    def __init__(self):
+        super().__init__(_GroqHandler)
+        self.says = ""
+        self.down = False
+        self.uploads: list[dict] = []
+
+
+class _GroqHandler(_Quiet):
+    def do_POST(self):
+        groq: FakeGroq = self.server.owner
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        groq.uploads.append({"path": self.path, "key": self.headers["Authorization"], "body": body})
+        if groq.down:
+            return self._json(429, {"error": {"message": "Rate limit reached"}})
+        return self._json(200, {"text": groq.says, "language": "Spanish", "segments": [
+            {"text": f" {groq.says}", "no_speech_prob": 0.01, "avg_logprob": -0.2},
+            {"text": " Gracias por ver.", "no_speech_prob": 0.95, "avg_logprob": -1.4}]})
+
+
+_INVITATION_IDS = itertools.count(1)
+
+
+class FakeGitHub(_Server):
+    TOKEN, LOGIN = "e2e-github", "anton-bot"
+
+    def __init__(self):
+        super().__init__(_GitHubHandler)
+        self.repos: dict[str, dict] = {}
+        self.invitations: dict[int, str] = {}
+        self.calls: list[tuple[str, str]] = []
+
+    def repo(self, name: str, files: dict[str, dict[str, str]], *, private: bool = True, pulls: dict | None = None) -> None:
+        self.repos[name.lower()] = {"id": len(self.repos) + 1, "full_name": name, "private": private, "files": files,
+                                    "pulls": pulls or {}, "joined": not private}
+
+    def invite(self, name: str) -> None:
+        self.invitations[next(_INVITATION_IDS)] = name
+
+
+class _GitHubHandler(_Quiet):
+    def _known(self) -> bool:
+        gh: FakeGitHub = self.server.owner
+        gh.calls.append((self.command, self.path))
+        return self.headers.get("Authorization") == f"Bearer {gh.TOKEN}"
+
+    def do_PATCH(self):
+        gh: FakeGitHub = self.server.owner
+        name = gh.invitations.pop(int(self.path.rsplit("/", 1)[1]), "") if self._known() else ""
+        if not name:
+            return self._json(404, {"message": "Not Found"})
+        gh.repos[name.lower()]["joined"] = True
+        self.send_response(204)
+        self.end_headers()
+        return None
+
+    def do_GET(self):
+        gh: FakeGitHub = self.server.owner
+        if not self._known():
+            return self._json(401, {"message": "Bad credentials"})
+        url = urlsplit(self.path)
+        query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        parts = unquote(url.path).strip("/").split("/")
+        if parts == ["user"]:
+            return self._json(200, {"login": gh.LOGIN})
+        if parts == ["user", "repository_invitations"]:
+            return self._json(200, [{"id": i, "expired": False, "repository": {"full_name": n}}
+                                    for i, n in gh.invitations.items()])
+        if parts[0] == "orgs":
+            seen = [r for r in gh.repos.values() if r["joined"] and r["full_name"].lower().startswith(f"{parts[1].lower()}/")]
+            if not seen:
+                return self._json(404, {"message": "Not Found"})
+            return self._json(200, [{"full_name": r["full_name"]} for r in seen] if parts[2:] == ["repos"]
+                              else {"login": seen[0]["full_name"].split("/")[0]})
+        repo = gh.repos.get("/".join(parts[1:3]).lower())
+        if parts[0] != "repos" or not repo or not repo["joined"]:
+            return self._json(404, {"message": "Not Found"})
+        found = self._read(repo, parts[3:], query)
+        return self._json(200 if found is not None else 404, found if found is not None else {"message": "Not Found"})
+
+    def _read(self, repo: dict, rest: list[str], query: dict):
+        if not rest:
+            return {"id": repo["id"], "full_name": repo["full_name"], "private": repo["private"], "description": "Prueba",
+                    "default_branch": "main", "pushed_at": "2026-12-20T10:00:00Z"}
+        if rest[:2] == ["git", "trees"]:
+            return {"truncated": False, "tree": [{"path": p, "type": "blob"} for p in repo["files"][rest[2]]]}
+        if rest == ["issues"]:
+            return [{"number": n, "title": p["title"], "user": {"login": "angel"}, "pull_request": {"url": ""}}
+                    for n, p in repo["pulls"].items()]
+        if rest == ["pulls"]:
+            return [{"number": n, "title": p["title"], "user": {"login": "angel"}, "merged_at": p.get("merged_at")}
+                    for n, p in repo["pulls"].items()]
+        if rest[0] == "contents":
+            path = "/".join(rest[1:])
+            text = repo["files"].get(query.get("ref", "main"), {}).get(path)
+            return None if text is None else {"type": "file", "path": path, "encoding": "base64", "size": len(text),
+                                              "content": base64.encodebytes(text.encode()).decode()}
+        if rest[0] in ("pulls", "issues") and (pull := repo["pulls"].get(int(rest[1]))):
+            if len(rest) == 2:
+                return {"title": pull["title"], "body": pull["body"], "state": "open", "user": {"login": "angel"},
+                        "head": {"ref": "audit"}, "base": {"ref": "main"}, "changed_files": len(pull["files"]),
+                        "additions": 3, "deletions": 0}
+            return {"files": pull["files"], "comments": pull["comments"] if rest[0] == "issues" else [],
+                    "reviews": []}.get(rest[2])
+        return None
 
 
 class FakeX(_Server):

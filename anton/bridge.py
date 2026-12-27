@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -12,6 +13,9 @@ from pathlib import Path
 from . import settings
 
 log = logging.getLogger("anton")
+
+MESSAGE_LIMIT = 4096
+SECONDS_BETWEEN_PARTS = 0.3
 
 
 class BridgeError(Exception):
@@ -35,8 +39,15 @@ def _call(method: str, path: str, payload: dict | None = None, timeout: float = 
         return {}
 
 
-def send(chat: str, text: str) -> str:
-    return str(_call("POST", "send", {"chatId": chat, "message": text}).get("messageId") or "")
+def send(chat: str, text: str, mentions: list[str] | None = None) -> list[str]:
+    from gateway.platforms.base import BasePlatformAdapter, utf16_len
+    keys = []
+    for index, part in enumerate(BasePlatformAdapter.truncate_message(text, MESSAGE_LIMIT, utf16_len)):
+        if index:
+            time.sleep(SECONDS_BETWEEN_PARTS)
+        sent = _call("POST", "send", {"chatId": chat, "message": part, **({"mentions": mentions} if mentions else {})})
+        keys += sent.get("messageIds") or [str(sent.get("messageId") or "")]
+    return [key for key in keys if key]
 
 
 def poll(chat: str, question: str, options: list[str]) -> str:
@@ -69,3 +80,7 @@ def group(chat: str) -> dict:
     except BridgeError as exc:
         log.warning("no supe quién está en %s: %s", chat, exc)
         return {}
+
+
+def moderate(chat: str, order: dict) -> dict:
+    return _call("POST", "anton/moderate", {"chatId": chat, **order}, timeout=40)

@@ -26,7 +26,16 @@ WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "do
 MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
           "noviembre", "diciembre")
 
-VERSION = 1
+VERSION = 5
+GAME_TABLES = (
+    """CREATE TABLE IF NOT EXISTS game_boards (chat TEXT NOT NULL, game TEXT NOT NULL, id TEXT NOT NULL UNIQUE,
+  PRIMARY KEY(chat, game))""",
+    """CREATE TABLE IF NOT EXISTS game_scores (chat TEXT NOT NULL, game TEXT NOT NULL, player TEXT NOT NULL,
+  name TEXT NOT NULL, score INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY(chat, game, player))""",
+    """CREATE TABLE IF NOT EXISTS game_picks (chat TEXT NOT NULL, game TEXT NOT NULL, question TEXT NOT NULL,
+  player TEXT NOT NULL, name TEXT NOT NULL, pick INTEGER NOT NULL, at TEXT NOT NULL,
+  PRIMARY KEY(chat, game, question, player))""",
+)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS groups (chat TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS messages (
@@ -34,9 +43,13 @@ CREATE TABLE IF NOT EXISTS messages (
   name TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'text', key TEXT NOT NULL,
   source TEXT NOT NULL DEFAULT 'live', UNIQUE(chat, key));
 CREATE INDEX IF NOT EXISTS messages_chat_at ON messages(chat, at);
+CREATE INDEX IF NOT EXISTS messages_chat ON messages(chat);
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text, name, content='messages', content_rowid='id',
   tokenize='unicode61 remove_diacritics 2');
 CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid, text, name) VALUES (new.id, new.text, new.name); END;
+CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF text ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, text, name) VALUES ('delete', old.id, old.text, old.name);
   INSERT INTO messages_fts(rowid, text, name) VALUES (new.id, new.text, new.name); END;
 CREATE TABLE IF NOT EXISTS people (chat TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
   last_at TEXT NOT NULL, PRIMARY KEY(chat, id));
@@ -51,28 +64,85 @@ CREATE TABLE IF NOT EXISTS agents (person TEXT NOT NULL, base TEXT NOT NULL, ran
   label TEXT NOT NULL DEFAULT '', client TEXT NOT NULL DEFAULT '', token TEXT NOT NULL DEFAULT '',
   revoke TEXT NOT NULL DEFAULT '', token_url TEXT NOT NULL DEFAULT '', state TEXT, verifier TEXT, chat TEXT NOT NULL,
   at TEXT NOT NULL, PRIMARY KEY(person, base));
-CREATE TABLE IF NOT EXISTS agent_guests (person TEXT PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_guests (person TEXT PRIMARY KEY, name TEXT NOT NULL, org TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS agent_threads (id TEXT PRIMARY KEY, person TEXT NOT NULL, base TEXT NOT NULL,
   asker TEXT NOT NULL, chat TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, done TEXT NOT NULL DEFAULT '', asked TEXT NOT NULL DEFAULT '',
-  open INTEGER NOT NULL DEFAULT 1, down INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL);
+  open INTEGER NOT NULL DEFAULT 1, down INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL, said TEXT NOT NULL DEFAULT '',
+  next TEXT NOT NULL DEFAULT '', repo TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS agent_notices (chat TEXT NOT NULL, key TEXT NOT NULL, thread TEXT NOT NULL,
+  PRIMARY KEY(chat, key));
 CREATE TABLE IF NOT EXISTS agent_asks (person TEXT PRIMARY KEY, chat TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
-  request TEXT NOT NULL, project TEXT NOT NULL DEFAULT '', follow_up INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL);
+  request TEXT NOT NULL, project TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
+  thread TEXT NOT NULL DEFAULT '', repo TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS watches (id INTEGER PRIMARY KEY, chat TEXT NOT NULL, handle TEXT NOT NULL,
   about TEXT NOT NULL, by TEXT NOT NULL DEFAULT '', seen TEXT NOT NULL, down INTEGER NOT NULL DEFAULT 0,
   at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS github_repos (repo INTEGER NOT NULL, chat TEXT NOT NULL, name TEXT NOT NULL,
+  PRIMARY KEY(repo, chat));
+CREATE TABLE IF NOT EXISTS github_orgs (org TEXT NOT NULL, chat TEXT NOT NULL, name TEXT NOT NULL,
+  PRIMARY KEY(org, chat));
+CREATE TABLE IF NOT EXISTS github_asks (name TEXT NOT NULL, chat TEXT NOT NULL, link TEXT NOT NULL,
+  by TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, PRIMARY KEY(name, chat));
 CREATE TABLE IF NOT EXISTS quotas (agent TEXT NOT NULL, name TEXT NOT NULL, used REAL NOT NULL, resets TEXT NOT NULL,
   read_at TEXT NOT NULL, warned INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(agent, name));
-"""
+CREATE TABLE IF NOT EXISTS finance (chat TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS finance_keys (hash TEXT PRIMARY KEY, chat TEXT NOT NULL, kind TEXT NOT NULL,
+  tab TEXT NOT NULL DEFAULT '', expires TEXT NOT NULL, used TEXT);
+CREATE TABLE IF NOT EXISTS finance_mails (chat TEXT NOT NULL, id TEXT NOT NULL, at TEXT NOT NULL, result TEXT NOT NULL,
+  shape TEXT NOT NULL DEFAULT '', reader INTEGER NOT NULL DEFAULT 0, asked INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(chat, id));
+CREATE TABLE IF NOT EXISTS finance_moves (chat TEXT NOT NULL, id TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL,
+  amount REAL NOT NULL, label TEXT NOT NULL, category TEXT NOT NULL, person INTEGER NOT NULL, salary INTEGER NOT NULL,
+  via TEXT NOT NULL, balance REAL, ref TEXT NOT NULL, exact INTEGER NOT NULL, PRIMARY KEY(chat, id));
+CREATE TABLE IF NOT EXISTS finance_notes (id INTEGER PRIMARY KEY, chat TEXT NOT NULL, text TEXT NOT NULL,
+  button TEXT NOT NULL DEFAULT '', tab TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS replies (chat TEXT NOT NULL, key TEXT NOT NULL, quoted TEXT NOT NULL,
+  mine INTEGER NOT NULL, text TEXT NOT NULL DEFAULT '', PRIMARY KEY(chat, key));
+CREATE TABLE IF NOT EXISTS admin_actions (id INTEGER PRIMARY KEY, chat TEXT NOT NULL, poll TEXT NOT NULL UNIQUE,
+  what TEXT NOT NULL, done TEXT NOT NULL, command TEXT NOT NULL, asker TEXT NOT NULL, asker_name TEXT NOT NULL,
+  asker_admin INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'pending', at TEXT NOT NULL, expires TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS admin_log (id INTEGER PRIMARY KEY, action INTEGER NOT NULL, at TEXT NOT NULL,
+  event TEXT NOT NULL, person TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '');
+""" + "".join(f"{table};\n" for table in GAME_TABLES)
 
 
 def _upgrade(conn: sqlite3.Connection) -> None:
     if conn.execute("PRAGMA user_version").fetchone()[0] >= VERSION:
         return
     conn.execute("BEGIN IMMEDIATE")
-    if conn.execute("PRAGMA user_version").fetchone()[0] < VERSION:
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version < 1:
         conn.execute("DROP TABLE IF EXISTS agents")
         conn.execute("DROP TABLE IF EXISTS agent_threads")
-        conn.execute(f"PRAGMA user_version = {VERSION}")
+    if version < 2 and conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'dino_boards'").fetchone():
+        for table in GAME_TABLES:
+            conn.execute(table)
+        conn.execute("INSERT INTO game_boards(chat, game, id) SELECT chat, 'dino', id FROM dino_boards")
+        conn.execute("INSERT INTO game_scores(chat, game, player, name, score, at) "
+                     "SELECT chat, 'dino', player, name, score, at FROM dino_scores")
+        conn.execute("DROP TABLE dino_boards")
+        conn.execute("DROP TABLE dino_scores")
+    if version < 3 and conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'finance_mails'").fetchone():
+        for column in ("reader", "asked"):
+            conn.execute(f"ALTER TABLE finance_mails ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+    if version < 4:
+        threads = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'agent_threads'").fetchone()
+        if threads:
+            for column in ("said", "next"):
+                conn.execute(f"ALTER TABLE agent_threads ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'agent_asks'").fetchone():
+            for column in ("title", "thread"):
+                conn.execute(f"ALTER TABLE agent_asks ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+            if threads:
+                conn.execute("UPDATE agent_asks SET thread = COALESCE((SELECT t.id FROM agent_threads t WHERE t.asker = "
+                             "agent_asks.person ORDER BY t.chat = agent_asks.chat DESC, t.at DESC LIMIT 1), '') "
+                             "WHERE follow_up = 1")
+            conn.execute("ALTER TABLE agent_asks DROP COLUMN follow_up")
+    if version < 5:
+        for table, column in (("agent_guests", "org"), ("agent_threads", "repo"), ("agent_asks", "repo")):
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+    conn.execute(f"PRAGMA user_version = {VERSION}")
     conn.commit()
 
 
@@ -109,6 +179,14 @@ def human(at: datetime, tz: ZoneInfo) -> str:
 def bare(user_id) -> str:
     """«593…@s.whatsapp.net», «593…:12@…» or «1234…@lid» → its digits."""
     return re.sub(r"[:@].*$", "", str(user_id or "").strip()).lstrip("+")
+
+
+def own_ids() -> set[str]:
+    try:
+        creds = json.loads((settings.whatsapp_session() / "creds.json").read_text("utf-8"))
+        return {bare((creds.get("me") or {}).get(k)) for k in ("id", "lid")} - {""}
+    except (OSError, ValueError):
+        return set()
 
 
 def jid(person: str) -> str:
@@ -170,6 +248,25 @@ def add_message(conn: sqlite3.Connection, chat: str, at: datetime, text: str, *,
                      "THEN excluded.name ELSE people.name END, last_at = MAX(people.last_at, excluded.last_at)",
                      (chat, sender, name, iso(at)))
     return bool(cur.rowcount)
+
+
+def write_heard(conn: sqlite3.Connection, chat: str, key: str, text: str) -> None:
+    conn.execute("UPDATE messages SET text = ?, kind = 'audio' WHERE chat = ? AND key = ?", (text, chat, key))
+
+
+def note_reply(conn: sqlite3.Connection, chat: str, data: dict) -> None:
+    key, quoted = str(data.get("messageId") or ""), str(data.get("quotedMessageId") or "")
+    if key and quoted and str(data.get("quotedRemoteJid") or chat) == chat:
+        conn.execute("INSERT OR IGNORE INTO replies(chat, key, quoted, mine, text) VALUES (?, ?, ?, ?, ?)",
+                     (chat, key, quoted, bare(data.get("quotedParticipant")) in own_ids(),
+                      str(data.get("quotedText") or "")[:500]))
+
+
+def heard_before(chat: str, key: str) -> str:
+    with connect() as conn:
+        row = conn.execute("SELECT text FROM messages WHERE chat = ? AND key = ? AND kind = 'audio' "
+                           "AND text LIKE '[audio transcrito%'", (chat, key)).fetchone()
+    return row["text"] if row else ""
 
 
 def note_sent(chat: str, text: str, at: datetime | None = None) -> None:
@@ -284,12 +381,16 @@ def admins(conn: sqlite3.Connection, chat: str, now: datetime) -> set[str]:
     """Every id (number and LID) of the group's WhatsApp admins and of whoever added Anton; cached a few minutes."""
     data = load(conn, chat)
     cached = data.get("admins") or {}
-    if (parse(cached.get("at")) or datetime.min.replace(tzinfo=timezone.utc)) < now - ADMINS_FRESH:
+    if "anton" not in cached or parse(cached["at"]) < now - ADMINS_FRESH:
         meta = bridge.group(chat)
         if meta.get("participants"):
-            people = meta["participants"]
+            people, me, anton = meta["participants"], set(aliases(own_ids())), {}
+            for p in people:
+                if me & {bare(i) for i in (p.get("id"), p.get("phone"), p.get("lid"))}:
+                    anton, p["admin"] = {"anton": bool(p.get("admin"))}, False
             data["admins"] = {"ids": sorted({bare(i) for p in people if p.get("admin")
-                                             for i in (p.get("id"), p.get("phone"), p.get("lid")) if i}), "at": iso(now)}
+                                             for i in (p.get("id"), p.get("phone"), p.get("lid")) if i}), "at": iso(now),
+                              **anton}
             data["participants"] = [{"ids": sorted({bare(i) for i in (p.get("id"), p.get("phone"), p.get("lid")) if i}),
                                      "admin": bool(p.get("admin"))} for p in people]
             if meta.get("subject"):
@@ -297,6 +398,13 @@ def admins(conn: sqlite3.Connection, chat: str, now: datetime) -> set[str]:
             save(conn, chat, data)
             cached = data["admins"]
     return set(cached.get("ids") or []) | set(data.get("added_by") or [])
+
+
+def expire_admins(conn: sqlite3.Connection, chat: str) -> None:
+    data = load(conn, chat)
+    if data.get("admins"):
+        data["admins"]["at"] = iso(datetime.fromtimestamp(0, timezone.utc))
+        save(conn, chat, data)
 
 
 def is_admin(conn: sqlite3.Connection, chat: str, ids, now: datetime) -> bool:
@@ -337,4 +445,5 @@ def groups_of(conn: sqlite3.Connection, ids) -> list[str]:
         inside = {i for p in data.get("participants") or [] for i in p.get("ids", [])} | set(data.get("added_by") or [])
         if set(ids) & inside:
             chats.add(row["chat"])
-    return sorted(c for c in chats if c.endswith("@g.us") and not load(conn, c).get("left_at"))
+    private = {r["chat"] for r in conn.execute("SELECT chat FROM finance")}
+    return sorted(c for c in chats - private if c.endswith("@g.us") and not load(conn, c).get("left_at"))

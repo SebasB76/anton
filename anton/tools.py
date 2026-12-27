@@ -9,10 +9,12 @@ import re
 from datetime import datetime, timedelta
 from html import escape
 
-from . import agent, bridge, settings, watch
+from . import agent, bridge, games, moderation, settings, watch
+from .github import about, read
+from .finance import CATEGORIES, answer
 from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, clean_sections, config_page,
-                    describe, line, mine, open_box, page_url, send_poll)
-from .store import admins, aliases, connect, groups_of, human, is_admin, iso, jid, load, name_of, note_sent, plain, save
+                    describe, line, mine, open_box, page_url, send_game, send_poll)
+from .store import MONTHS, admins, aliases, connect, groups_of, human, is_admin, iso, jid, load, name_of, note_sent, plain, save
 
 log = logging.getLogger("anton")
 FOREIGN = re.compile(r"<(?:script|style|link|iframe|img|object|embed)\b|\s(?:style|on\w+)\s*=", re.I)
@@ -26,6 +28,7 @@ class Turn:
         self.chat = get_session_env("HERMES_SESSION_CHAT_ID", "")
         self.ids = [i for i in (get_session_env("HERMES_SESSION_USER_ID", ""),
                                 get_session_env("HERMES_SESSION_USER_ID_ALT", "")) if i]
+        self.message = get_session_env("HERMES_SESSION_MESSAGE_ID", "")
         self.name = get_session_env("HERMES_SESSION_USER_NAME", "")
         self.now = settings.now()
 
@@ -105,8 +108,8 @@ def group_update(args: dict, t: Turn) -> dict:
         save(conn, chat, data)
     if gated and not admin:
         who = t.name or "Alguien"
-        question = f"{who} propone: " + "; ".join(describe(c) for c in gated)
-        send_poll(chat, f"¿Aplico esto? {question}"[:255], ["✅ Sí, aplícalo", "❌ No"],
+        question = f"{who} propone " + "; ".join(describe(c) for c in gated)
+        send_poll(chat, f"¿Lo hago? {question}"[:255], ["✅ Sí, hazlo", "❌ No"],
                   {"kind": "decide", "who": "admins", "changes": gated, "proposer_name": who}, t.now)
         return {"hecho": done, "propuesta": question,
                 "message": "No es admin: mandé una encuesta al grupo donde solo cuenta el voto de un admin. Dilo en "
@@ -129,6 +132,17 @@ def group_ask(args: dict, t: Turn) -> dict:
                        + (" Cuando alguien decida, te llega como un turno nuevo." if kind == "decide" else "")}
 
 
+PAGE_BUTTONS = {"calendar": "📅 Ver las fechas", "checklist": "✅ Ver la lista", "quiz": "✏️ Empezar el quiz",
+                "table": "📊 Ver la tabla", "people": "👥 Ver quién es quién"}
+
+
+def _button(wanted, page: dict) -> str:
+    label = str(wanted or "").strip()
+    if 0 < len(label) <= 20:
+        return label
+    return next((PAGE_BUTTONS[s["type"]] for s in page.get("s") or [] if s["type"] in PAGE_BUTTONS), "📄 Abrir la página")
+
+
 def group_page(args: dict, t: Turn) -> dict:
     chat = t.group()
     if not settings.public_url():
@@ -148,7 +162,7 @@ def group_page(args: dict, t: Turn) -> dict:
             for ids in targets:
                 person = min(ids, key=len)  # the phone number when Baileys gave both
                 boxes.append((person, open_box(conn, chat, person, name_of(conn, chat, ids), t.now)))
-        else:
+        elif args.get("kind") not in games.GAMES:
             title = str(args.get("title") or "").strip()
             if not title:
                 raise GroupError("falta «title».")
@@ -159,18 +173,22 @@ def group_page(args: dict, t: Turn) -> dict:
                 person, label = _person(conn, chat, str(args["to"]))
                 target = jid(person)
     try:
+        if args.get("kind") in games.GAMES:
+            send_game(chat, args["kind"], t.now, str(args.get("text") or "")[:1000], str(args.get("button") or "").strip())
+            return {"message": "El juego ya está en el grupo como un botón. No repitas su contenido; di en una línea "
+                               "qué trae."}
         if args.get("kind") == "config":
             sent = []
             for person, box in boxes:
-                text = (f"Para «{data.get('name') or 'tu grupo'}»: aquí prendes o apagas mis cargos, me agregas otros "
-                        "y me corriges lo que entendí mal.")
+                text = (f"Para «{data.get('name') or 'tu grupo'}»: aquí prendes o apagas mis cargos, agregas otros y "
+                        "me corriges si entendí algo mal.")
                 bridge.page(jid(person), text, "⚙️ Elegir mis cargos", page_url(config_page(data, box)))
                 note_sent(jid(person), text, t.now)
                 sent.append(person)
             return {"enviada_a": len(sent), "message": f"La página de cargos le llegó por privado a {len(sent)} "
                     "admin(s). Dilo en el grupo en una línea."}
         text = str(args.get("text") or title)[:1000]
-        bridge.page(target, text, str(args.get("button") or f"📄 {title}")[:20], page_url(page))
+        bridge.page(target, text, _button(args.get("button"), page), page_url(page))
     except bridge.BridgeError as exc:
         raise GroupError(f"WhatsApp no aceptó el mensaje ({exc}); inténtalo en un rato.") from None
     note_sent(target, f"{text} [página: {title}]", t.now)
@@ -241,7 +259,7 @@ def group_dm(args: dict, t: Turn) -> dict:
     except bridge.BridgeError as exc:
         raise GroupError(f"WhatsApp no aceptó el mensaje ({exc}).") from None
     note_sent(jid(person), message, t.now)
-    return {"message": f"Le escribí por privado a {name}. En el grupo di solo que le escribiste, sin el contenido."
+    return {"message": f"Le escribí por privado a {name}. En el grupo di solo que ya le escribiste, sin cifras ni motivo."
             if from_group else f"Le escribí por privado a {name} de tu parte. Confírmalo en una línea."}
 
 
@@ -305,6 +323,10 @@ def group_remind(args: dict, t: Turn) -> dict:
     return {"pendientes": pending, "message": done + ". Dilo así."}
 
 
+def group_admin(args: dict, t: Turn) -> dict:
+    return moderation.ask(args, t.group(), t.ids, t.message, t.now)
+
+
 def my_groups(args: dict, t: Turn) -> dict:
     return mine(t.ids, t.now)
 
@@ -319,8 +341,7 @@ def agent_link(args: dict, t: Turn) -> dict:
 
 
 def agent_thread(args: dict, t: Turn) -> dict:
-    return agent.thread(t.ids, t.chat, t.name, str(args.get("request") or ""), str(args.get("project") or ""),
-                        bool(args.get("follow_up")))
+    return agent.thread(t.ids, t.chat, t.name, t.message, args)
 
 
 def x_watch(args: dict, t: Turn) -> dict:
@@ -335,6 +356,16 @@ def x_watch(args: dict, t: Turn) -> dict:
     return {**done, "message": "Vigilando: reviso sus posts cada minuto y aviso aquí cuando publique eso. Dilo en una "
                                "línea." if done["x_responde"] else "Quedó guardado, pero X no responde ahora mismo: "
                                "empiezo a vigilar apenas responda. Dilo en una línea."}
+
+
+def github(args: dict, t: Turn) -> dict:
+    if not args.get("link"):
+        return about(t.chat, t.ids)
+    return read(str(args.get("link") or ""), str(args.get("path") or ""), int(args.get("page") or 1), t.chat, t.ids, t.name)
+
+
+def finance(args: dict, t: Turn) -> dict:
+    return answer(t.group(), args, t.ids, t.name, t.now)
 
 
 TEXT = {"type": "string"}
@@ -362,12 +393,15 @@ TOOLS = [
     (group_page, "Manda una página que se abre dentro de WhatsApp, con el diseño de Anton y el color del grupo. kind "
      "«config»: la página donde un admin prende o apaga tus cargos, agrega otros, corrige lo que entendiste y elige el "
      "modo y el color; le llega por privado a cada admin. kind «page»: una página que armas tú (un calendario, una lista, "
-     "un simulacro, una tabla, quién hace qué) con «title», «intro», «text» (el mensaje sobre el botón), «button» y "
+     "un simulacro, una tabla, quién hace qué) con «title», «intro», «text» (el mensaje sobre el botón), «button» (hasta 20 letras) y "
      "«sections»: cada una {type, title, items}. type list: items [{text, detail?}]; calendar: [{date YYYY-MM-DD, "
      "time?, text, detail?}]; checklist: [{text, who?, done?}]; quiz: [{question, options[2-6], answer (índice), why?}]; "
      "table: {columns[], rows[[]]}; text: {text}; people: [{name, note}]. «to»: alguien del grupo para mandársela por "
-     "privado.",
-     {"kind": {"type": "string", "enum": ["config", "page"]}, "title": TEXT, "intro": TEXT, "text": TEXT,
+     "privado. Los juegos listos no llevan nada más, cada uno con lo de este grupo: kind «games» (el menú con todos, cuando "
+     "no dicen cuál), «dino» (el dinosaurio que salta cactus), «older» (¿Qué fue primero?: toca lo más antiguo), «rather» "
+     "(¿Qué prefieres?: dos opciones y qué eligió cada quien) y «rather_spicy» (lo mismo con preguntas lámparas, de "
+     "doble sentido): esa solo cuando la piden con esas palabras, nunca la propones tú.",
+     {"kind": {"type": "string", "enum": ["config", "page", *games.GAMES]}, "title": TEXT, "intro": TEXT, "text": TEXT,
       "button": TEXT, "to": TEXT, "sections": {"type": "array", "items": {"type": "object"}}}, ["kind"]),
     (group_document, "Manda a este chat un documento para imprimir (una crónica, un informe, un certificado) como archivo "
      "HTML en hojas A4. Antes lee sus piezas con skill_view name=anton file_path=assets/document.html. «sheets»: solo las "
@@ -385,6 +419,16 @@ TOOLS = [
      "YYYY-MM-DD HH:MM y «text» lo que dirá. action remove con «reminder_id» lo borra.",
      {"action": {"type": "string", "enum": ["add", "remove"]}, "text": TEXT, "at": {"type": "array", "items": TEXT},
       "reminder_id": {"type": "integer"}}, []),
+    (group_admin, "Pide hacer algo que solo hace un admin de WhatsApp en este grupo. Tú nunca lo haces directo, ni en modo "
+     "yolo: sale una encuesta que dice exactamente qué va a pasar, y solo si confirma quien lo pidió (o un admin, si quien lo pidió "
+     "no lo es) se hace; caduca en 10 minutos. Úsala solo cuando alguien te lo acaba de pedir. «action»: delete_message (borrar un "
+     "mensaje para todos: el mensaje al que respondió quien te escribe; si no respondió a ninguno, «message» con palabras de ese "
+     "mensaje y «person» si dice de quién es; «message_id» solo con un id que te dio esta herramienta), remove_person / "
+     "make_admin / remove_admin («person»: su nombre en el grupo; vacío es quien escribió el mensaje respondido), add_person "
+     "(«person»: su número con código de país), rename_group / describe_group («text»: el nombre o la descripción completa). "
+     "Un mensaje, una persona o un cambio por llamada.",
+     {"action": {"type": "string", "enum": list(moderation.ACTIONS)}, "message": TEXT, "message_id": {"type": "integer"},
+      "person": TEXT, "text": TEXT}, ["action"]),
     (my_groups, "Lo de esta persona en todos los grupos donde está con Anton: qué es cada grupo, tus cargos, metas, "
      "encuestas abiertas, recordatorios, lo último que se dijo y lo que le escribiste por privado. Úsalo en su chat "
      "privado cuando pregunte por sus grupos o «qué tengo».", {}, []),
@@ -393,20 +437,50 @@ TOOLS = [
      "sea; sin ella usa la que ya conoces de esa persona. Le llega por privado un enlace para aprobarte, y al aprobarlo "
      "se lanza solo lo que te haya pedido. action unlink lo desvincula.",
      {"address": TEXT, "action": {"type": "string", "enum": ["link", "unlink"]}}, []),
-    (agent_thread, "Lanza un hilo en el T3 Code de quien te escribe (o en el del capitán, si él le dio permiso; la "
-     "herramienta ya lo sabe), con lo que pide: un prototipo, una página, un "
-     "cambio a un repo, cualquier cosa que se le pide a Claude Code o Codex. «request»: el encargo completo, con lo del "
-     "grupo que el agente necesita saber (él no ve el chat). «project»: el nombre de un proyecto de su T3 Code si lo "
-     "nombra; sin él, el hilo trabaja en una carpeta nueva. follow_up true manda «request» a su último hilo (una "
-     "respuesta a lo que preguntó, o algo más que hacer). Cuando el hilo termina, su resultado llega solo a este chat. Con "
-     "varias compus vinculadas usa la preferida y, si no responde, la siguiente. Si ninguna está vinculada o responde, el encargo queda guardado y se lanza solo cuando se pueda.",
-     {"request": TEXT, "project": TEXT, "follow_up": {"type": "boolean"}}, ["request"]),
+    (agent_thread, "Los hilos de T3 Code (Claude Code o Codex trabajando en la compu de alguien) de este chat: son del "
+     "grupo, y los continúa cualquiera con permiso, los haya pedido quien los haya pedido. Mira la lista de hilos de tu "
+     "contexto antes de elegir. action continue: algo más sobre lo que hizo o está haciendo un hilo («mergéalo», "
+     "«retómalo», «cámbiale el color», la respuesta a lo que preguntó); va a ese hilo, que ya sabe de qué se trata. "
+     "action after: algo que hacer cuando ese hilo termine; queda guardado y se le pasa solo. action read: todo lo que "
+     "entregó un hilo, si piden el detalle. action new: un trabajo que ningún hilo de la lista tiene entre manos, o si "
+     "piden otro hilo. «thread»: el número del hilo en la lista (continue, after y read). «request»: el encargo "
+     "completo, con lo del grupo que el agente necesita saber (él no ve el chat). «title», para new: de qué va, en 3 a "
+     "6 palabras. «project», para new: el nombre de un proyecto de su T3 Code si lo nombra; sin él, el hilo trabaja en "
+     "una carpeta nueva. «repo», para new: el repo de GitHub que de verdad hay que tocar, dueño/repo; si es algo nuevo "
+     "para una organización, organización/nombre. Cuando el hilo termina, pregunta o se cae, el aviso llega solo a su chat. Si ninguna compu "
+     "está vinculada o responde, el encargo queda guardado y sale solo cuando se pueda.",
+     {"action": {"type": "string", "enum": ["new", "continue", "after", "read"]}, "thread": {"type": "integer"},
+      "request": TEXT, "title": TEXT, "project": TEXT, "repo": TEXT}, ["action"]),
     (x_watch, "Vigila una cuenta de X (Twitter) y avisa en este chat cuando publique algo sobre lo que te pidieron: "
      "cada post nuevo te llega como un turno y tú decides si es eso. «account»: su @ o el enlace de su perfil. "
      "«about»: de qué avisar, con las palabras de quien lo pide (por ejemplo «cuando anuncie un reset de los límites "
      "de Codex»). action list muestra lo que vigilas aquí; remove con «watch_id» deja de vigilar.",
      {"action": {"type": "string", "enum": ["add", "list", "remove"]}, "account": TEXT, "about": TEXT,
       "watch_id": {"type": "integer"}}, []),
+    (github, "Lee GitHub con tu propia cuenta, también los repos privados donde te invitaron. Solo lee: no comenta ni "
+     "cambia nada. «link»: el enlace de un repo (o dueño/repo: descripción, PRs e issues abiertos, los últimos PRs fusionados y la lista de archivos), "
+     "de un archivo o carpeta, de un PR (descripción, comentarios y diff), de un issue o de un commit. «path»: un "
+     "archivo o carpeta del repo, en la versión del enlace; con el enlace de un PR lees el archivo entero como queda en "
+     "ese PR. Lo largo viene en páginas: pide la siguiente con «page». Si no puedes entrar, guarda el pedido, te dice a "
+     "qué cuenta invitar y lo retoma aquí cuando te inviten. Sin «link»: cuál es tu cuenta y qué repos lees aquí, por si nombran un proyecto sin dar el enlace.",
+     {"link": TEXT, "path": TEXT, "page": {"type": "integer"}}, []),
+    (finance, "Las finanzas de una persona, en un grupo donde solo están ella y tú. Las lees de los avisos de su banco: no "
+     "anotas gastos. action start: empezar aquí («lleva mis finanzas»); status: cómo va, si llega a fin de mes; spent: "
+     "cuánto gastó en «period» y, si lo pide, en «what» (una categoría, un comercio o una persona a la que le pasa plata); "
+     "received: cuánto le entró en «period» y, si lo pide, de quién («what»); moves: sus últimos movimientos, o los de «what»; "
+     "fixed: sus pagos fijos y suscripciones; afford: si le alcanza para algo de "
+     "«amount» dólares; owed: quién le debe; paid: ya le pagaron «what», una compra dividida; balance: cuánto tiene; con «amount» "
+     "(en el banco) o «cash» (en efectivo), te dijo cuánto tiene; not_mine: lo que le llega de «what» no es suyo, solo pasa por su cuenta; "
+     "mine: sí es suyo; rename: llamar a «what» de otra forma («name»: «Mamá»); category: mover «what» (un comercio o una persona) a «category»; not_fixed / not_split: «what» "
+     "no es pago fijo o no se dividió; open: mandar su página "
+     "con gráficos; connect: volver a conectar los correos; stop: borrar todo, solo si lo pide claramente.",
+     {"action": {"type": "string", "enum": ["status", "spent", "received", "moves", "fixed", "afford", "owed", "paid",
+                                            "balance", "category", "not_fixed", "not_split", "not_mine", "mine",
+                                            "rename", "open", "connect", "start", "stop"]},
+      "period": {"type": "string", "enum": ["today", "yesterday", "week", "last_week", "month", "last_month", *MONTHS]},
+      "what": TEXT, "category": {"type": "string", "enum": CATEGORIES}, "amount": {"type": "number"},
+      "cash": {"type": "number"}, "name": TEXT},
+     ["action"]),
 ]
 
 
@@ -421,7 +495,7 @@ def _handler(fn):
     def handle(args, **_):
         try:
             result = fn(dict(args or {}), Turn())
-        except GroupError as exc:
+        except (GroupError, moderation.ModerationError) as exc:
             result = {"error": str(exc)}
         except Exception as exc:  # the model reads it and tells the group, instead of a stuck turn
             log.exception("herramienta %s", fn.__name__)

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -26,11 +27,20 @@ def whatsapp_session() -> Path:
     return home() / "platforms" / "whatsapp" / "session"
 
 
-def whatsapp_linked() -> bool:
+def _own_account() -> dict:
     try:
-        return bool(json.loads((whatsapp_session() / "creds.json").read_text(encoding="utf-8")).get("me"))
+        return json.loads((whatsapp_session() / "creds.json").read_text(encoding="utf-8")).get("me") or {}
     except (OSError, ValueError, AttributeError):
-        return False
+        return {}
+
+
+def whatsapp_linked() -> bool:
+    return bool(_own_account())
+
+
+def own_number() -> str:
+    number = str(_own_account().get("id") or "").split("@")[0].split(":")[0]
+    return number if number.isdigit() else ""
 
 
 def tz() -> ZoneInfo:
@@ -67,6 +77,34 @@ def agent_callback() -> str:
 
 def x_api(default: str) -> str:
     return (os.environ.get("ANTON_X_API") or default).rstrip("/")
+
+
+def github_token() -> str:
+    return os.environ.get("ANTON_GITHUB_TOKEN", "").strip()
+
+
+def github_api(default: str) -> str:
+    return (os.environ.get("ANTON_GITHUB_API") or default).rstrip("/")
+
+
+def groq_key() -> str:
+    return os.environ.get("GROQ_API_KEY", "").strip()
+
+
+def groq_api(default: str) -> str:
+    return (os.environ.get("ANTON_GROQ_API") or default).rstrip("/")
+
+
+def whisper_provider() -> str:
+    return os.environ.get("WHISPER_PROVIDER", "").strip().lower() or "auto"
+
+
+def whisper_model() -> str:
+    return os.environ.get("WHISPER_MODEL", "").strip() or "small"
+
+
+def whisper_python() -> str:
+    return os.environ.get("ANTON_WHISPER_PYTHON") or sys.executable
 
 
 def seconds(name: str, default: float) -> timedelta:

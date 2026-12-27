@@ -1,12 +1,13 @@
 """Anton as a Hermes plugin: Hermes loads this folder from $HERMES_HOME/plugins/anton (setup.py links it there)."""
 
-from . import hooks, loop, tools, web
+from . import finance, hooks, loop, tools, web
 
 
 def register(ctx):
     tools.register(ctx)
     ctx.register_hook("pre_gateway_dispatch", hooks.dispatch)
     ctx.register_hook("pre_llm_call", hooks.context)
+    ctx.register_hook("pre_tool_call", finance.guard)
     ctx.register_platform_handler("whatsapp", hooks.wire)
     if _in_gateway():
         web.start()

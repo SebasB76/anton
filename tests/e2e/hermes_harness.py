@@ -39,6 +39,19 @@ def bundled_locales(hermes: str) -> str | None:
     return None
 
 
+def share_installed_tools(hermes_home: Path) -> None:
+    source, target = Path.home() / ".hermes" / "tools", hermes_home / "tools"
+    try:
+        facts = json.loads((source / "facts.json").read_text(encoding="utf-8"))
+        entries = [package["entry"] for package in facts["packages"].values()]
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    target.mkdir(parents=True)
+    for entry in entries:
+        (target / entry).symlink_to(source / entry)
+    shutil.copyfile(source / "facts.json", target / "facts.json")
+
+
 def _works(hermes: str, scratch_home: Path) -> bool:
     try:
         proc = subprocess.run([hermes, "--version"], capture_output=True, text=True, timeout=60,

@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import gzip
 import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import sqlite3
@@ -19,7 +21,6 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-import wave
 import zipfile
 import zlib
 from datetime import datetime, timedelta
@@ -30,12 +31,14 @@ from zoneinfo import ZoneInfo
 import pytest
 import yaml
 
-from tests.e2e.fakes import FakeT3, FakeWhatsApp, FakeX, ScriptedLLM
-from tests.e2e.hermes_harness import bundled_locales, find_hermes
+from tests.e2e.bank_mail import Mailbox, three_months
+from tests.e2e.fakes import FakeGitHub, FakeGroq, FakeT3, FakeWhatsApp, FakeX, ScriptedLLM
+from tests.e2e.hermes_harness import bundled_locales, find_hermes, share_installed_tools
 
 REPO = Path(__file__).resolve().parents[2]
 TZ = ZoneInfo("America/Guayaquil")
 GROUP, PASEO = "120363000000000077@g.us", "120363000000000088@g.us"
+FINANCE = "120363000000000055@g.us"
 MARTA, CAMILA, LEO, MATEO, CAPTAIN = (f"5939700000{i:02d}@s.whatsapp.net" for i in (1, 2, 3, 4, 9))
 ADMIN_KEY = "e2e-admin-key-0123456789abcdef"
 PUBLIC = "https://anton.test"
@@ -47,6 +50,13 @@ EXPORTED_CHAT = "\n".join([
     "[4/11/26, 07:30:00] Marta: Taller 4, página 82",
     "[5/11/26, 21:00:00] Camila: ¿y el paseo cuándo?",
     "[6/11/26, 21:05:00] Mateo: <Multimedia omitido>"])
+
+LONG_TEXT = "\n\n".join([
+    *(f"Sección {n}\n" + "\n".join(f"- Punto {n}.{i}: la página del paseo quedó revisada, con su enlace." for i in range(9))
+      for n in range(9)),
+    "```\n" + "\n".join(f"paso_{i} = revisar_la_pagina_del_paseo({i})" for i in range(60)) + "\n```",
+    " ".join(f"Frase {i} de un párrafo largo sin saltos de línea." for i in range(150)),
+    "Fin del informe."])
 
 
 def flatten(content) -> str:
@@ -82,11 +92,19 @@ class Script:
     def __init__(self):
         self.next_minute = ""
         self.t3 = ""
+        self.shops: list[str] = []
 
     def __call__(self, req: dict) -> dict:
         messages = req.get("messages") or []
         system = "\n".join(flatten(m.get("content")) for m in messages if m.get("role") == "system")
         users = [i for i, m in enumerate(messages) if m.get("role") == "user"]
+        if system.startswith("Ordenas comercios"):
+            shops = json.loads(flatten(messages[users[-1]].get("content")))
+            self.shops += shops.values()
+            return {"content": "```json\n" + json.dumps({n: "supermercado" if name == "Comercial Prueba" else "No sé"
+                                                         for n, name in shops.items()}) + "\n```"}
+        if system.startswith("Resumes para un grupo de WhatsApp"):
+            return {"content": "Quedó el informe del paseo. Falta fusionar https://paseo.example.test/pr/7."}
         if "Eres **Anton**" not in system or not users:
             return {"content": "Conversación con Anton"}  # auxiliary calls (titles and the like)
         turn = messages[users[-1] + 1:]
@@ -122,6 +140,16 @@ class Script:
                 return _call("group_page", kind="page", title="Calendario del curso", sections=[
                     {"type": "calendar", "title": "Fechas", "items": [{"date": "2026-12-14", "text": "Examen"}]}])
             return {"content": "Ahí está el calendario."}
+        if "mándanos un juego" in said:
+            if not called:
+                return _call("group_page", kind="games")
+            return {"content": "Suerte."}
+        if "pon el dino en el arcade" in said:
+            return {"content": "Eso va al arcade."}
+        if "el dino" in said and "va ganando" not in said:
+            return {"content": "Ya va en camino: el hilo está terminando el juego."}
+        if "quién va ganando" in said:
+            return {"content": "Ranking de " + text.split("Ranking de ", 1)[1].split("\n\nLo que se dijo")[0]}
         if "crónica para imprimir" in said:
             if not called:
                 return _call("skill_view", name="anton", file_path="assets/document.html")
@@ -156,6 +184,20 @@ class Script:
             return {"content": f"🔔 Reset de Codex: {hit}" if hit else "[SILENT]"}
         if "Se acerca el reinicio semanal" in said:
             return {"content": "⏳ **Aviso de límites**\n" + said.split(":\n", 1)[1].split("\n\nEscríbele")[0]}
+        if "cuál es tu cuenta de github" in said:
+            if not called:
+                return _call("github")
+            return {"content": json.dumps(_json(results[-1]))}
+        if "github.com/" in said or "del repo grupo/" in said:
+            link = (re.search(r"https://github\.com/[^\s,]+", said) or re.search(r"grupo/\w+", said))[0]
+            path = re.search(r"archivo (\S+)", said)
+            asked = {"link": link, **({"path": path[1]} if path else {})}
+            if not called:
+                return _call("github", **asked)
+            done = _json(results[-1])
+            if done.get("page", 0) < done.get("pages", 0):
+                return _call("github", **asked, page=done["page"] + 1)
+            return {"content": done.get("error") or f"Leí {len(called)} página(s): {done['text'][-700:]}"}
         if "avísame cuando" in said or "qué cuentas vigilas" in said or "deja de vigilar" in said:
             if not called:
                 if "qué cuentas" in said:
@@ -180,10 +222,20 @@ class Script:
                 return _call("agent_link", address=self.t3)
             done = _json(results[-1])
             return {"content": done.get("error") or "Te mandé el enlace por privado."}
+        if "el readme de mi perfil" in said:
+            if not called:
+                return _call("agent_thread", action="new", request="Arreglar el README del perfil.", repo="mateo/mateo")
+            return {"content": _json(results[-1]).get("error") or "Lancé el hilo."}
+        if "solucionarme la vida" in said:
+            if not called:
+                return _call("agent_thread", action="new", request="Revisar todos sus repos y armarle un plan.")
+            return {"content": _json(results[-1]).get("error") or "Lancé el hilo."}
         if "lanza un hilo" in said:
             if not called:
-                return _call("agent_thread", request="Una página para el paseo de fin de año: el viernes 18, cuota $10.",
-                             project="paseo")
+                repo = re.search(r" en (Los-Del-Paseo/\S+)", said)
+                return _call("agent_thread", action="new", title="Página del paseo", project="paseo",
+                             repo=repo[1] if repo else "",
+                             request="Una página para el paseo de fin de año: el viernes 18, cuota $10.")
             done = _json(results[-1])
             if "Ahora no responde" in done.get("message", ""):
                 return {"content": "Tu T3 Code está apagado: guardé el encargo."}
@@ -193,9 +245,48 @@ class Script:
             return {"content": done.get("error") or f"Lancé el hilo en {done.get('compu')}, aviso al terminar."}
         if "dile al hilo" in said:
             if not called:
-                return _call("agent_thread", request="Azul", follow_up=True)
+                return _call("agent_thread", action="continue", request="Azul")
             done = _json(results[-1])
             return {"content": done.get("error") or "Se lo pasé al hilo."}
+        if "mergéalo" in said or "retómalo" in said:
+            if not called:
+                return _call("agent_thread", action="continue", request="Fusiona el PR" if "mergéalo" in said else
+                             "Sigue donde quedaste")
+            done = _json(results[-1])
+            return {"content": done.get("error") or f"Se lo pasé a «{done['hilo']}»."}
+        if "cuando termine" in said:
+            if not called:
+                return _call("agent_thread", action="after", request="Publica la página")
+            done = _json(results[-1])
+            return {"content": done.get("error") or done["message"]}
+        if "dame el detalle" in said:
+            if not called:
+                return _call("agent_thread", action="read")
+            done = _json(results[-1])
+            return {"content": done.get("error") or done["entrego"]}
+        if "qué hilos hay" in said:
+            return {"content": text.split("Hilos de este chat", 1)[-1] if "Hilos de este chat" in text else "Ninguno."}
+        if any(words in said for words in ("me alcanza", "lleva mis finanzas", "borra mis finanzas", "en qué gasto",
+                                           "cuánto me mandó")):
+            if not called:
+                return _call("finance", **({"action": "afford", "amount": 45} if "alcanza" in said else
+                                           {"action": "start"} if "lleva" in said else
+                                           {"action": "stop"} if "borra" in said else
+                                           {"action": "received", "what": "ana perez"} if "mandó" in said else
+                                           {"action": "spent", "period": "month"}))
+            done = _json(results[-1])
+            return {"content": done.get("respuesta") or done.get("error") or "[SILENT]"}
+        if any(words in said for words in ("en el banco hay", "cuánto tengo", "eso fue un almuerzo")):
+            if not called:
+                asked = "en qué fue un gasto" in text
+                return _call("finance", **({"action": "category", "category": "Comida fuera"} if "almuerzo" in said and asked else
+                                           {"action": "balance", "amount": int(said.split()[-1])} if "hay" in said else
+                                           {"action": "balance"}))
+            return {"content": _json(results[-1]).get("respuesta") or results[-1]}
+        if "busca en el historial" in said:
+            if not called:
+                return _call("group_history", query="plata")
+            return {"content": f"Bloqueado: {results[-1]}"}
         if "qué tengo" in said:
             if not called:
                 return _call("my_groups")
@@ -209,10 +300,21 @@ class Script:
                              text="Leo no va al paseo: tiene cita médica.")
             done = _json(results[-1])
             return {"content": done.get("message") or done.get("error")}
+        admin_asks = {"borra este mensaje": {"action": "delete_message"},
+                      "borra lo de la rifa": {"action": "delete_message", "message": "rifa", "person": "Leo"},
+                      "saca a Camila": {"action": "remove_person", "person": "Camila"},
+                      "ponle Curso B al grupo": {"action": "rename_group", "text": "Curso B"},
+                      "agrega a mi prima": {"action": "add_person", "person": "+593 97 000 0055"}}
+        if ask := next((args for words, args in admin_asks.items() if words in said), None):
+            if not called:
+                return _call("group_admin", **ask)
+            return {"content": _json(results[-1]).get("error") or "[SILENT]"}
         if "cuota del paseo" in said:
             return {"content": "Te oí: lo de la cuota del paseo."}
         if "qué opina" in said:
             return {"content": "Leí: " + said.split("\n", 1)[-1]}
+        if "cuéntalo todo" in said:
+            return {"content": LONG_TEXT}
         if "quién organiza" in said:
             return {"content": f"Organiza @{MARTA.split('@')[0]}"}
         return {"content": "Aquí estoy 👋"}
@@ -222,6 +324,12 @@ def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def _move_clock(home: Path, seconds: float) -> None:
+    written = home / "anton" / "clock-shift.new"
+    written.write_text(str(seconds))
+    written.replace(home / "anton" / "clock-shift")
 
 
 def _http(method: str, url: str, body: dict | None = None, key: str | None = None) -> tuple[int, dict]:
@@ -255,12 +363,12 @@ def _page(url: str) -> dict:
 def world(tmp_path: Path, linked: bool = True):
     hermes = find_hermes(tmp_path / "probe")
     if not hermes:
+        assert not os.environ.get("HERMES_BIN"), "el Hermes de HERMES_BIN no arranca"
         pytest.skip("Hermes no está instalado aquí")
     home = tmp_path / "home"
     hermes_home = home / ".hermes"
     stand_in = tmp_path / "whatsapp-bridge"
     (stand_in / "node_modules").mkdir(parents=True)
-    (stand_in / "bridge.js").write_text("// E2E: FakeWhatsApp is the bridge\n")
     (stand_in / "package.json").write_text("{}\n")
     (stand_in / "node_modules" / ".hermes-pkg-hash").write_text(hashlib.sha256(b"{}\n").hexdigest()[:16])
     session = hermes_home / "platforms" / "whatsapp" / "session"
@@ -270,44 +378,76 @@ def world(tmp_path: Path, linked: bool = True):
                                                                "lid": FakeWhatsApp.BOT_LID.replace("@", ":7@")}}))
     else:
         (session / "creds.json").write_text(json.dumps({"registered": False}))
+    share_installed_tools(hermes_home)
     port = _free_port()
     with FakeWhatsApp(stand_in / "bridge.js") as wa, ScriptedLLM(Script()) as llm, FakeT3("lenovo") as t3, \
-            FakeT3("hp") as spare, FakeX() as x:
+            FakeT3("hp") as spare, FakeX() as x, FakeGroq() as groq, FakeGitHub() as github:
+        ears = tmp_path / "ears"
+        ears.mkdir()
+        shutil.copy(REPO / "tests" / "e2e" / "fake_whisper.py", ears)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HERMES_", "ANTON_", "XDG_", "PYTEST_"))}
         env.update({"HOME": str(home), "HERMES_HOME": str(hermes_home), "PYTHONPATH": str(REPO),
                     "ANTON_CAPTAIN": CAPTAIN.split("@")[0], "ANTON_PUBLIC_URL": PUBLIC, "ANTON_PORT": str(port),
-                    "ANTON_BRIDGE": wa.base, "ANTON_BRIDGE_PORT": wa.base.rsplit(":", 1)[1],
+                    "ANTON_BRIDGE": wa.base, "ANTON_BRIDGE_PORT": str(_free_port()),
                     "ANTON_BRIDGE_SCRIPT": str(stand_in / "bridge.js"), "ANTON_ADMIN_KEY_SHA256": hashlib.sha256(ADMIN_KEY.encode()).hexdigest(),
+                    "ANTON_TICK": "0.2", "ANTON_ADDED_WAIT": "0", "ANTON_ROUNDS_EVERY": "1",
                     "ANTON_ROUND_QUIET": "3", "ANTON_ROUND_EVERY": "1", "ANTON_PROVIDER": "fakellm",
-                    "ANTON_MODEL": "fake", "ANTON_AGENT_POLL": "1", "ANTON_X_API": x.base, "ANTON_X_POLL": "1",
-                    "ANTON_X_DOWN": "3", "ANTON_QUOTA_EVERY": "1",
+                    "ANTON_MODEL": "fake", "ANTON_AGENT_POLL": "1", "ANTON_AGENT_REVISIT": "1",
+                    "ANTON_AGENT_QUIET": "4", "ANTON_AGENT_PATIENCE": "4", "ANTON_GITHUB_API": github.base,
+                    "ANTON_GITHUB_TOKEN": FakeGitHub.TOKEN, "ANTON_GITHUB_POLL": "1", "ANTON_X_API": x.base, "ANTON_X_POLL": "1",
+                    "ANTON_X_DOWN": "3", "ANTON_QUOTA_EVERY": "1", "ANTON_WEB_TIMEOUT": "3",
                     "ANTON_BAILEYS_DIR": str(REPO / "tests" / "e2e" / "fake_baileys"),
-                    "HERMES_STATE_DB_GUARD_BYPASS": "1",
-                    "HERMES_LOCAL_STT_COMMAND": f"{sys.executable} {REPO / 'tests' / 'e2e' / 'fake_stt.py'} {{output_dir}}"})
+                    "HERMES_STATE_DB_GUARD_BYPASS": "1", "HERMES_GATEWAY_PLATFORM_CONNECT_TIMEOUT": "90",
+                    "GROQ_API_KEY": "e2e-groq", "ANTON_GROQ_API": groq.base, "WHISPER_PROVIDER": "auto",
+                    "ANTON_WHISPER_PYTHON": str(ears / "fake_whisper.py")})
         if locales := bundled_locales(hermes):
             env["HERMES_BUNDLED_LOCALES"] = locales  # Hermes refuses a home under a pytest ancestor
-        setup = subprocess.run([sys.executable, "-m", "anton.setup"], env=env, capture_output=True, text=True,
-                               timeout=60)
-        expected = "WhatsApp vinculado" if linked else "WhatsApp sin vincular"
-        assert setup.returncode == 0 and expected in setup.stdout, setup.stdout + setup.stderr
+
+        def install(source: Path) -> None:
+            setup = subprocess.run([sys.executable, "-m", "anton.setup"], env={**env, "PYTHONPATH": str(source)},
+                                   cwd=source, capture_output=True, text=True, timeout=60)
+            expected = "WhatsApp vinculado" if linked else "WhatsApp sin vincular"
+            assert setup.returncode == 0 and expected in setup.stdout, setup.stdout + setup.stderr
+
+        install(REPO)
         config_file = hermes_home / "config.yaml"
         config = yaml.safe_load(config_file.read_text())
         assert config["group_sessions_per_user"] is False and "anton" in config["platform_toolsets"]["whatsapp"]
         config["providers"] = {"fakellm": {"api": f"{llm.base}/v1", "api_key": "e2e", "discover_models": False,
                                            "models": ["fake"]}}
         config["model"]["context_length"] = 256_000
-        assert config["stt"]["echo_transcripts"] is False
-        config["stt"]["provider"] = "local_command"
+        assert config["stt"]["enabled"] is False
         config_file.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
         log = (tmp_path / "gateway.log").open("w")
-        proc = subprocess.Popen([hermes, "gateway", "run"], env=env, cwd=home, stdin=subprocess.DEVNULL, stdout=log,
-                                stderr=subprocess.STDOUT, start_new_session=True)
 
         class W:
             pass
         w = W()
+
+        def start() -> None:
+            served = wa.served
+            w.proc = subprocess.Popen([hermes, "gateway", "run"], env=env, cwd=home, stdin=subprocess.DEVNULL,
+                                      stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            assert not linked or wa.wait_for(lambda b: b.served > served, 120), fail("el gateway no tomó el puente")
+            assert wa.wait_for(lambda b: _up(f"http://127.0.0.1:{port}/health"), 60), \
+                fail("la web de Anton no arrancó")
+
+        def stop() -> None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(w.proc.pid, signal.SIGTERM)
+            try:
+                w.proc.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                os.killpg(w.proc.pid, signal.SIGKILL)
+                w.proc.wait()
+
+        def deploy(source: Path) -> None:
+            stop()
+            install(source)
+            start()
+
         w.wa, w.llm, w.home, w.port, w.db = wa, llm, hermes_home, port, hermes_home / "anton" / "anton.db"
-        w.t3, w.spare, w.x = t3, spare, x
+        w.github, w.t3, w.spare, w.x, w.groq, w.ears = github, t3, spare, x, groq, ears / "plan.json"
         w.log = tmp_path / "gateway.log"
 
         def fail(message: str) -> str:
@@ -326,24 +466,29 @@ def world(tmp_path: Path, linked: bool = True):
             assert got, fail(f"nadie contestó a «{text}»")
             return got
 
-        w.fail, w.say = fail, say
+        w.fail, w.say, w.deploy = fail, say, deploy
         try:
-            assert not linked or wa.wait_for(lambda b: b.served >= 2, 120), fail("el gateway no tomó el puente")
-            assert wa.wait_for(lambda b: _up(f"http://127.0.0.1:{port}/health"), 60), \
-                fail("la web de Anton no arrancó")
+            start()
             yield w
         finally:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGTERM)
-            try:
-                proc.wait(timeout=60)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
+            stop()
             log.close()
 
 
 def text_of(messages: list[dict]) -> str:
     return "\n".join(m.get("message", "") for m in messages)
+
+
+def assert_whole(parts: list[dict], text: str, opening: str = "") -> None:
+    texts = [p["message"] for p in parts]
+    total = len(texts)
+    assert total > 2 and all(len(t.encode("utf-16-le")) // 2 <= 4096 for t in texts), [len(t) for t in texts]
+    assert all(t.endswith(f" ({n}/{total})") for n, t in enumerate(texts, 1)), [t[-20:] for t in texts]
+    assert all(t.count("```") % 2 == 0 for t in texts), "un bloque de código no queda abierto entre partes"
+    assert texts[0].startswith(opening) and (not opening or text_of(parts).count(opening) == 1), texts[0][:200]
+    received = " ".join(t.rsplit(" (", 1)[0] for t in texts).replace("```", " ").split()
+    written = text.replace("```", " ").split()
+    assert received[-len(written):] == written
 
 
 def test_anton(tmp_path):
@@ -396,8 +541,8 @@ def test_anton(tmp_path):
                  "add": ["Avisar cumpleaños"], "fix": "Marta no es profe, es la tutora", "mode": "normal",
                  "color": "#FFD84D"}
         mark = len(wa.sent)
-        status, _ = _http("POST", f"http://127.0.0.1:{w.port}/g/api/save/{snapshot['box']}", saved)
-        assert status == 200, status
+        status, done = _http("POST", f"http://127.0.0.1:{w.port}/g/api/save/{snapshot['box']}", saved)
+        assert (status, done) == (200, {"ok": True, "told": True}), done
         told = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Desde hoy me encargo" in m["message"]], 30)
         assert told and "Avisar cumpleaños" in told[0]["message"] and "tutora" in told[0]["message"] \
             and "paseo" not in told[0]["message"], fail(f"lo que guardó la admin: {told}")
@@ -424,6 +569,7 @@ def test_anton(tmp_path):
         button = next(m for m in got if m["path"] == "send-url-button")
         built = _page(button["url"])
         assert built["k"] == "page" and built["c"] == "#FFD84D" and built["s"][0]["type"] == "calendar", built
+        assert button["buttonText"] == "📅 Ver las fechas", button
 
         mark = len(wa.sent)
         said = text_of(say(GROUP, MATEO, "@anton cuánto saqué en el taller 3?", "Mateo", group=True))
@@ -437,21 +583,6 @@ def test_anton(tmp_path):
         assert told == "Organiza @Marta", fail(f"Anton nombra a la gente, no números: {told}")
         say(GROUP, LEO, "@anton ya mátate", "Leo", group=True, expect=0)
 
-        note = w.home / "cache" / "audio" / f"audio_{uuid.uuid4().hex[:12]}.wav"
-        note.parent.mkdir(parents=True, exist_ok=True)
-        with wave.open(str(note), "wb") as audio:
-            audio.setnchannels(1)
-            audio.setsampwidth(2)
-            audio.setframerate(16000)
-            audio.writeframes(b"\0\0" * 1600)
-        mark = len(wa.sent)
-        wa.voice(LEO, LEO, note, name="Leo")
-        wa.wait_for(lambda b: b.sent_to(LEO, mark), 60)
-        time.sleep(3)
-        listened = wa.sent_to(LEO, mark)
-        assert listened and "cuota del paseo" in text_of(listened) and \
-            not any(m["message"].startswith("🎙") for m in listened), fail(f"una nota de voz se entiende sin eco: {listened}")
-
         mine = text_of(say(LEO, LEO, "qué tengo?", "Leo"))
         assert "Curso de prueba" in mine, fail(f"su chat privado junta sus grupos: {mine}")
 
@@ -464,6 +595,19 @@ def test_anton(tmp_path):
         refused = text_of(say(LEO, LEO, "pásale a este número que no voy", "Leo"))
         assert "no encuentro" in refused and not wa.sent_to("593999999999@s.whatsapp.net", mark), \
             fail(f"un recado solo va a alguien de sus grupos: {refused}")
+
+        before, mark = len(llm.requests), len(wa.sent)
+        for text in ("oye", "una cosa", "me lees?"):
+            wa.say(LEO, LEO, text, name="Leo")
+            time.sleep(0.15)
+        assert wa.wait_for(lambda b: b.sent_to(LEO, mark), 60), fail("nadie contestó una ráfaga")
+        polls = wa.served
+        time.sleep(5)
+        turns = [said for r in llm.requests[before:] if r.get("tools")
+                 and "chat privado de Leo" in (said := flatten(r["messages"][-1]["content"]))]
+        assert len(turns) == 1 and all(text in turns[0] for text in ("oye", "una cosa", "me lees?")), \
+            fail(f"lo que alguien manda seguido es un solo turno: {turns}")
+        assert wa.served - polls <= 2, fail("Hermes pregunta cada segundo si hay mensajes")
 
         forwarded = w.home / "cache" / "documents" / f"doc_{uuid.uuid4().hex[:12]}_WhatsApp_Chat_-_Curso_de_prueba.zip"
         with zipfile.ZipFile(forwarded, "w") as zf:
@@ -480,7 +624,7 @@ def test_anton(tmp_path):
         mark = len(wa.sent)
         wa.document(LEO, LEO, stranger, name="Leo")
         refused = wa.wait_for(lambda b: b.sent_to(LEO, mark), 30)
-        assert refused and "no estoy en ese grupo" in refused[0]["message"], fail(f"chat de otro grupo: {refused}")
+        assert refused and "ahí no estamos los dos" in refused[0]["message"], fail(f"chat de otro grupo: {refused}")
 
         say(PASEO, MARTA, "@anton hola", "Marta", group=True)
         shared = w.home / "platforms" / "whatsapp" / "anton-history" / "paseo.json"
@@ -490,7 +634,9 @@ def test_anton(tmp_path):
         before, mark = len(llm.requests), len(wa.sent)
         wa.event(CAMILA, CAMILA, "anton_history", f"[anton history] {shared}")
         time.sleep(4)
-        assert len(llm.requests) == before and not wa.sent_to(CAMILA, mark), "un historial fuera de un grupo no va al modelo"
+        turns = [said for r in llm.requests[before:] if "Eres **Anton**" in json.dumps(r, ensure_ascii=False)
+                 and "@anton hola" not in (said := flatten(r["messages"][-1]["content"]))]
+        assert not turns and not wa.sent_to(CAMILA, mark), fail(f"un historial fuera de un grupo no va al modelo: {turns}")
         mark = len(wa.sent)
         wa.event(PASEO, CAMILA, "anton_history", f"[anton history] {shared}")
         read = wa.wait_for(lambda b: [m for m in b.sent_to(PASEO, mark) if "Esto entendí" in m["message"]], 180)
@@ -529,6 +675,15 @@ def test_anton(tmp_path):
             "SELECT data FROM groups WHERE chat = ?", (GROUP,)).fetchone()[0]).get("left_at"), 30), "sacado del grupo"
 
 
+def until_end(w, chat: str, act) -> list[dict]:
+    mark = len(w.wa.sent)
+    act()
+    assert w.wa.wait_for(lambda b: "Fin del informe." in text_of(b.sent_to(chat, mark)), 60), \
+        w.fail(f"el texto largo no llegó entero: {[m['message'][-40:] for m in w.wa.sent_to(chat, mark)]}")
+    time.sleep(3)
+    return w.wa.sent_to(chat, mark)
+
+
 def join(w) -> None:
     w.wa.admins[GROUP] = {MARTA}
     w.wa.subjects[GROUP] = "Curso de prueba"
@@ -549,8 +704,199 @@ def approve(w, button: dict) -> str:
         back = exc.headers["Location"]
     assert back.startswith(f"{PUBLIC}/agent/callback?"), back
     with urllib.request.urlopen(back.replace(PUBLIC, f"http://127.0.0.1:{w.port}"), timeout=20) as resp:
-        assert resp.status == 200 and "volver a WhatsApp" in resp.read().decode()
+        said = resp.read().decode()
+        assert resp.status == 200 and "Listo, ya quedó" in said and "anton-happy.svg" in said, said
+        assert f'href="https://wa.me/{FakeWhatsApp.BOT.split("@")[0]}"' in said, said
     return back
+
+
+def test_voice(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail = w.wa, w.say, w.fail
+        wa.admins[GROUP], wa.subjects[GROUP] = {MARTA}, "Curso de prueba"
+        audios = w.home / "cache" / "audio"
+        audios.mkdir(parents=True, exist_ok=True)
+
+        def record(seconds: int) -> Path:
+            note = audios / f"aud_{uuid.uuid4().hex[:12]}.ogg"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=300", "-t", str(seconds),
+                            "-ar", "16000", "-ac", "1", "-c:a", "libopus", "-b:a", "16k", str(note)], check=True)
+            return note
+
+        def read_by_the_model(chat: str, mark: int) -> str:
+            assert wa.wait_for(lambda b: b.sent_to(chat, mark), 60), fail("nadie contestó al audio")
+            users = [flatten(m["content"]) for r in w.llm.requests for m in r["messages"] if m["role"] == "user"]
+            return "\n".join(u for u in users if "audio" in u)
+
+        def journal(key: str) -> str:
+            with sqlite3.connect(w.db) as conn:
+                rows = conn.execute("SELECT text FROM messages WHERE key = ?", (key,)).fetchall()
+                assert len(rows) == 1, rows
+                return rows[0][0]
+
+        w.groq.says = "Oye, anota la cuota del paseo."
+        mark = len(wa.sent)
+        wa.voice(LEO, LEO, record(12), name="Leo")
+        seen = read_by_the_model(LEO, mark)
+        assert "[audio transcrito, 0:12] Oye, anota la cuota del paseo." in seen and "Gracias por ver" not in seen, seen
+        assert "cuota del paseo" in text_of(wa.sent_to(LEO, mark)) and len(wa.sent_to(LEO, mark)) == 1, wa.sent_to(LEO, mark)
+        upload = w.groq.uploads[0]
+        assert upload["path"] == "/audio/transcriptions" and upload["key"] == "Bearer e2e-groq" \
+            and b"whisper-large-v3-turbo" in upload["body"] and b"RIFF" in upload["body"]
+
+        w.groq.says = "Marta trae la parrilla el sábado."
+        mark, asked, clip = len(wa.sent), len(w.llm.requests), record(3)
+        overheard = wa.voice(GROUP, CAMILA, clip, name="Camila", group=True)
+        time.sleep(6)
+        assert not wa.sent_to(GROUP, mark) and len(w.llm.requests) == asked, "un audio que no llama a Anton no se contesta"
+        assert journal(overheard) == "[audio transcrito, 0:03] Marta trae la parrilla el sábado."
+        with sqlite3.connect(w.db) as conn:
+            found = conn.execute("SELECT rowid FROM messages_fts WHERE messages_fts MATCH 'parrilla'").fetchall()
+            pending = conn.execute("SELECT rowid FROM messages_fts WHERE messages_fts MATCH 'todavía'").fetchall()
+        assert len(found) == 1 and not pending, (found, pending)
+
+        uploads = len(w.groq.uploads)
+        wa.about_voice(GROUP, LEO, "@anton qué opina de este audio?", CAMILA, overheard, clip, name="Leo")
+        quoted = text_of(wa.wait_for(lambda b: b.sent_to(GROUP, mark), 60) or [])
+        assert "[audio citado transcrito, 0:03] Marta trae la parrilla" in quoted, fail(f"audio citado: {quoted}")
+        assert len(w.groq.uploads) == uploads, "un audio ya transcrito no se transcribe otra vez"
+
+        w.groq.down = True
+        w.ears.write_text(json.dumps({"text": "Hey Anton, who is coming?", "language": "en", "wait": 15}))
+        mark = len(wa.sent)
+        slow = wa.voice(GROUP, LEO, record(5), name="Leo", group=True)
+        time.sleep(2)
+        told = text_of(say(GROUP, MATEO, "@anton quién organiza?", "Mateo", group=True))
+        assert "Organiza" in told and "sin transcribir" in journal(slow), \
+            fail(f"un audio lento no frena al grupo: {told} / {journal(slow)}")
+        assert wa.wait_for(lambda b: len(b.sent_to(GROUP, mark)) >= 2, 60), fail("el audio en inglés llama a Anton")
+        assert "[audio transcrito, 0:05, en inglés] Hey Anton, who is coming?" in read_by_the_model(GROUP, mark)
+
+        w.ears.write_text(json.dumps({"broken": True}))
+        for clip, reason in ((record(2), "la transcripción no está disponible ahora"),
+                             (record(302), "dura más de 5 minutos"), (audios / "aud_lost.ogg", "no se pudo descargar")):
+            mark = len(wa.sent)
+            wa.voice(CAMILA, CAMILA, clip, name="Camila", kind="audio")
+            assert f"[audio sin transcribir: {reason}]" in read_by_the_model(CAMILA, mark), fail(reason)
+
+        state = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)[1]["voice"]
+        assert state["groq_key"] is True and state["providers"] == ["groq", "local"] \
+            and state["last"]["problem"] == "no se pudo descargar" and "e2e-groq" not in json.dumps(state), state
+
+
+def test_group_admin(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail = w.wa, w.say, w.fail
+        join(w)
+        wa.admins[GROUP] |= {CAMILA}
+
+        def orders(since: int = 0) -> list[dict]:
+            return [{k: v for k, v in m.items() if k not in ("path", "messageId", "chatId")}
+                    for m in wa.sent_to(GROUP, since, ("anton/moderate",))]
+
+        def ask(sender: str, name: str, text: str, reply_to=None) -> dict:
+            mark = len(wa.sent)
+            wa.say(GROUP, sender, text, name=name, group=True, reply_to=reply_to)
+            polls = wa.wait_for(lambda b: b.polls_to(GROUP, mark), 60)
+            assert polls, fail(f"«{text}» pide confirmación: {wa.sent_to(GROUP, mark)}")
+            time.sleep(3)
+            assert not orders(mark) and not wa.sent_to(GROUP, mark), fail(f"nada pasa antes de confirmar: {wa.sent[mark:]}")
+            return polls[0]
+
+        def vote(sender: str, poll: dict, option: int, *, answers: bool = True) -> str:
+            mark = len(wa.sent)
+            wa.vote(GROUP, sender, poll["messageId"], poll["options"][option])
+            if not answers:
+                time.sleep(4)
+                assert not wa.sent[mark:], fail(f"ese voto no cuenta: {wa.sent[mark:]}")
+                return ""
+            told = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 30)
+            assert told, fail("nadie supo qué pasó con el voto")
+            return told[0]["message"]
+
+        def spam(text: str) -> tuple[str, str, str]:
+            return wa.say(GROUP, LEO, text, name="Leo", group=True), LEO, text
+
+        wa.say(GROUP, CAMILA, "buenos días", name="Camila", group=True)
+        first = spam("gana plata fácil entrando aquí")
+        mark = len(wa.sent)
+        wa.say(GROUP, MARTA, "@anton borra este mensaje", name="Marta", group=True, reply_to=first)
+        told = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 60)
+        assert told and "no soy admin de este grupo" in told[0]["message"] and not wa.polls_to(GROUP, mark), \
+            fail(f"sin ser admin lo dice: {told}")
+
+        def told_about_admins(sender: str, name: str, text: str) -> str:
+            mark = len(w.llm.requests)
+            say(GROUP, sender, text, name, group=True)
+            asked = next(r for r in w.llm.requests[mark:] if text in flatten(r["messages"][-1]["content"]))
+            return next(ln for ln in flatten(asked["messages"][-1]["content"]).splitlines() if ln.startswith("Te escribe:"))
+
+        assert "Tú no eres admin." in told_about_admins(MARTA, "Marta", "@anton sigues ahí?")
+        wa.admins[GROUP] |= {FakeWhatsApp.BOT}
+        mark = len(wa.sent)
+        wa.event(GROUP, MARTA, "anton_admins", "[anton admins]")
+        time.sleep(3)
+        assert not wa.sent[mark:], fail(f"un cambio de admins no se comenta: {wa.sent[mark:]}")
+        line = told_about_admins(MARTA, "Marta", "@anton y ahora?")
+        assert "Tú eres admin." in line and "+" not in line, fail(f"apenas lo hacen admin lo sabe: {line}")
+        poll = ask(MARTA, "Marta", "@anton borra este mensaje", reply_to=(first[0], LEO, "otro texto falsificado"))
+        assert all(part in poll["question"] for part in ("Marta, ¿confirmas?", "borrar para todos", "Leo", "gana plata fácil",
+                                                         "«Curso de prueba»", "Caduca en 10 min")), poll
+        assert "falsificado" not in poll["question"] and len(poll["question"]) <= 255
+        refused = vote(CAMILA, poll, 0)
+        assert "solo cuenta el sí de Marta" in refused and not orders(), fail(f"otra admin no confirma por ella: {refused}")
+        vote(LEO, poll, 0, answers=False)
+        vote(FakeWhatsApp.BOT, poll, 0, answers=False)
+        done = vote(MARTA, poll, 0)
+        assert "Borré el mensaje de Leo" in done and "confirmó Marta" in done and "gana plata" not in done, done
+        assert orders() == [{"action": "delete", "target": first[0], "author": LEO, "mine": False},
+                            {"action": "delete", "target": poll["messageId"], "mine": True}], orders()
+        vote(MARTA, poll, 0, answers=False)
+        with sqlite3.connect(w.db) as conn:
+            assert not conn.execute("SELECT 1 FROM messages WHERE text LIKE '%gana plata%'").fetchall()
+
+        spam("compren la rifa")
+        poll = ask(MARTA, "Marta", "@anton borra lo de la rifa")
+        assert "compren la rifa" in poll["question"], poll
+        mark = len(wa.sent)
+        assert "Cancelado" in vote(MARTA, poll, 1) and not orders(mark)
+        vote(MARTA, poll, 0, answers=False)
+
+        say(GROUP, MARTA, "@anton modo yolo", "Marta", group=True)
+        poll = ask(LEO, "Leo", "@anton saca a Camila del grupo")
+        assert "Leo pide sacar a Camila" in poll["question"] and "Decide un admin" in poll["question"], poll
+        mark = len(wa.sent)
+        assert "solo cuenta el sí de un admin" in vote(LEO, poll, 0) and not orders(mark)
+        quoted = (poll["messageId"], FakeWhatsApp.BOT, poll["question"])
+        wa.say(GROUP, LEO, "sí", name="Leo", group=True, reply_to=quoted)
+        time.sleep(4)
+        assert not orders(mark), fail("quien no es admin tampoco confirma escribiendo")
+        wa.say(GROUP, MARTA, "Sí", name="Marta", group=True, reply_to=quoted)
+        done = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Listo" in m["message"]], 30)
+        assert done and "Saqué a Camila" in done[0]["message"] and "Lo pidió Leo y lo aprobó Marta" in done[0]["message"], \
+            fail(f"responder «sí» a la encuesta también confirma: {done}")
+        assert orders(mark) == [{"action": "remove", "person": CAMILA}], orders(mark)
+
+        wa.refusal = {"status": 403, "error": "forbidden"}
+        poll = ask(MARTA, "Marta", "@anton agrega a mi prima")
+        assert "+593970000055" in poll["question"], poll
+        assert "No pude agregar" in (told := vote(MARTA, poll, 0)) and "privacidad" in told, told
+        wa.refusal = None
+
+        poll = ask(MARTA, "Marta", "@anton ponle Curso B al grupo")
+        wa.admins[GROUP] -= {MARTA}
+        mark = len(wa.sent)
+        assert "tiene que ser admin" in vote(MARTA, poll, 0) and not orders(mark), "quien dejó de ser admin no confirma"
+        wa.admins[GROUP] |= {MARTA}
+        _move_clock(w.home, 660)
+        mark = len(wa.sent)
+        assert "ya caducó" in vote(MARTA, poll, 0) and not orders(mark), "una confirmación vieja no vale"
+
+        assert _http("GET", f"http://127.0.0.1:{w.port}/admin/actions")[0] == 404
+        actions = _http("GET", f"http://127.0.0.1:{w.port}/admin/actions", key=ADMIN_KEY)[1]["actions"]
+        assert [a["state"] for a in reversed(actions)] == ["done", "cancelled", "done", "failed", "expired"], actions
+        assert [e["event"] for e in actions[-1]["log"]] == ["asked", "ignored", "ignored", "confirmed", "done"], actions[-1]
+        assert actions[-1]["log"][3]["name"] == "Marta" and "gana plata fácil" in actions[-1]["log"][0]["detail"]
 
 
 def test_reminders(tmp_path):
@@ -558,17 +904,204 @@ def test_reminders(tmp_path):
         wa, say, fail, llm = w.wa, w.say, w.fail, w.llm
         join(w)
 
-        due = (datetime.now(TZ) + timedelta(minutes=2)).replace(second=0, microsecond=0)
+        due = (datetime.now(TZ) + timedelta(minutes=10)).replace(second=0, microsecond=0)
         llm.script.next_minute = due.strftime("%Y-%m-%d %H:%M")
         confirm = text_of(say(GROUP, MARTA, "@anton recuérdanos traer la cuota", "Marta", group=True))
         assert "Programado" in confirm, fail(f"recordatorio: {confirm}")
         promised = text_of(say(LEO, LEO, "recuérdame lo de la cuota", "Leo"))
         assert "Programado" in promised, fail(f"recordatorio por privado: {promised}")
         mark = len(wa.sent)
-        ring = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if m["message"].startswith("⏰")], 200)
+        _move_clock(w.home, (due - datetime.now(TZ)).total_seconds() - 5)
+        time.sleep(3)
+        assert not wa.sent[mark:], fail(f"un recordatorio no sale antes de su hora: {wa.sent[mark:]}")
+        ring = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if m["message"].startswith("⏰")], 30)
         assert ring and "cuota" in ring[0]["message"], fail(f"el recordatorio sale a su hora: {ring}")
         mine_ring = wa.wait_for(lambda b: [m for m in b.sent_to(LEO, mark) if m["message"].startswith("⏰")], 30)
         assert mine_ring and "ya pagaste" in mine_ring[0]["message"], fail(f"el recordatorio privado: {mine_ring}")
+
+
+def test_games(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail = w.wa, w.say, w.fail
+        join(w)
+        wa.subjects[PASEO] = "Paseo de fin de año"
+        web = f"http://127.0.0.1:{w.port}/g/"
+
+        def play(chat: str, text: str) -> dict:
+            asked = len(w.llm.requests)
+            got = say(chat, LEO, text, "Leo", group=True)
+            assert [m["path"] for m in got] == ["send-url-button"], fail(f"«{text}» manda el juego: {got}")
+            assert len(w.llm.requests) == asked, f"«{text}» no pasa por el modelo"
+            return got[0]
+
+        button = play(GROUP, "@anton pon el dino")
+        dino = _page(button["url"])
+        assert dino["k"] == "dino" and dino["g"] == "Curso de prueba" and "ranking" in button["message"], button
+        for text in ("Anton, manda el dino porfa", f"@{wa.BOT_LID.split('@')[0]} pon el dino", "@anton Pon el juego del dino 🦖"):
+            assert _page(play(GROUP, text)["url"]) == dino, text
+        older = _page(play(GROUP, "@anton pon el de ¿qué fue primero?")["url"])
+        rather = _page(play(GROUP, "@anton pon qué prefieres")["url"])
+        spicy = _page(play(GROUP, "@anton pon qué prefieres lámpara")["url"])
+        assert [older["k"], rather["k"], rather["deck"], spicy["k"], spicy["deck"]] == ["older", "rather", "normal", "rather", "spicy"]
+        menu = _page(play(GROUP, "@anton pon los minijuegos")["url"])
+        assert [(g["k"], g.get("deck"), g["board"]) for g in menu["games"]] == [
+            ("dino", None, dino["board"]), ("older", None, older["board"]), ("rather", "normal", rather["board"])], \
+            f"el menú lleva los juegos de este grupo y no la versión lámpara: {menu}"
+        for game in (dino, older, rather, spicy):
+            assert game["games"] == menu["games"], f"desde cada juego se vuelve al menú: {game}"
+
+        other_ask = text_of(say(GROUP, LEO, "@anton pon el dino en el arcade", "Leo", group=True))
+        assert other_ask == "Eso va al arcade.", fail(f"otro encargo sobre el dino sí lo piensa el modelo: {other_ask}")
+        chosen = say(GROUP, LEO, "@anton mándanos un juego", "Leo", group=True, expect=2)
+        assert _page(next(m for m in chosen if m["path"] == "send-url-button")["url"]) == menu
+
+        def fetch(name: str, **headers) -> tuple[int, dict, bytes]:
+            try:
+                with urllib.request.urlopen(urllib.request.Request(web + name, headers=headers), timeout=20) as resp:
+                    return resp.status, resp.headers, resp.read()
+            except urllib.error.HTTPError as exc:
+                return exc.code, exc.headers, exc.read()
+
+        loaded, pending = {}, {("", ""), ("finance.html", "")}
+        while pending:
+            name, version = pending.pop()
+            status, headers, body = fetch(f"{name}?v={version}" if version else name)
+            assert status == 200, name
+            assert headers["Cache-Control"] == ("public, max-age=31536000, immutable" if version else "public, max-age=300"), name
+            assert not version or version == hashlib.sha256(body).hexdigest()[:12], \
+                f"la dirección de {name} cambia cuando cambia algo de lo que carga"
+            assert loaded.setdefault(name, version) == version, f"todos piden la misma versión de {name}"
+            pending |= {(n.decode(), v.decode()) for n, v in re.findall(rb"((?:[\w-]+/)*[\w-]+\.\w+)\?v=(\w+)", body)} - loaded.items()
+        assert {"ui.js", "page.js", "quiz.js", "config.js", "dino.js", "older.js", "rather.js", "games.js", "finance.js",
+                "older.json", "rather.json", "fonts/google-sans-flex-latin.woff2"} <= loaded.keys(), \
+            f"la página carga sus pantallas: {loaded}"
+        whole = fetch("app.css")[2]
+        status, headers, body = fetch("app.css", **{"Accept-Encoding": "gzip"})
+        assert headers["Content-Encoding"] == "gzip" and len(body) < len(whole) / 2 and gzip.decompress(body) == whole
+        assert fetch("app.css", **{"If-None-Match": headers["ETag"]})[::2] == (304, b"")
+        assert fetch("app.css?v=11")[1]["Cache-Control"] == "no-cache", "una versión que ya no es no se guarda"
+        for face in ("anton", "anton-happy", "anton-oops"):
+            assert "<svg" in _http("GET", f"{web}{face}.svg")[1]["text"], face
+        cards = _http("GET", f"{web}older.json")[1]
+        assert len(cards) > 300 and all(len(c) in (4, 5) and type(c[3]) is int for c in cards)
+
+        ranking = f"{web}api/scores/{dino['board']}"
+        assert _http("GET", ranking) == (200, {"rows": []})
+        for name, score in (("Leo", 120), ("Camila", 300), ("  LEO ", 450), ("Leo", 90)):
+            assert _http("POST", ranking, {"name": name, "score": score})[0] == 200
+        top = [{"name": "LEO", "score": 450}, {"name": "Camila", "score": 300}]
+        assert _http("GET", ranking) == (200, {"rows": top}), "queda el mejor puntaje de cada quien"
+        for bad in ({"name": "Leo"}, {"name": " ", "score": 5}, {"name": "Leo", "score": 100000},
+                    {"name": "Leo", "score": True}, {"name": "Leo", "score": "9"}):
+            assert _http("POST", ranking, bad)[0] == 400, bad
+        assert _http("GET", ranking[:-4] + "nope")[0] == 400
+
+        streaks = f"{web}api/scores/{older['board']}"
+        assert _http("GET", streaks) == (200, {"rows": []}), "cada juego tiene su ranking"
+        assert _http("POST", streaks, {"name": "Camila", "score": 12}) == (200, {"rows": [{"name": "Camila", "score": 12}]})
+        assert _http("POST", streaks, {"name": "Camila", "score": 1000})[0] == 400
+        told = text_of(say(GROUP, MARTA, "@anton quién va ganando en el dino?", "Marta", group=True))
+        assert told == ("Ranking de «Dino» en este grupo:\n1. LEO: 450\n2. Camila: 300\n\n"
+                        "Ranking de «¿Qué fue primero?» en este grupo:\n1. Camila: 12"), fail(f"Anton sabe los rankings: {told}")
+
+        votes = f"{web}api/picks/{rather['board']}"
+        assert _http("GET", votes) == (200, {"picks": {}})
+        for name, pick in (("Leo", 0), ("Camila", 1), ("leo", 1)):
+            assert _http("POST", votes, {"name": name, "question": "fly-invisible", "pick": pick})[0] == 200
+        assert _http("GET", votes) == (200, {"picks": {"fly-invisible": {"names": [[], ["Camila", "leo"]]}}}), \
+            "cada quien tiene un voto, el último, y se ve quién eligió qué"
+        for bad in ({"name": "Leo", "question": "cake", "pick": 0}, {"name": "Leo", "question": "fly-invisible", "pick": 2},
+                    {"name": "", "question": "fly-invisible", "pick": 0}, {"name": "Leo", "question": "fly-invisible", "pick": True}):
+            assert _http("POST", votes, bad)[0] == 400, bad
+        assert _http("GET", votes.replace("picks", "scores"))[0] == 400 and _http("GET", ranking.replace("scores", "picks"))[0] == 400
+
+        secret = f"{web}api/picks/{spicy['board']}"
+        for device, pick in (("a1", 0), ("b2", 1)):
+            assert _http("POST", secret, {"name": "Leo", "device": device, "question": "cake", "pick": pick}) == (
+                200, {"picks": {}}), "con menos de 3 votos no se dice nada"
+        assert _http("POST", secret, {"device": "c3", "question": "cake", "pick": 0}) == (
+            200, {"picks": {"cake": {"counts": [2, 1]}}}), "la versión lámpara solo cuenta"
+        with sqlite3.connect(w.db) as conn:
+            assert not conn.execute("SELECT 1 FROM game_picks WHERE game = 'rather_spicy' AND name <> ''").fetchone(), \
+                "ni la base guarda de quién es un voto lámpara"
+
+        assert _page(play(GROUP, "@anton pon el dino")["url"])["board"] == dino["board"], "el grupo conserva su ranking"
+        elsewhere = _page(play(PASEO, "@anton pon el dino")["url"])["board"]
+        assert _http("GET", f"{web}api/scores/{elsewhere}") == (200, {"rows": []}), "cada grupo tiene su ranking"
+
+
+def test_deploy(tmp_path):
+    with world(tmp_path) as w:
+        join(w)
+        assert "Aquí estoy" in text_of(w.say(GROUP, LEO, "@anton hola", "Leo", group=True))
+
+        w.wa.admins[GROUP] |= {FakeWhatsApp.BOT}
+        with sqlite3.connect(w.db) as conn:
+            data = json.loads(conn.execute("SELECT data FROM groups WHERE chat = ?", (GROUP,)).fetchone()[0])
+            own = [FakeWhatsApp.BOT.split("@")[0], FakeWhatsApp.BOT_LID.split("@")[0]]
+            data["admins"] = {"ids": sorted([MARTA.split("@")[0], *own]), "at": datetime.now(TZ).isoformat()}
+            data["participants"] = [{"ids": own, "admin": True}, {"ids": [MARTA.split("@")[0]], "admin": True}]
+            data["brain"] = "Marta es la tutora. " * 299 + "Camila lleva la plata."
+            conn.execute("UPDATE groups SET data = ? WHERE chat = ?", (json.dumps(data), GROUP))
+            conn.executescript("""
+                DROP TABLE game_boards; DROP TABLE game_scores; DROP TABLE game_picks;
+                ALTER TABLE finance_mails DROP COLUMN reader; ALTER TABLE finance_mails DROP COLUMN asked;
+                ALTER TABLE agent_threads DROP COLUMN said; ALTER TABLE agent_threads DROP COLUMN next;
+                ALTER TABLE agent_asks DROP COLUMN title; ALTER TABLE agent_asks DROP COLUMN thread;
+                ALTER TABLE agent_guests DROP COLUMN org; ALTER TABLE agent_threads DROP COLUMN repo;
+                ALTER TABLE agent_asks DROP COLUMN repo;
+                ALTER TABLE agent_asks ADD COLUMN follow_up INTEGER NOT NULL DEFAULT 0;
+                INSERT INTO agent_threads(id, person, base, asker, chat, title, at)
+                  VALUES ('thread-before', 'leo', 'http://before', 'leo', 'g', 'Antes', '2026-12-20T00:00:00+00:00');
+                INSERT INTO agent_asks(person, chat, request, follow_up, at)
+                  VALUES ('leo', 'g', 'sigue', 1, '2026-12-20T00:00:00+00:00');
+                CREATE TABLE dino_boards (chat TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE);
+                CREATE TABLE dino_scores (chat TEXT NOT NULL, player TEXT NOT NULL, name TEXT NOT NULL,
+                  score INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY(chat, player));
+                PRAGMA user_version = 1;""")
+            conn.execute("INSERT INTO dino_boards VALUES (?, 'board-from-before')", (GROUP,))
+            conn.execute("INSERT INTO dino_scores VALUES (?, 'leo', 'Leo', 777, '2026-12-20T00:00:00+00:00')", (GROUP,))
+
+        newer = tmp_path / "newer"
+        shutil.copytree(REPO / "anton", newer / "anton", ignore=shutil.ignore_patterns("__pycache__"))
+        for file, old, new in (("soul/SKILL.md", "# Anton en un grupo", "# Anton en un grupo\n\nInstrucción recién publicada."),
+                               ("tools.py", "Pregunta algo al grupo con una encuesta", "Herramienta recién publicada")):
+            text = (newer / "anton" / file).read_text(encoding="utf-8")
+            assert old in text, file
+            (newer / "anton" / file).write_text(text.replace(old, new, 1), encoding="utf-8")
+        spilled = w.home / "hook_outputs" / "before" / "chat.txt"
+        spilled.parent.mkdir(parents=True)
+        spilled.write_text("lo que se dijo en el grupo", encoding="utf-8")
+        w.deploy(newer)
+        assert not spilled.exists(), "las copias del chat que Hermes dejó en disco no se quedan"
+
+        for n in range(39):
+            w.wa.say(GROUP, CAMILA, f"Mensaje largo {n:02d}. " + "x" * 480, name="Camila", group=True)
+        mark = len(w.llm.requests)
+        assert "Aquí estoy" in text_of(w.say(GROUP, LEO, "@anton sigues ahí?", "Leo", group=True))
+        asked = next(r for r in w.llm.requests[mark:] if "sigues ahí?" in json.dumps(r["messages"], ensure_ascii=False))
+        system = "\n".join(flatten(m["content"]) for m in asked["messages"] if m["role"] == "system")
+        assert "Instrucción recién publicada." in system, w.fail("el chat abierto sigue con las instrucciones viejas")
+        assert "Herramienta recién publicada" in json.dumps(asked["tools"], ensure_ascii=False), \
+            w.fail("el chat abierto sigue con las herramientas viejas")
+        assert any("hola" in flatten(m["content"]) for m in asked["messages"] if m["role"] == "user"), \
+            w.fail("el chat abierto perdió lo conversado")
+        now = flatten(asked["messages"][-1]["content"])
+        assert "Tú eres admin." in now and own[0] not in now, w.fail(f"los admins que guardó la versión anterior: {now}")
+        assert "Camila lleva la plata." in now and all(f"Mensaje largo {n:02d}" in now for n in range(39)), \
+            w.fail(f"un grupo con mucho que leer le llega entero al modelo: {len(now)} caracteres")
+        sent = sorted(tool["function"]["name"] for tool in asked["tools"])
+        shown = next(g for g in _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)[1]["groups"]
+                     if g["name"] == "Curso de prueba")
+        assert "group_admin" in sent and shown["model_tools"] == sent and shown["anton_is_admin"] is True, shown
+
+        kept = f"http://127.0.0.1:{w.port}/g/api/scores/board-from-before"
+        assert _http("GET", kept) == (200, {"rows": [{"name": "Leo", "score": 777}]}), "el ranking del dino de antes sigue"
+        with sqlite3.connect(w.db) as conn:
+            assert "thread" in [c[1] for c in conn.execute("PRAGMA table_info(agent_asks)")], "los pedidos guardados siguen"
+            assert conn.execute("SELECT title, said FROM agent_threads").fetchall() == [("Antes", "")]
+        button = w.say(GROUP, LEO, "@anton pon el dino", "Leo", group=True)[0]
+        assert _page(button["url"])["board"] == "board-from-before", "los botones del dino ya enviados siguen sirviendo"
 
 
 def test_threads(tmp_path):
@@ -591,7 +1124,7 @@ def test_threads(tmp_path):
         assert linked and "quedó vinculado" in linked[0]["message"] and "Ya puedes pedirme hilos" in \
             linked[0]["message"], fail(f"confirmación por privado: {linked}")
         stale = _http("GET", f"http://127.0.0.1:{w.port}/agent/callback?{urlsplit(back).query}")
-        assert stale[0] == 400, "un enlace de vincular sirve una vez"
+        assert stale[0] == 400 and "Este enlace ya se usó o venció" in stale[1]["text"], "un enlace de vincular sirve una vez"
 
         leo = text_of(say(GROUP, LEO, "@anton lanza un hilo para hacer la página del paseo", "Leo", group=True))
         assert "Pásame la dirección" in leo and "@anton" not in leo and not t3.threads, \
@@ -611,15 +1144,34 @@ def test_threads(tmp_path):
             fail(f"la pregunta del hilo llega al grupo: {asked}")
         time.sleep(3)
         assert len(wa.sent_to(GROUP, mark)) == 1, "la pregunta llega una sola vez"
+        assert len(t3.sessions) <= 1, fail(f"Anton cierra cada sesión que abre en T3 Code: {len(t3.sessions)} abiertas")
         say(GROUP, MARTA, "@anton dile al hilo que azul", "Marta", group=True)
         assert ("t3_thread_send", {"threadId": thread, "message": "Azul"}) in t3.calls, t3.calls
         mark = len(wa.sent)
         t3.finish(thread, "Listo: la página del paseo está en https://paseo.example.test, en azul.")
         done = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 30)
-        assert done and "Marta, tu hilo" in done[0]["message"] and "https://paseo.example.test" in done[0]["message"], \
+        assert done and f"@{MARTA.split('@')[0]}, terminó el hilo «Página del paseo»" in done[0]["message"] and \
+            done[0]["mentions"] == [MARTA] and "https://paseo.example.test" in done[0]["message"], \
             fail(f"el resultado vuelve al grupo: {done}")
         time.sleep(3)
         assert len(wa.sent_to(GROUP, mark)) == 1, "el resultado llega una sola vez"
+
+        assert_whole(until_end(w, GROUP, lambda: wa.say(GROUP, MARTA, "@anton cuéntalo todo", name="Marta", group=True)),
+                     LONG_TEXT)
+        say(GROUP, MARTA, "@anton dile al hilo que azul", "Marta", group=True)
+        result = f"a{'😀' * 300}\n\n{LONG_TEXT}"
+        assert_whole(until_end(w, GROUP, lambda: t3.finish(thread, result)), result,
+                     f"✅ @{MARTA.split('@')[0]}, terminó el hilo «")
+        say(GROUP, MARTA, "@anton dile al hilo que azul", "Marta", group=True)
+        result = f"https://paseo.example.test/pr/7\n\n{LONG_TEXT}"
+        mark = len(wa.sent)
+        t3.finish(thread, result)
+        brief = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 30)
+        assert brief and "Falta fusionar https://paseo.example.test/pr/7." in brief[0]["message"] and \
+            "Si quieres el detalle, pídemelo." in brief[0]["message"] and len(brief[0]["message"]) < 400, \
+            fail(f"un resultado largo llega resumido: {brief}")
+        assert_whole(until_end(w, GROUP, lambda: wa.say(GROUP, MARTA, "@anton dame el detalle", name="Marta",
+                                                        group=True)), result)
 
         t3.revoked.append(FakeT3.TOKEN)
         mark = len(wa.sent)
@@ -648,7 +1200,7 @@ def test_threads(tmp_path):
                                30)
         assert launched and len(t3.threads) == 3, fail(f"el encargo de Leo se lanza al aprobar: {launched}")
         t3.finish(list(t3.threads)[-1], "Listo, Leo.")
-        assert wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Leo, tu hilo" in m["message"]], 30)
+        assert wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "terminó el hilo" in m["message"] and m["mentions"] == [LEO]], 30)
 
         order = "@anton lanza un hilo para hacer la página del paseo"
         t3.down = True
@@ -691,6 +1243,103 @@ def test_threads(tmp_path):
         assert FakeT3.TOKEN not in w.log.read_text(errors="replace")
 
 
+def test_group_threads(tmp_path):
+    with world(tmp_path) as w:
+        wa, t3, say, fail = w.wa, w.t3, w.say, w.fail
+        join(w)
+        w.llm.script.t3 = t3.base
+        for person, name in ((MARTA, "Marta"), (MATEO, "Mateo"), (LEO, "Leo")):
+            wa.say(GROUP, person, "buenos días", name=name, group=True)
+        admin = f"http://127.0.0.1:{w.port}/admin/agent"
+        approve(w, {"message": _http("POST", admin, {"addresses": [t3.base]}, key=ADMIN_KEY)[1]["agents"][0]["url"]})
+        assert wa.wait_for(lambda b: [m for m in b.sent_to(CAPTAIN) if "quedó vinculado" in m["message"]], 30)
+        assert wa.wait_for(lambda b: _http("POST", f"{admin}/people", {"people": ["Marta", "Mateo"],
+                                                                        "organization": "Los-Del-Paseo"},
+                                           key=ADMIN_KEY)[0] == 200, 20), fail("permiso para Marta y Mateo")
+
+        def order(person: str, name: str, text: str) -> str:
+            return text_of(say(GROUP, person, f"@anton {text}", name, group=True))
+
+        def news(mark: int, words: str) -> dict:
+            got = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if words in m["message"]], 30)
+            assert got, fail(f"no llegó «{words}» al grupo: {wa.sent_to(GROUP, mark)}")
+            return got[0]
+
+        def sent_to(thread: str) -> list[str]:
+            return [a["message"] for n, a in t3.calls if n == "t3_thread_send" and a["threadId"] == thread]
+
+        assert "Lancé el hilo" in order(MATEO, "Mateo", "lanza un hilo para hacer la página del paseo en Los-Del-Paseo/web")
+        thread, = t3.threads
+        mark = len(wa.sent)
+        t3.finish(thread, "PR abierto, falta fusionarlo: https://paseo.example.test/pr/7")
+        news(mark, "terminó el hilo «Página del paseo»")
+        shown = order(LEO, "Leo", "qué hilos hay")
+        assert "Página del paseo" in shown and "falta fusionarlo" in shown and "lo pidió Mateo" in shown, fail(shown)
+        merged = order(MARTA, "Marta", "mergéalo")
+        assert "Se lo pasé a «Página del paseo»" in merged and list(t3.threads) == [thread] and \
+            sent_to(thread)[0].startswith("Fusiona el PR\n\nEste mensaje lo pidió por WhatsApp alguien que no es el dueño"), fail(f"otra persona del grupo sigue el mismo hilo: {merged}")
+        denied = order(LEO, "Leo", "mergéalo")
+        assert "no tiene permiso" in denied and len(sent_to(thread)) == 1 and len(t3.threads) == 1, fail(denied)
+
+        later = order(MATEO, "Mateo", "cuando termine, publícala")
+        assert "Guardado" in later and len(sent_to(thread)) == 1, fail(later)
+        assert "Publica la página" in order(LEO, "Leo", "qué hilos hay")
+        mark = len(wa.sent)
+        t3.finish(thread, "Fusionado.")
+        fused = news(mark, "Fusionado.")
+        assert "lo que quedó anotado" in fused["message"] and fused["mentions"] == [MARTA], fused
+        assert wa.wait_for(lambda b: [m.split("\n")[0] for m in sent_to(thread)[1:]] == ["Publica la página"], 30), fail(f"{sent_to(thread)}")
+        mark = len(wa.sent)
+        t3.finish(thread, "Publicada.")
+        assert "anotado" not in news(mark, "Publicada.")["message"]
+
+        order(MATEO, "Mateo", "lanza un hilo para hacer la página del paseo en Los-Del-Paseo/web")
+        other = list(t3.threads)[-1]
+        mark = len(wa.sent)
+        t3.crash(other, "Voy por la mitad.", "Process terminated by SIGKILL.")
+        fell = news(mark, "se cayó el hilo")
+        assert "SIGKILL" in fell["message"] and "retómalo" in fell["message"] and "terminó" not in fell["message"], fell
+        assert "¿cuál hilo?" in order(MARTA, "Marta", "mergéalo"), fail("con dos hilos y sin decir cuál, pregunta")
+        mark = len(wa.sent)
+        wa.say(GROUP, MARTA, "@anton retómalo", name="Marta", group=True,
+               reply_to=(fell["messageId"], FakeWhatsApp.BOT, fell["message"]))
+        news(mark, "Se lo pasé a")
+        assert sent_to(other)[0].startswith("Sigue donde quedaste") and len(t3.threads) == 2, fail("la respuesta va a ese hilo")
+        t3.finish(other, "Retomado y listo.")
+        news(mark, "Retomado y listo.")
+
+        mark = len(wa.sent)
+        t3.go_on_in_t3(other, "cámbialo", "Primera respuesta en T3.")
+        time.sleep(2)
+        t3.go_on_in_t3(other, "ahora fusiona", "Ya quedó fusionado desde T3.")
+        news(mark, "Ya quedó fusionado desde T3.")
+        time.sleep(3)
+        assert len(wa.sent_to(GROUP, mark)) == 1, fail(f"lo seguido en T3 llega una vez, al final: {wa.sent_to(GROUP, mark)}")
+
+        order(CAPTAIN, "Capi", "lanza un hilo para hacer la página del paseo")
+        captains = list(t3.threads)[-1]
+        with sqlite3.connect(w.db) as conn:
+            conn.execute("DELETE FROM agent_threads WHERE id <> ?", (captains,))
+        for words in ("retómalo", "cuando termine, publícala"):
+            refused = order(MARTA, "Marta", words)
+            assert "solo puedo trabajar para ti en repos de la organización Los-Del-Paseo" in refused and \
+                not sent_to(captains), fail(f"un invitado no sigue un hilo del capitán de otra cosa: {refused}")
+        assert "Se lo pasé a" in order(CAPTAIN, "Capi", "retómalo") and sent_to(captains) == ["Sigue donde quedaste"], \
+            fail("el capitán sigue su hilo sin límite")
+
+        order(MARTA, "Marta", "lanza un hilo para hacer la página del paseo")
+        mark = len(wa.sent)
+        t3.down = True
+        time.sleep(2)
+        t3.down = False
+        time.sleep(3)
+        assert not wa.sent_to(GROUP, mark), fail(f"un corte breve no se avisa: {wa.sent_to(GROUP, mark)}")
+        t3.down = True
+        news(mark, "sin responder")
+        time.sleep(3)
+        assert len(wa.sent_to(GROUP, mark)) == 1, fail("la compu que no responde se avisa una vez")
+
+
 def test_computers(tmp_path):
     with world(tmp_path) as w:
         wa, say, fail = w.wa, w.say, w.fail
@@ -701,9 +1350,10 @@ def test_computers(tmp_path):
         t3, spare, admin = w.t3, w.spare, f"http://127.0.0.1:{w.port}/admin/agent"
         people = f"{admin}/people"
 
-        def order(sender: str, name: str, chat: str = "") -> str:
-            return text_of(say(chat or sender, sender, "@anton lanza un hilo para hacer la página del paseo", name,
+        def order(sender: str, name: str, chat: str = "", where: str = "") -> str:
+            return text_of(say(chat or sender, sender, f"@anton lanza un hilo para hacer la página del paseo{where}", name,
                                group=bool(chat)))
+        ours = " en Los-Del-Paseo/web"
         assert _http("POST", admin, {"addresses": [t3.base]})[0] == 404
         code, empty = _http("POST", admin, {"addresses": []}, key=ADMIN_KEY)
         assert code == 400 and "addresses" in empty["error"], empty
@@ -725,25 +1375,35 @@ def test_computers(tmp_path):
         assert "Lancé el hilo en lenovo" in preferred and (len(t3.threads), len(spare.threads)) == \
             (1, 1), fail(f"con las dos prendidas, el hilo va a la preferida: {preferred}")
 
-        denied = order(MATEO, "Mateo", GROUP)
+        denied = order(MATEO, "Mateo", GROUP, ours)
         assert "Pásame la dirección" in denied and len(t3.threads) == 1, fail(f"sin permiso no lanza: {denied}")
         assert _http("POST", people, {"people": ["Mateo"]})[0] == 404
-        code, nobody = _http("POST", people, {"people": ["Mateo", "Nadie"]}, key=ADMIN_KEY)
+        code, nobody = _http("POST", people, {"people": ["Mateo", "Nadie"], "organization": "Los-Del-Paseo"}, key=ADMIN_KEY)
         assert code == 400 and "Nadie" in nobody["error"], nobody
-        code, several = _http("POST", people, {"people": ["ma"]}, key=ADMIN_KEY)
+        code, several = _http("POST", people, {"people": ["ma"], "organization": "Los-Del-Paseo"}, key=ADMIN_KEY)
         assert code == 400 and "Marta" in several["error"] and "Mateo" in several["error"], several
+        code, anywhere = _http("POST", people, {"people": ["Mateo"]}, key=ADMIN_KEY)
+        assert code == 400 and "organization" in anywhere["error"], anywhere
         mark = len(wa.sent)
-        code, allowed = _http("POST", people, {"people": ["Mateo"]}, key=ADMIN_KEY)
+        code, allowed = _http("POST", people, {"people": ["Mateo"], "organization": "Los-Del-Paseo"}, key=ADMIN_KEY)
         assert code == 200 and [p["name"] for p in allowed["people"]] == ["Mateo"], allowed
         held = wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Mateo, ya lancé tu hilo" in m["message"]],
                            30)
         assert held and len(t3.threads) == 2, fail(f"con permiso, lo que pidió se lanza solo: {held}")
+        captains, guests = [a for n, a in t3.calls if n == "t3_thread_launch"]
+        assert "únicamente" not in captains["message"] and "únicamente en github.com/los-del-paseo/web" in \
+            guests["message"] and guests.get("scratch"), guests
+        for other in ("arregla el readme de mi perfil", "abre un hilo para que puedas solucionarme la vida",
+                      "lanza un hilo para hacer la página del paseo"):
+            refused = text_of(say(GROUP, MATEO, f"@anton {other}", "Mateo", group=True))
+            assert "solo puedo trabajar para ti en repos de la organización Los-Del-Paseo" in refused and \
+                len(t3.threads) == 2, fail(f"un invitado solo lanza hilos de la organización: {refused}")
         for thread in list(t3.threads):
             t3.finish(thread, "Listo en la preferida.")
-        assert wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Mateo, tu hilo" in m["message"]], 30), \
+        assert wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "terminó el hilo" in m["message"] and m["mentions"] == [MATEO]], 30), \
             fail("el resultado le llega a quien lo pidió")
         t3.down = True
-        guest = order(MATEO, "Mateo", GROUP)
+        guest = order(MATEO, "Mateo", GROUP, ours)
         assert "Lancé el hilo en hp" in guest and len(spare.threads) == 2, fail(f"{guest}")
         for thread in list(spare.threads):
             spare.finish(thread, "Listo en la otra.")
@@ -822,6 +1482,106 @@ def test_watches(tmp_path):
             assert ring and "status/2004" in ring[0]["message"], fail(f"aviso puesto por el admin en {target}: {ring}")
 
 
+def test_github(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail, github = w.wa, w.say, w.fail, w.github
+        join(w)
+        wa.admins[PASEO], wa.subjects[PASEO] = {CAMILA}, "Paseo"
+        wa.event(PASEO, CAMILA, "anton_added", "[anton added]")
+        assert wa.wait_for(lambda b: b.sent_to(PASEO), 60), fail("saludo en el paseo")
+        audit = "# Auditoría\n" + "\n".join(f"Hallazgo {i}: falta validar la entrada." for i in range(1500)) + "\nFin."
+        github.repo("grupo/Secreto", {"main": {"README.md": "Hola"}, "feat/audit": {"docs/AUDITORIA.md": "de la rama"},
+                                      "refs/pull/7/head": {"docs/AUDITORIA.md": audit}}, pulls={7: {
+            "title": "Auditoría", "body": "Revisen los hallazgos", "comments": [{"user": {"login": "leo"}, "body": "ojo"}],
+            "files": [{"filename": "docs/AUDITORIA.md", "status": "added", "additions": 3, "deletions": 0,
+                       "patch": "@@ -0,0 +1,3 @@\n+Falta validar la entrada"}]}})
+        github.repo("alguien/abierto", {"main": {"README.md": "Repo público"}}, private=False)
+        github.repo("otro/ajeno", {"main": {"README.md": "Nadie lo pidió"}})
+        pull = "https://github.com/grupo/Secreto/pull/7"
+
+        public = text_of(say(PASEO, CAMILA, "@anton mira https://github.com/alguien/abierto", "Camila", group=True))
+        assert "README.md" in public and "alguien/abierto" in public, fail(f"un repo público se lee sin invitación: {public}")
+        closed = text_of(say(GROUP, LEO, f"@anton revisa {pull}", "Leo", group=True))
+        assert "@anton-bot" in closed and "https://github.com/grupo/secreto/settings/access" in closed, \
+            fail(f"dice a qué cuenta invitar: {closed}")
+        mark = len(wa.sent)
+        github.invite("otro/ajeno")
+        github.invite("grupo/Secreto")
+        review = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 60)
+        assert review and "+Falta validar la entrada" in review[0]["message"], \
+            fail(f"al invitarlo, retoma el pedido solo: {review}")
+        time.sleep(3)
+        assert len(wa.sent_to(GROUP, mark)) == 1, "lo retoma una sola vez"
+        assert list(github.invitations.values()) == ["otro/ajeno"], "no acepta una invitación que nadie pidió"
+
+        whole = text_of(say(GROUP, MARTA, f"@anton lee el archivo docs/AUDITORIA.md de {pull}", "Marta", group=True))
+        assert "Leí 2 página(s)" in whole and "Hallazgo 1499" in whole and "Fin." in whole, \
+            fail(f"el archivo entero del PR, por páginas: {whole[:300]}")
+        branch = text_of(say(GROUP, MARTA, "@anton lee https://github.com/grupo/Secreto/blob/feat/audit/docs/AUDITORIA.md",
+                             "Marta", group=True))
+        assert "de la rama" in branch, fail(f"una rama con «/» en el nombre: {branch}")
+        listing = text_of(say(GROUP, MARTA, "@anton qué hay del repo grupo/secreto", "Marta", group=True))
+        assert "PR #7 «Auditoría»" in listing and "README.md" in listing, fail(f"el resumen del repo: {listing}")
+        mine = text_of(say(GROUP, LEO, "@anton cuál es tu cuenta de github", "Leo", group=True))
+        assert "@anton-bot" in mine and "grupo/Secreto" in mine, fail(f"su cuenta y los repos de este grupo: {mine}")
+        theirs = text_of(say(PASEO, CAMILA, "@anton cuál es tu cuenta de github", "Camila", group=True))
+        assert "@anton-bot" in theirs and "Secreto" not in theirs, fail(f"no nombra los repos de otro grupo: {theirs}")
+        escape = text_of(say(GROUP, MARTA, "@anton lee https://github.com/grupo/Secreto/blob/main/../../otro/ajeno",
+                             "Marta", group=True))
+        assert "no es de un archivo del repo" in escape, fail(f"una ruta no sale del repo: {escape}")
+
+        other = text_of(say(PASEO, CAMILA, f"@anton revisa {pull}", "Camila", group=True))
+        assert "no puedo entrar" in other and "Falta validar" not in other, \
+            fail(f"un repo privado de un grupo no se lee desde otro: {other}")
+        shared = text_of(say(PASEO, LEO, f"@anton revisa {pull}", "Leo", group=True))
+        assert "+Falta validar la entrada" in shared, fail(f"alguien del grupo que lo tiene lo abre en otro: {shared}")
+        private = text_of(say(MARTA, MARTA, f"revisa {pull}", "Marta"))
+        assert "+Falta validar la entrada" in private, fail(f"alguien del grupo lo lee en privado: {private}")
+        stranger = text_of(say(MATEO, MATEO, f"revisa {pull}", "Mateo"))
+        assert "no puedo entrar" in stranger, fail(f"quien no está en un grupo que lo tiene no lo lee: {stranger}")
+
+        github.repos["otro/ajeno"]["joined"] = True
+        github.invitations.clear()
+        by_hand = text_of(say(GROUP, LEO, "@anton mira https://github.com/otro/ajeno", "Leo", group=True))
+        assert "no puedo entrar" in by_hand, fail(f"una invitación aceptada a mano no abre el repo: {by_hand}")
+        captain = text_of(say(CAPTAIN, CAPTAIN, "mira https://github.com/otro/ajeno", "Capi"))
+        assert "README.md" in captain, fail(f"el capitán sí entra: {captain}")
+        github.repo("equipo/App", {"main": {"README.md": "La app"}}, pulls={
+            3: {"title": "Pagos", "merged_at": "2026-12-19T10:00:00Z"}, 4: {"title": "Descartado"}})
+        github.repos["equipo/app"]["joined"] = True
+        refused = text_of(say(GROUP, LEO, "@anton mira https://github.com/equipo/App", "Leo", group=True))
+        assert "no puedo entrar" in refused and "el capitán" in refused and "@anton-bot" in refused, \
+            fail(f"dice las dos formas de abrirlo: {refused}")
+        admin, mark = f"http://127.0.0.1:{w.port}/admin/github", len(wa.sent)
+        assert _http("POST", admin, {"organization": "equipo", "groups": [wa.subjects[GROUP]]}, key="otra")[0] == 404
+        assert _http("POST", admin, {"organization": "nadie", "groups": []}, key=ADMIN_KEY)[0] == 400
+        code, opened = _http("POST", admin, {"organization": "Equipo", "groups": [wa.subjects[GROUP]]}, key=ADMIN_KEY)
+        assert code == 200 and opened == {"organization": "equipo", "repos": ["equipo/App"]}, opened
+        retaken = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 60)
+        assert retaken and "PR #3 «Pagos», de angel, 2026-12-19" in retaken[0]["message"], \
+            fail(f"al abrir la organización, retoma lo que pidieron: {retaken}")
+        assert "Descartado" not in retaken[0]["message"].split("fusionados:")[1], "un PR cerrado sin fusionar no cuenta"
+        asked = len(w.llm.requests)
+        known = text_of(say(GROUP, MARTA, "@anton cuál es tu cuenta de github", "Marta", group=True))
+        assert "equipo/App" in known, fail(f"sabe qué repos hay sin que le den el enlace: {known}")
+        assert any("aquí ya lees todos los repos de equipo" in json.dumps(r["messages"], ensure_ascii=False)
+                   for r in w.llm.requests[asked:]), "cada turno le dice lo que ya puede leer"
+        typo = text_of(say(GROUP, MARTA, "@anton mira https://github.com/equipo/Ap", "Marta", group=True))
+        assert "Los que hay: equipo/App" in typo, fail(f"un repo mal escrito: dice cuáles hay: {typo}")
+        apart = text_of(say(PASEO, CAMILA, "@anton mira https://github.com/equipo/App", "Camila", group=True))
+        assert "no puedo entrar" in apart, fail(f"la organización no se abre en otro grupo: {apart}")
+        hub = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)[1]["github"]
+        assert hub["organizations"] == {"equipo": [wa.subjects[GROUP]]}, hub
+        assert _http("POST", admin, {"organization": "equipo", "groups": []}, key=ADMIN_KEY)[0] == 200
+        shut = text_of(say(GROUP, MARTA, "@anton mira https://github.com/equipo/App", "Marta", group=True))
+        assert "no puedo entrar" in shut, fail(f"sin grupos en la lista, se cierra: {shut}")
+        assert {m for m, _ in github.calls} == {"GET", "PATCH"} and [
+            p.rsplit("/", 1)[0] for m, p in github.calls if m == "PATCH"] == ["/user/repository_invitations"], \
+            "solo lee: lo único que cambia es aceptar una invitación"
+        hub = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)[1]["github"]
+        assert hub["account"] == "anton-bot" and set(hub["repos"]) == {"grupo/Secreto"}, hub
+
+
 def test_limits(tmp_path):
     with world(tmp_path) as w:
         wa, say, fail = w.wa, w.say, w.fail
@@ -854,7 +1614,7 @@ def test_limits(tmp_path):
         for hours, says, quiet in ((13, ["Claude, Weekly"], ["Codex"]), (43, ["Claude, Weekly", "Codex, Weekly: le "
                                                                               "queda 10%"], ["Antigravity"])):
             mark = len(wa.sent)
-            shift.write_text(str(hours * 3600))
+            _move_clock(w.home, hours * 3600)
             ring = wa.wait_for(lambda b: b.sent_to(CAPTAIN, mark), 30)
             assert ring and all(s in ring[0]["message"] for s in says) and not any(
                 q in ring[0]["message"] for q in quiet), fail(f"aviso con el reloj {hours} h adelante: {ring}")
@@ -890,3 +1650,400 @@ def test_pairing(tmp_path):
         assert w.wa.wait_for(lambda b: yaml.safe_load(config.read_text())["whatsapp"]["enabled"] is True, 30), \
             w.fail("vincular enciende WhatsApp")
         assert json.loads((session / "creds.json").read_text())["me"]["id"].startswith("593970000077")
+
+
+def _threads(pid: int) -> list[str]:
+    try:
+        return [(task / "comm").read_text().strip() for task in Path(f"/proc/{pid}/task").iterdir()]
+    except OSError:
+        return []
+
+
+def _running(session: int) -> dict[int, str]:
+    found = {}
+    for folder in Path("/proc").glob("[0-9]*"):
+        with contextlib.suppress(OSError):
+            if os.getsid(int(folder.name)) == session and (command := (folder / "cmdline").read_bytes()):
+                found[int(folder.name)] = command.replace(b"\0", b" ").decode(errors="replace")
+    return found
+
+
+def _reload_plugins(home: Path) -> dict:
+    pointer = home / "gateway.sock.path"
+    with socket.socket(socket.AF_UNIX) as gateway:
+        gateway.settimeout(120)
+        gateway.connect(pointer.read_text().strip() if pointer.exists() else str(home / "gateway.sock"))
+        gateway.sendall(json.dumps({"verb": "reload-plugins", "id": 1, "protocol": 1,
+                                    "params": {"home": str(home)}}).encode() + b"\n")
+        return json.loads(gateway.makefile().readline())["result"]
+
+
+def test_nothing_piles_up(tmp_path):
+    with world(tmp_path, linked=False) as w:
+        gateway = w.wa.wait_for(
+            lambda b: next((pid for pid in _running(w.proc.pid) if "anton-loop" in _threads(pid)), None), 30)
+        assert gateway, w.fail("el reloj de Anton no arrancó")
+
+        def clocks() -> list[str]:
+            return sorted(name for name in _threads(gateway) if name in ("anton-loop", "anton-agents", "anton-x"))
+        assert clocks() == ["anton-agents", "anton-loop", "anton-x"]
+        assert w.wa.wait_for(lambda b: list(w.home.glob("gateway.sock*")), 60), w.fail("el gateway no abrió su control")
+        for _ in range(2):
+            assert "anton" in _reload_plugins(w.home)["plugins"], w.fail("el gateway no volvió a cargar el plugin")
+        assert w.wa.wait_for(lambda b: clocks() == ["anton-agents", "anton-loop", "anton-x"], 30), \
+            w.fail(f"volver a cargar el plugin deja un solo juego de relojes: {clocks()}")
+
+        silent, half = (socket.create_connection(("127.0.0.1", w.port), timeout=30) for _ in range(2))
+        with silent, half:
+            half.sendall(b"POST /g/api/save/aaaaaaaaaaaa HTTP/1.1\r\nHost: anton\r\nContent-Length: 100\r\n\r\n{")
+            assert silent.recv(1) == half.recv(1) == b"", "una conexión que no termina su pedido no retiene un hilo"
+
+        code = _http("POST", f"http://127.0.0.1:{w.port}/admin/pair", {"number": "593970000077"}, key=ADMIN_KEY)[1]
+        assert code["code"], w.fail(f"código para vincular: {code}")
+        pairing = next(pid for pid, command in _running(w.proc.pid).items() if "pair.mjs" in command)
+        os.kill(gateway, signal.SIGKILL)
+        assert w.wa.wait_for(lambda b: pairing not in _running(w.proc.pid), 30), \
+            "si el gateway muere, el proceso que espera el código no queda huérfano"
+
+
+def _post(w, name: str, body: dict, cookie: str = "") -> tuple[int, dict, str]:
+    req = urllib.request.Request(f"http://127.0.0.1:{w.port}/g/api/finance/{name}", json.dumps(body).encode(),
+                                 {"Content-Type": "application/json", "Cookie": cookie})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return resp.status, json.loads(resp.read()), (resp.headers["Set-Cookie"] or "").split(";")[0]
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read()), ""
+
+
+class Bank:
+    def __init__(self, w, box, folder: Path):
+        self.w, self.box = w, box
+        self.program, self.mailbox, self.google = (folder / name for name in ("program.js", "mailbox.json", "google.json"))
+
+    def paste(self, state: dict) -> None:
+        source = urllib.request.urlopen(f"http://127.0.0.1:{self.w.port}/g/gmail.js", timeout=20).read().decode()
+        self.program.write_text(source.replace("__SERVER__", state["url"]).replace("__KEY__", state["key"])
+                                .replace("__SENDERS__", ""))
+
+    def run_google(self, entry: str = "forwardBankNotices") -> tuple[str, dict]:
+        self.mailbox.write_text(json.dumps(self.box.mails))
+        done = subprocess.run(["node", str(REPO / "tests" / "e2e" / "fake_gmail.mjs"), str(self.program), str(self.mailbox),
+                               str(self.google), f"http://127.0.0.1:{self.w.port}", entry], capture_output=True, text=True,
+                              timeout=60)
+        assert done.returncode == 0, done.stderr
+        return done.stdout, json.loads(self.google.read_text())
+
+    def told(self, mark: int, words: str, timeout: float = 30) -> dict:
+        hit = self.w.wa.wait_for(lambda b: [m for m in b.sent_to(FINANCE, mark) if words in m["message"]], timeout)
+        assert hit, self.w.fail(f"esperaba «{words}»: {self.w.wa.sent_to(FINANCE, mark)}")
+        return hit[0]
+
+    def connect(self) -> None:
+        self.w.wa.admins[FINANCE], self.w.wa.subjects[FINANCE] = {LEO}, "Finanzas"
+        self.w.wa.event(FINANCE, LEO, "anton_added", "[anton added]")
+        button = self.told(0, "Aquí llevo tus cuentas", 60)
+        self.paste(_post(self.w, "connect", {"ticket": button["url"].split("=", 1)[1], "key": True})[1])
+        self.run_google("connect")
+
+
+def test_finance(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail = w.wa, w.say, w.fail
+        now = datetime.now(TZ)
+        box = three_months(now)
+        secret = box.add(now - timedelta(days=9), "Compra en línea", "Tu código de seguridad para la compra por $45.00 es:",
+                         "482913")
+        alone = box.add(now - timedelta(days=9), "Ingreso a tu banca", "Código de seguridad", "482914")
+        box.other_layouts(now - timedelta(days=6))
+        box.card(now - timedelta(days=5), "COMERCIAL PRUEBA GYE", 12.3)
+        box.card(now - timedelta(days=5, hours=2), "ZX9 VENTAS", 3.1)
+        for days, concept in ((5, "pago"), (12, "almuerzo"), (20, "almuerzo")):
+            box.sent(now - timedelta(days=days), "MORA VERA LUIS ALBERTO", 3.25, concept)
+        box.sent(now - timedelta(days=3), "SOTO LEON MARIA JOSE", 21, "pago")
+        for days, parts in ((80, (150,)), (45, (150,)), (10, (100, 50))):
+            arrived = now - timedelta(days=days)
+            box.income(arrived, "FONDO DE PRUEBA UNO", 150, "aporte")
+            for n, part in enumerate(parts):
+                box.sent(arrived + timedelta(hours=2, minutes=n), ("RIOS PAZ ELENA RUTH", "ELENA RUTH RIOS PAZ")[n], part, "pago")
+        box.sent(now - timedelta(days=9), "ELENA RUTH RIOS PAZ", 17, "pago")
+        box.add(now - timedelta(days=8), "Aviso", "Movimiento registrado", "Transferencia", "Importe final 45.20 dolares",
+                "ZUTANO")
+        fake = box.add(now - timedelta(days=7), "Aviso de consumo", "Establecimiento: ESTAFA", "Valor: USD 900.00",
+                       sender="pichincha.com <avisos@pichincha-seguro.com>")
+        desk = Bank(w, box, tmp_path)
+        run_google, told = desk.run_google, desk.told
+
+        def ticket(button: dict, kind: str) -> str:
+            assert button["path"] == "send-url-button" and button["url"].startswith(f"{PUBLIC}/g/finance.html#{kind}="), button
+            return button["url"].split("=", 1)[1]
+
+        join(w)
+        crowded = text_of(say(GROUP, LEO, "@anton lleva mis finanzas", "Leo", group=True))
+        assert "hay más gente" in crowded, fail(f"en un grupo con más gente no empieza: {crowded}")
+
+        wa.admins[FINANCE], wa.subjects[FINANCE] = {LEO}, "Finanzas"
+        wa.event(FINANCE, LEO, "anton_added", "[anton added]")
+        hello = told(0, "Aquí llevo tus cuentas", 60)
+        connect = {"ticket": ticket(hello, "connect")}
+        state = _post(w, "connect", {**connect, "key": True})[1]
+        assert state["url"] == f"{PUBLIC}/g/api/finance/mail" and not state["arrived"], state
+        desk.paste(state)
+
+        mark = len(wa.sent)
+        output, script = run_google("connect")
+        assert "Conectado" in output and script["triggers"] == [{"name": "forwardBankNotices", "minutes": 5}], output
+        assert not {secret, alone, fake} & set(script["posts"]), "un código o un banco falso no salen de Gmail"
+        intro = told(mark, "en los avisos de tu banco")
+        assert "De este sueldo te sobrarán" in intro["message"] and intro["buttonText"] == "Ver mis gastos", intro
+        assert re.search(r"En \w+ (?:llevas gastados|gastaste) \*\$\d+", intro["message"]), intro
+        assert _post(w, "connect", connect)[1]["synced"], "la página de conexión ve que terminó"
+        stored = w.db.read_bytes()
+        assert b"Estimado cliente" not in stored and b"482913" not in stored and b"ZUTANO" not in stored, \
+            "del correo solo quedan monto, comercio y fecha"
+
+        opened = {"ticket": ticket(intro, "page")}
+        status, page, cookie = _post(w, "open", opened)
+        assert status == 200 and page["tab"] == "summary" and cookie, page
+        assert _post(w, "open", opened)[0] == 403 and _post(w, "page", {})[0] == 403, "un enlace abre un solo teléfono"
+        assert [f["label"] for f in page["fixed"]] == ["Netflix", "Claro"] and page["payday"]["days"] == [15, 31], page["fixed"]
+        assert [(s["people"], s["paid"][0]["name"]) for s in page["splits"]] == [(3, "Ana")], page["splits"]
+        assert "XXXXXX" in page["unread"][0]["shape"] and page["skipped"] == 2, page["unread"]
+        month = page["month"]
+        assert month["line"][-1] == round(month["spent"], 2) and len(month["line"]) == now.day and month["before"], month
+        assert month["same_days"] <= month["before"][-1] + 0.01, month
+        noted = {n["kind"]: n["text"] for n in page["noticed"]}
+        assert "En efectivo se te van unos *$35*" in noted["cash"], noted
+        assert {m["name"] for m in page["moves"] if m["person"]} == {
+            "Ana Perez", "Luis Mora", "Maria Soto", "Elena Rios", "Fondo de Prueba Uno"}, "los nombres se leen como los dices"
+        found = {m["label"]: (m["kind"], m["amount"]) for m in page["moves"]}
+        assert found["Steam"] == ("spend", 11.5) and found["Movistar"] == ("spend", 5.35), found
+        assert found["Banco de Prueba"] == ("spend", 20) and not {20, 5000} & {
+            m["amount"] for m in page["moves"] if m["label"] != "Banco de Prueba"}, "una promoción no es un gasto"
+        deadline = time.time() + 30
+        while "Zx9 Ventas" not in w.llm.script.shops and time.time() < deadline:
+            time.sleep(0.5)
+        assert set(w.llm.script.shops) == {"Comercial Prueba", "Zx9 Ventas"}, f"el modelo solo ve comercios: {w.llm.script.shops}"
+        time.sleep(1)
+        page = _post(w, "page", {}, cookie)[1]
+        sorted_as = {m["label"]: m["category"] for m in page["moves"]}
+        assert sorted_as["Comercial Prueba"] == "Supermercado" and sorted_as["Mora Vera Luis Alberto"] == "Comida fuera", sorted_as
+        assert [(u["name"], u["total"]) for u in page["unsorted"]] == [
+            ("Maria Soto", 21), ("Elena Rios", 17), ("Zx9 Ventas", 3.1)], page["unsorted"]
+        assert [(each["name"], each["to"], each["times"]) for each in page["passing"]] == [
+            ("Fondo de Prueba Uno", "Elena Rios", 3)], page["passing"]
+        assert [m["amount"] for m in page["moves"] if m["name"] == "Elena Rios" and m["spend"]] == [17], "lo que pasa no es gasto"
+        label = page["passing"][0]["label"]
+        page = _post(w, "mine", {"label": label, "mine": True}, cookie)[1]
+        assert not page["passing"] and sum(m["spend"] for m in page["moves"] if m["name"] == "Elena Rios") == 5, page["passing"]
+        page = _post(w, "mine", {"label": label, "mine": False}, cookie)[1]
+        assert page["passing"][0]["to"] == "Elena Rios", page["passing"]
+        page = _post(w, "rename", {"label": label, "name": "Fondo"}, cookie)[1]
+        assert page["passing"][0]["name"] == "Fondo", page["passing"]
+        page = _post(w, "balance", {"cash": 10}, cookie)[1]
+        assert page["wallet"] == 10, page["wallet"]
+        with sqlite3.connect(w.db) as conn:
+            conn.execute("UPDATE finance_moves SET label = 'Otro Banco', person = 0 WHERE label LIKE '%Elena%'")
+            stored = conn.execute("UPDATE finance_mails SET reader = 0").rowcount
+        page = _post(w, "page", {}, cookie)[1]
+        assert page["passing"][0]["to"] is None and "Otro Banco" in {m["label"] for m in page["moves"]}, page["passing"]
+        mark = len(wa.sent)
+        for _ in range(stored // 100 + 1):
+            run_google()
+        page = _post(w, "page", {}, cookie)[1]
+        assert "Otro Banco" not in {m["label"] for m in page["moves"]}, "lo que leyó una versión anterior se lee de nuevo"
+        assert [(each["to"], each["times"]) for each in page["passing"]] == [("Elena Rios", 3)], page["passing"]
+        with sqlite3.connect(w.db) as conn:
+            assert not conn.execute("SELECT COUNT(*) FROM finance_mails WHERE reader = 0").fetchone()[0], stored
+        time.sleep(2)
+        assert not wa.sent_to(FINANCE, mark), "leer de nuevo no manda avisos"
+        split = page["splits"][0]
+        assert split["missing"] == 1
+        page = _post(w, "ignore", {"key": f"paid:{split['id']}"}, cookie)[1]
+        assert page["splits"][0]["missing"] == 0 and page["splits"][0]["share"] == 10, page["splits"]
+        page = _post(w, "balance", {"amount": 200}, cookie)[1]
+        assert page["balance"] == 200 and page["forecast"]["from_balance"], page["forecast"]
+        page = _post(w, "category", {"label": "KFC", "category": "Ocio"}, cookie)[1]
+        assert {m["category"] for m in page["moves"] if m["label"] == "KFC"} == {"Ocio"}
+        assert _post(w, "category", {"label": "KFC", "category": "Nada"}, cookie)[0] == 400
+        page = _post(w, "ignore", {"key": "fixed:Netflix"}, cookie)[1]
+        assert [f["label"] for f in page["fixed"]] == ["Claro"]
+        page = _post(w, "restore", {"key": "fixed:Netflix"}, cookie)[1]
+        assert len(page["fixed"]) == 2
+        mark = len(wa.sent)
+        assert _post(w, "renew", {**opened, "kind": "page"})[0] == 200
+        told(mark, "enlace nuevo")
+
+        _move_clock(w.home, 1800)
+        later = datetime.now(TZ) + timedelta(minutes=30)
+        mark = len(wa.sent)
+        box.card(later - timedelta(minutes=9), "UBER *TRIP", 6.4)
+        run_google()
+        assert told(mark, "Uber")["message"] == "Pagaste *$6.40* en Uber.\nTe quedan *$193.60* en el banco."
+        box.card(later - timedelta(minutes=7), "UBER *TRIP", 6.4)
+        box.card(later - timedelta(minutes=5), "DE PRATI CENTRO", 180)
+        run_google()
+        alert = told(mark, "Uber te cobró 2 veces *$6.40*, con 2 minutos de diferencia")
+        assert "por los $180 de De Prati" in alert["message"] and "Te quedan *$7.20* en el banco" in alert["message"], alert
+
+        answer = text_of(say(FINANCE, LEO, "me alcanza para unos zapatos de $45?", "Leo", group=True))
+        assert "Todavía no" in answer, fail(f"responde sin que lo mencionen: {answer}")
+        assert "sobre todo en" in text_of(say(FINANCE, LEO, "en qué gasto?", "Leo", group=True))
+        assert "Ana Perez te mandó *$10*" in text_of(say(FINANCE, LEO, "cuánto me mandó ana?", "Leo", group=True))
+        blocked = text_of(say(FINANCE, LEO, "busca en el historial", "Leo", group=True))
+        assert "solo usas `finance`" in blocked, fail(f"las otras herramientas no corren ahí: {blocked}")
+        groups = text_of(say(LEO, LEO, "qué tengo", "Leo"))
+        assert "Curso de prueba" in groups and "Finanzas" not in groups, fail(f"no sale del grupo: {groups}")
+
+        sunday = (now + timedelta(days=3)).replace(hour=19, minute=5)
+        sunday += timedelta(days=6 - sunday.weekday())
+        mark = len(wa.sent)
+        _move_clock(w.home, (sunday - now).total_seconds())
+        assert "Conectar correos" == told(mark, "no recibo los avisos")["buttonText"]
+        box.card(sunday - timedelta(days=1), "SUPERMAXI CENTRO", 60)
+        run_google()
+        week = told(mark, "esta semana")
+        assert week["buttonText"] == "Abrir mis cuentas" and "Gastaste *$" in week["message"], week
+        asked = wa.wait_for(lambda b: b.polls_to(FINANCE, mark), 30)
+        assert asked and "lo que le pasas a Maria Soto" in asked[0]["question"], fail(f"pregunta con una encuesta: {asked}")
+        wa.vote(FINANCE, LEO, asked[0]["messageId"], "Casa")
+        assert told(mark, "lo de Maria Soto va en Casa")["buttonText"] == "Ordenar el resto"
+        assert {m["category"] for m in _post(w, "page", {}, cookie)[1]["moves"] if m["name"] == "Maria Soto"} == {"Casa"}
+
+        wa.admins[FINANCE].add(MARTA)
+        mark = len(wa.sent)
+        for minutes in (6, 4):
+            box.card(sunday - timedelta(minutes=minutes), "KFC URDESA", 9.9)
+        run_google()
+        told(mark, "Hay alguien más en el grupo")
+        assert "9.90" not in text_of(wa.sent_to(FINANCE, mark)), "con alguien más en el grupo no habla de plata"
+        wa.admins[FINANCE].discard(MARTA)
+
+        first = (sunday.replace(day=28) + timedelta(days=5)).replace(day=1, hour=9, minute=5)
+        mark = len(wa.sent)
+        box.card(first - timedelta(days=1), "SUPERMAXI CENTRO", 20)
+        _move_clock(w.home, (first - now).total_seconds())
+        run_google()
+        assert "Donde más gastaste fue" in told(mark, "gastaste *$")["message"], "el día 1 cierra el mes"
+
+        assert "Borré tus movimientos" in text_of(say(FINANCE, LEO, "borra mis finanzas", "Leo", group=True))
+        with sqlite3.connect(w.db) as conn:
+            left = [conn.execute(f"SELECT COUNT(*) FROM {t} WHERE chat = ?", (FINANCE,)).fetchone()[0]
+                    for t in ("finance", "finance_keys", "finance_mails", "finance_moves", "finance_notes")]
+        assert left == [0] * 5 and _post(w, "page", {}, cookie)[0] == 403, left
+        output, script = run_google()
+        assert "se apagó" in output and script["triggers"] == [], output
+
+
+def test_finance_notices(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail = w.wa, w.say, w.fail
+        now, shift = datetime.now(TZ), 0
+        box = Mailbox(now)
+        for days in (60, 45, 30, 15):
+            box.income(now - timedelta(days=days, hours=3), "EMPRESA DE PRUEBA S.A.", 400, "ROL DE PAGOS")
+        for days in range(1, 58, 3):
+            box.card(now - timedelta(days=days, hours=2), ("KFC URDESA", "UBER *TRIP", "FYBECA CENTRO")[days % 3], 6 + days % 5)
+        for days in (50, 35, 20):
+            box.income(now - timedelta(days=days), "FONDO DE PRUEBA UNO", 150, "aporte")
+            box.sent(now - timedelta(days=days) + timedelta(hours=2), "RIOS PAZ ELENA RUTH", 150, "pago")
+        box.sent(now - timedelta(hours=5), "SOTO LEON MARIA JOSE", 21, "pago")
+        bank = Bank(w, box, tmp_path)
+
+        def after(minutes: int = 20) -> datetime:
+            nonlocal shift
+            shift += minutes
+            _move_clock(w.home, shift * 60)
+            return datetime.now(TZ) + timedelta(minutes=shift)
+
+        notices: list[str] = []
+
+        def news(*expected: str) -> list[dict]:
+            mark = len(wa.sent)
+            bank.run_google()
+
+            def sent(b) -> list[dict]:
+                return b.sent_to(FINANCE, mark, ("send", "send-url-button", "send-poll"))
+            assert wa.wait_for(lambda b: len(sent(b)) >= len(expected), 30), fail(f"esperaba {expected}: {sent(wa)}")
+            time.sleep(0 if expected else 3)
+            got = [m.get("question") or m["message"] for m in sent(wa)]
+            assert got == list(expected), fail(f"esperaba {expected}: {got}")
+            notices.extend(expected)
+            return sent(wa)
+
+        def own(at: datetime, way: str, amount: float) -> None:
+            box.add(at, f"Transferencia {way}", "Estimado LEO DAVID PAZ MORA", *(
+                ("Ordenante: PAZ MORA LEO DAVID",) if way == "recibida" else ("Beneficiario: PAZ MORA LEO DAVID",)),
+                f"Monto: ${amount:.2f}", f"Fecha: {at:%d/%m/%Y %H:%M}")
+
+        join(w)
+        bank.connect()
+        assert "Te escribo con cada movimiento" in bank.told(0, "en los avisos de tu banco")["message"]
+        bank.told(0, "¿Cuánto tienes ahora en el banco?")
+        assert not wa.polls_to(FINANCE), "lo de antes de conectar no llega de golpe"
+
+        box.income(after(), "PEREZ SOLIS ANA LUCIA", 50, "regalo")
+        news("Te llegaron *$50* de Ana Perez.")
+        answer = text_of(say(FINANCE, LEO, "en el banco hay 200", "Leo", group=True))
+        assert "tienes *$200* en el banco" in answer and "Si un día no cuadra" in answer, fail(answer)
+
+        box.card(after(), "KFC URDESA", 6.5)
+        news("Pagaste *$6.50* en KFC.\nTe quedan *$193.50* en el banco.")
+        news()
+        at = after()
+        box.income(at - timedelta(minutes=2), "PEREZ SOLIS ANA LUCIA", 50, "regalo")
+        box.card(at, "SWEET AND COFFEE", 3.5)
+        news("Te llegaron *$50* de Ana Perez.\nPagaste *$3.50* en Sweet & Coffee.\nAhora tienes *$240* en el banco.")
+
+        box.sent(after(), "VEGA RUIZ TOMAS JOSE", 12, "pago")
+        poll = news("Le pasaste $12 a Tomas Vega. Te quedan $228 en el banco. ¿En qué fue?")[0]
+        mark = len(wa.sent)
+        wa.vote(FINANCE, LEO, poll["messageId"], "Comida fuera")
+        bank.told(mark, "Listo, lo de Tomas Vega va en Comida fuera.")
+        box.sent(after(), "VEGA RUIZ TOMAS JOSE", 8, "pago")
+        news("Le pasaste *$8* a Tomas Vega.\nTe quedan *$220* en el banco.")
+        at = after()
+        box.card(at - timedelta(minutes=1), "FYBECA CENTRO", 5)
+        box.card(at, "ZX9 VENTAS", 10)
+        news("Pagaste *$5* en Fybeca.", "Pagaste $10 en Zx9 Ventas. Te quedan $205 en el banco. ¿En qué fue?")
+        at = after()
+        box.add(at, "Aviso de consumo", "Se realizó un consumo con tu tarjeta de débito.", "Valor: USD 5.00",
+                f"Fecha: {at:%d/%m/%Y %H:%M}")
+        news("Compra con tarjeta de $5: el aviso no dice en qué. Te quedan $200 en el banco. ¿En qué fue?")
+        answer = text_of(say(FINANCE, LEO, "eso fue un almuerzo", "Leo", group=True))
+        assert "Listo, ese pago de $5 va en Comida fuera." in answer, fail(answer)
+
+        at = after()
+        box.add(at, "Depósito recibido", "Se realizó un depósito en tu cuenta.", "Monto: $30.00", f"Fecha: {at:%d/%m/%Y %H:%M}")
+        news("Entró un depósito de *$30*.\nAhora tienes *$230* en el banco.")
+        box.income(at, "PEREZ SOLIS ANA LUCIA", 30, "regalo")
+        news()
+        box.income(after(), "FONDO DE PRUEBA UNO", 150, "aporte")
+        news("Te llegaron *$150* de Fondo de Prueba Uno, para Elena Rios.\nAhora tienes *$380* en el banco.")
+        box.sent(after(), "RIOS PAZ ELENA RUTH", 150, "pago")
+        news("Le pasaste *$150* a Elena Rios.\nTe quedan *$230* en el banco.")
+        own(after(), "recibida", 40)
+        news("Te llegaron *$40* desde otra cuenta tuya.\nAhora tienes *$270* en el banco.")
+        at = after()
+        own(at, "enviada", 25)
+        own(at, "recibida", 25)
+        news("Pasaste *$25* entre tus cuentas.\nSigues con *$270* en el banco.")
+
+        box.income(after(), "EMPRESA DE PRUEBA S.A.", 400, "ROL DE PAGOS")
+        mark = len(wa.sent)
+        bank.run_google()
+        payday = bank.told(mark, "Cayó tu sueldo")["message"]
+        assert re.fullmatch(r"Cayó tu sueldo: \*\$400\*\.\nAhora tienes \*\$670\* en el banco\.\n\n"
+                            r"Llegas al próximo, el \d+, con \*unos \$\d+\*\.", payday), payday
+
+        box.card(after(), "DE PRATI CENTRO", 700)
+        mark = len(wa.sent)
+        bank.run_google()
+        assert bank.told(mark, "De Prati")["message"] == (
+            "Pagaste *$700* en De Prati.\nTu saldo ya no me cuadra: ¿cuánto tienes ahora en el banco?")
+        assert "tienes *$90* en el banco" in text_of(say(FINANCE, LEO, "en el banco hay 90", "Leo", group=True))
+        assert "Tienes *$90* en el banco" in text_of(say(FINANCE, LEO, "cuánto tengo?", "Leo", group=True))
+        assert len([m for m in wa.sent_to(FINANCE) if "¿Cuánto tienes ahora en el banco?" in m["message"]]) == 1, \
+            "el saldo se pide una vez"
+        everything = [m.get("question") or m["message"] for m in wa.sent_to(FINANCE, 0, ("send", "send-url-button", "send-poll"))]
+        assert [everything.count(each) for each in notices] == [1] * len(notices), "cada movimiento se cuenta una sola vez"

@@ -123,14 +123,13 @@ def listed(chat: str) -> dict:
                           for r in rows]}
 
 
-def start() -> None:
-    threading.Thread(target=_run, name="anton-x", daemon=True).start()
+def start(unloaded: threading.Event) -> None:
+    threading.Thread(target=_run, args=(unloaded,), name="anton-x", daemon=True).start()
 
 
-def _run() -> None:
+def _run(unloaded: threading.Event) -> None:
     failing: dict[str, float] = {}
-    while True:
-        time.sleep(settings.seconds("ANTON_X_POLL", POLL).total_seconds())
+    while not unloaded.wait(settings.seconds("ANTON_X_POLL", POLL).total_seconds()):
         try:
             check(failing)
         except Exception:
@@ -151,8 +150,8 @@ def check(failing: dict[str, float]) -> None:
             if time.monotonic() - since >= settings.seconds("ANTON_X_DOWN", DOWN_NOTICE).total_seconds():
                 for row in mine:
                     if not row["down"]:
-                        _say(row["chat"], f"No puedo leer a @{handle} en X desde hace un rato ({exc}). Sigo "
-                                          f"intentando y aviso cuando vuelva.")
+                        _say(row["chat"], f"No puedo leer a @{handle} en X desde hace un rato. Sigo intentando "
+                                          "y aviso cuando vuelva.")
                         _set(row["id"], down=1)
             continue
         failing.pop(handle, None)

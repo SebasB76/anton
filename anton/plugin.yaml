@@ -12,10 +12,12 @@ provides_tools:
   - group_dm
   - group_relay
   - group_remind
+  - group_admin
   - my_groups
   - agent_link
   - agent_thread
   - x_watch
+  - github
 provides_hooks:
   - pre_gateway_dispatch
   - pre_llm_call
