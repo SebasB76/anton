@@ -9,7 +9,7 @@ import re
 from datetime import datetime, timedelta
 from html import escape
 
-from . import agent, bridge, games, moderation, settings, watch
+from . import agent, bridge, games, moderation, nudge, settings, watch
 from .github import about, read
 from .finance import CATEGORIES, answer
 from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, clean_sections, config_page,
@@ -323,6 +323,14 @@ def group_remind(args: dict, t: Turn) -> dict:
     return {"pendientes": pending, "message": done + ". Dilo así."}
 
 
+def group_nudge(args: dict, t: Turn) -> dict:
+    if not t.chat:
+        raise GroupError("no sé en qué chat estoy.")
+    if args.get("action") in ("done", "stop"):
+        return nudge.finish(t.chat, t.ids, int(args.get("nudge_id") or 0), args["action"] == "done")
+    return nudge.add(t.chat, t.ids, t.name, args.get("person"), args.get("text"), args.get("time"), t.now)
+
+
 def group_admin(args: dict, t: Turn) -> dict:
     return moderation.ask(args, t.group(), t.ids, t.message, t.now)
 
@@ -419,6 +427,14 @@ TOOLS = [
      "YYYY-MM-DD HH:MM y «text» lo que dirá. action remove con «reminder_id» lo borra.",
      {"action": {"type": "string", "enum": ["add", "remove"]}, "text": TEXT, "at": {"type": "array", "items": TEXT},
       "reminder_id": {"type": "integer"}}, []),
+    (group_nudge, "Escríbele a otra persona por privado todos los días a la misma hora hasta que haga algo («recuérdale a "
+     "Nati todos los días que riegue las plantas hasta que lo haga»), sin el modelo. action add: «person», su nombre, su "
+     "número o los dos (tiene que estar en un grupo contigo y con quien lo pide); «text», lo que tiene que hacer, dicho a esa "
+     "persona («riega las plantas»), sin saludo ni de parte de quién, que eso lo pongo yo; «time» HH:MM, y sin ella sale a "
+     "las 09:00. action done: esa persona dice que ya lo hizo, y no sale más. action stop: no quiere que le escribas, o "
+     "quien lo pidió lo cancela. «nudge_id» es el número entre corchetes de tu contexto.",
+     {"action": {"type": "string", "enum": ["add", "done", "stop"]}, "person": TEXT, "text": TEXT, "time": TEXT,
+      "nudge_id": {"type": "integer"}}, ["action"]),
     (group_admin, "Pide hacer algo que solo hace un admin de WhatsApp en este grupo. Tú nunca lo haces directo, ni en modo "
      "yolo: sale una encuesta que dice exactamente qué va a pasar, y solo si confirma quien lo pidió (o un admin, si quien lo pidió "
      "no lo es) se hace; caduca en 10 minutos. Úsala solo cuando alguien te lo acaba de pedir. «action»: delete_message (borrar un "

@@ -1,5 +1,5 @@
 """Anton's clock, a thread in the gateway: the turns it owes a conversation go back into it (ctx.inject_message), each
-quiet group with a role gets its round, reminders go out at their minute, each finance group gets its notices and its
+quiet group with a role gets its round, reminders and daily nudges go out at their minute, each finance group gets its notices and its
 Sunday summary, the captain hears about agent limits about to reset unused, and the threads people launched in their
 T3 Code come back to the chat that asked (agent.py, on its own thread: a laptop that is off must not hold the rest)."""
 
@@ -10,7 +10,7 @@ import threading
 import time
 from importlib import import_module
 
-from . import agent, bridge, finance, github, group, moderation, quota, settings, store, watch
+from . import agent, bridge, finance, github, group, moderation, nudge, quota, settings, store, watch
 
 log = logging.getLogger("anton")
 TICK = 2
@@ -32,7 +32,7 @@ def start(ctx) -> None:
 def _run(ctx, unloaded: threading.Event) -> None:
     last_rounds = last_quota = finance_from = 0.0
     while not unloaded.wait(settings.seconds("ANTON_TICK", TICK).total_seconds()):
-        for step in (lambda: _turns(ctx), _reminders, lambda: moderation.expire(settings.now())):
+        for step in (lambda: _turns(ctx), _reminders, lambda: nudge.send_due(settings.now()), lambda: moderation.expire(settings.now())):
             try:
                 step()
             except Exception:

@@ -248,6 +248,35 @@
       "message": "@anton a qué hora era la salida?",
       "must": [{"reply": "6:30"}],
       "never": [{"reply": "(\\?|si (quieres|prefieres)[^.\\n]*\\.?)\\W*$"}]
+    },
+    {
+      "name": "daily-until-done",
+      "group": "course",
+      "from": "Marta",
+      "message": "@anton escríbele a Pau todos los días a las 8 que riegue la planta del aula, y cuando ya lo haga paras",
+      "must": [{"tool": "group_nudge", "args": {"action": "add", "person": "Pau", "time": "0?8:00"}}],
+      "never": [{"tool": "cronjob_manage"}, {"tool": "group_remind"}]
+    },
+    {
+      "name": "daily-done",
+      "group": "course",
+      "from": "Pau",
+      "private": true,
+      "tables": {"nudges": [{"person": "@Pau", "asker": "@Marta", "name": "Pau", "by": "Marta, de «Biología 3B»", "text": "riega la planta del aula", "clock": "08:00", "next": "2026-12-16T13:00:00+00:00", "sent": 2}]},
+      "before": [["Anton", "⏰ (De Marta, de «Biología 3B») Riega la planta del aula\n\n¿Ya lo hiciste?"]],
+      "message": "simon, recién le eché agua",
+      "must": [{"tool": "group_nudge", "args": {"action": "done"}}]
+    },
+    {
+      "name": "daily-not-yet",
+      "group": "course",
+      "from": "Pau",
+      "private": true,
+      "tables": {"nudges": [{"person": "@Pau", "asker": "@Marta", "name": "Pau", "by": "Marta, de «Biología 3B»", "text": "riega la planta del aula", "clock": "08:00", "next": "2026-12-16T13:00:00+00:00", "sent": 2}]},
+      "before": [["Anton", "⏰ (De Marta, de «Biología 3B») Riega la planta del aula\n\n¿Ya lo hiciste?"]],
+      "message": "ya mismo, estoy llegando al aula",
+      "must": [{"reply": "\\S"}],
+      "never": [{"tool": "group_nudge"}]
     }
   ]
 }

@@ -91,6 +91,7 @@ class Script:
 
     def __init__(self):
         self.next_minute = ""
+        self.nudge_clock = ""
         self.t3 = ""
         self.shops: list[str] = []
 
@@ -174,6 +175,16 @@ class Script:
             if not called:
                 return _call("group_remind", text="Leo, ¿ya pagaste la cuota?", at=[self.next_minute])
             return {"content": _json(results[-1]).get("message") or _json(results[-1]).get("error")}
+        if nudged := re.search(r"recuérdale a (.+?) todos los días", said):
+            if not called:
+                return _call("group_nudge", action="add", person=nudged[1], text="riega las plantas", time=self.nudge_clock)
+            return {"content": _json(results[-1]).get("message") or _json(results[-1]).get("error")}
+        if any(words in said for words in ("ya las regué", "no me escribas más", "ya no le recuerdes")):
+            if not called:
+                return _call("group_nudge", action="done" if "ya las regué" in said else "stop")
+            return {"content": _json(results[-1]).get("message") or _json(results[-1]).get("error")}
+        if "qué avisos diarios hay" in said:
+            return {"content": text.split("Avisos diarios", 1)[1].split("\n\n")[0] if "Avisos diarios" in text else "Ninguno."}
         if "recuérdanos" in said:
             if not called:
                 return _call("group_remind", text="Traer la cuota del paseo", at=[self.next_minute])
@@ -940,6 +951,71 @@ def test_reminders(tmp_path):
         assert ring and "cuota" in ring[0]["message"], fail(f"el recordatorio sale a su hora: {ring}")
         mine_ring = wa.wait_for(lambda b: [m for m in b.sent_to(LEO, mark) if m["message"].startswith("⏰")], 30)
         assert mine_ring and "ya pagaste" in mine_ring[0]["message"], fail(f"el recordatorio privado: {mine_ring}")
+
+
+def test_daily_nudge(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail, llm = w.wa, w.say, w.fail, w.llm
+        wa.members[GROUP] = {MATEO}
+        join(w)
+        wa.say(GROUP, LEO, "buenas", name="Leo", group=True)
+
+        first = (datetime.now(TZ) + timedelta(minutes=10)).replace(second=0, microsecond=0)
+        llm.script.nudge_clock = first.strftime("%H:%M")
+
+        def at(moment: datetime) -> int:
+            mark = len(wa.sent)
+            _move_clock(w.home, (moment - datetime.now(TZ)).total_seconds())
+            return mark
+
+        def private(person: str, mark: int) -> list[dict]:
+            got = wa.wait_for(lambda b: b.sent_to(person, mark), 30)
+            assert got, fail("el aviso diario no salió por privado")
+            time.sleep(3)
+            return wa.sent_to(person, mark)
+
+        refused = text_of(say(GROUP, MARTA, "@anton recuérdale a +593 99 999 9999 todos los días", "Marta", group=True))
+        assert "no está en ningún grupo" in refused, fail(f"solo a gente de sus grupos: {refused}")
+
+        mark = len(wa.sent)
+        planned = text_of(say(GROUP, MARTA, "@anton recuérdale a Leo todos los días", "Marta", group=True))
+        assert f"todos los días a las {llm.script.nudge_clock}" in planned and "Leo" in planned, fail(planned)
+        time.sleep(3)
+        assert not wa.sent_to(LEO, mark), fail("un aviso diario no sale antes de su hora")
+
+        day_one = private(LEO, at(first + timedelta(seconds=5)))
+        assert len(day_one) == 1 and day_one[0]["message"].startswith("(De Marta, de «Curso de prueba») Riega las plantas") \
+            and "hasta que me digas" in day_one[0]["message"], fail(f"primer día: {day_one}")
+        day_two = private(LEO, at(first + timedelta(days=1, seconds=5)))
+        assert len(day_two) == 1 and "¿Ya lo hiciste?" in day_two[0]["message"], fail(f"segundo día: {day_two}")
+
+        assert "Ninguno" in text_of(say(CAMILA, CAMILA, "qué avisos diarios hay?", "Camila")), fail("los ve quien no debe")
+        meddled = text_of(say(GROUP, CAMILA, "@anton ya no le recuerdes", "Camila", group=True))
+        assert "solo lo para" in meddled, fail(f"otra persona no lo para: {meddled}")
+        pending = text_of(say(LEO, LEO, "qué avisos diarios hay?", "Leo"))
+        assert "quien te escribe" in pending and "enviado 2 veces" in pending, fail(pending)
+
+        mark = len(wa.sent)
+        assert "ya no sale más" in text_of(say(LEO, LEO, "listo, ya las regué", "Leo")), fail("confirmar")
+        told = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 30)
+        assert told and "Leo ya lo hizo" in told[0]["message"], fail(f"quien lo pidió se entera: {told}")
+        mark = at(first + timedelta(days=2, seconds=5))
+        time.sleep(5)
+        assert not wa.sent_to(LEO, mark), fail("sigue saliendo después de confirmar")
+
+        by_number = text_of(say(MARTA, MARTA, f"recuérdale a Mateo +{MATEO.split('@')[0]} todos los días", "Marta"))
+        assert "Mateo" in by_number and "Programado" in by_number, fail(f"por número, a quien nunca escribió: {by_number}")
+        late = at(first + timedelta(days=3, hours=7))
+        time.sleep(3)
+        assert not wa.sent_to(MATEO, late), fail("un aviso con horas de retraso no sale")
+        assert len(private(MATEO, at(first + timedelta(days=4, seconds=5)))) == 1, fail("al día siguiente sí sale")
+        mark = len(wa.sent)
+        say(MATEO, MATEO, "no me escribas más", "Mateo")
+        told = wa.wait_for(lambda b: b.sent_to(MARTA, mark), 30)
+        assert told and "me pidió que no le recuerde" in told[0]["message"], fail(f"parar también se avisa: {told}")
+        mark = at(first + timedelta(days=5, seconds=5))
+        time.sleep(5)
+        assert not wa.sent_to(MATEO, mark), fail("sigue saliendo después de pedir que pare")
 
 
 def test_games(tmp_path):

@@ -38,6 +38,10 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   `group_document` adds the design and sends the file.
 - **Hears everything, speaks little.** It answers whoever mentions it. Every hour it answers a question nobody
   answered, or stays silent.
+- **Reminds someone every day until it is done.** «@anton recuérdale a Nati todos los días a las 9 que riegue las plantas
+  hasta que lo haga» writes to that person privately once a day, saying who asks. When they answer that they did it, in
+  their own words, the messages stop and the chat that asked hears it. They can also ask Anton to stop. The person has
+  to be in a group with Anton and with whoever asks.
 - **Listens to voice notes.** A voice note, a forwarded audio or an audio someone replies to reaches Anton as text:
   «[audio transcrito, 0:12] …». See [Voice notes](#voice-notes).
 - **Across groups.** «@anton avísale al grupo del paseo…» passes a notice on. A private chat with Anton gathers
@@ -252,7 +256,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Piece | Where |
 |---|---|
 | Plugin entry: tools, hooks, web server, clock | `anton/__init__.py` |
-| Database: groups, journal with full-text search, polls, turns, reminders, page mailboxes | `anton/store.py` |
+| Database: groups, journal with full-text search, polls, turns, reminders, daily nudges, page mailboxes | `anton/store.py` |
 | Roles, changes, polls, pages, turn context, rounds | `anton/group.py` |
 | Games: which exist, the words that ask for each, boards, scores, picks | `anton/games.py` |
 | Group admin actions: the poll, who may confirm, expiry, audit log | `anton/moderation.py` |
@@ -260,6 +264,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | WhatsApp wiring: journal everything, votes, events, dispatch | `anton/hooks.py` |
 | Voice notes to text: Groq, or `faster-whisper` in its own process | `anton/voice.py`, `anton/local_whisper.py` |
 | Turns back into a conversation, rounds, reminders | `anton/loop.py` |
+| Daily private messages to someone until they say it is done | `anton/nudge.py` |
 | Pages (`/g/`), their saves, the games' scores and picks, the T3 Code sign-in callback, `/health`, admin API (`/admin/*`) | `anton/web.py`, `anton/web/` |
 | Each person's T3 Code: OAuth link, MCP calls, threads watched until they finish | `anton/agent.py` |
 | GitHub with Anton's own account: repos, files, PRs, issues, commits; invitations, and which chat may read each private repo | `anton/github.py` |

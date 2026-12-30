@@ -12,6 +12,7 @@ provides_tools:
   - group_dm
   - group_relay
   - group_remind
+  - group_nudge
   - group_admin
   - my_groups
   - agent_link
