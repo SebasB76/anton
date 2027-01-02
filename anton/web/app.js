@@ -3,6 +3,7 @@ import { accent, el, icon, keep, kept, message } from "./ui.js?v=11";
 const SCREENS = {
   config: () => import("./config.js?v=11"),
   dino: () => import("./dino.js?v=11"),
+  fund: () => import("./fund.js?v=11"),
   games: () => import("./games.js?v=11"),
   older: () => import("./older.js?v=11"),
   page: () => import("./page.js?v=11"),

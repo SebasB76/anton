@@ -151,6 +151,7 @@ def main() -> int:
         "auxiliary": {"background_review": {"enabled": False}},
         "approvals": {"destructive_slash_confirm": False},
         "curator": {"enabled": False},
+        "cron": {"wrap_response": False},
         "hooks": {"output_spill": {"max_chars": 40_000}},
         "stt": {"enabled": False, "echo_transcripts": False},
         "onboarding": {"profile_build": "off"},

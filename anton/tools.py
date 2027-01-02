@@ -9,7 +9,7 @@ import re
 from datetime import datetime, timedelta
 from html import escape
 
-from . import agent, bridge, games, moderation, settings, watch
+from . import agent, bridge, fund, games, moderation, settings, watch
 from .github import about, read
 from .finance import CATEGORIES, NOT_HERE, answer
 from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, clean_sections, config_page,
@@ -394,6 +394,10 @@ def finance(args: dict, t: Turn) -> dict:
     return answer(t.chat, args, t.ids, t.name, t.now, t.message)
 
 
+def group_fund(args: dict, t: Turn) -> dict:
+    return fund.answer(t.group(), args, t.ids, t.name, t.now, t.message)
+
+
 TEXT = {"type": "string"}
 TOOLS = [
     (group_history, "Lee el historial de este grupo (el chat exportado o compartido, y todo lo que se dijo desde que "
@@ -525,6 +529,27 @@ TOOLS = [
       "name": TEXT, "min": {"type": "number"}, "max": {"type": "number"}, "date": {"type": "string", "description": "YYYY-MM-DD"},
       "days": {"type": "array", "items": {"type": "integer"}}},
      ["action"]),
+    (group_fund, "El fondo de este grupo: cuotas mensuales, pagos, gastos y saldo, llevados en un libro exacto. Todo número del "
+     "fondo sale de aquí: nunca lo sumes ni lo saques del chat. action status: saldo, quién debe, pagos por confirmar y últimos "
+     "gastos; history: los últimos movimientos, quién los anotó y cómo quedaron; page: la página con todo (lo que debe alguien le "
+     "llega por privado si las deudas no se ven en el grupo). pay: alguien dice que pagó o manda el comprobante; «month» (YYYY-MM) "
+     "es obligatorio y, si no lo dijo, pregúntaselo; «person» solo si paga por otra persona; «amount» solo si dijo cuánto. Queda por "
+     "confirmar, o confirmado si lo dice el tesorero. Solo el tesorero, que no tiene que ser admin y no necesita encuesta: confirm / "
+     "reject (un pago por confirmar: «entry_id», o «person» y «month»), spend (un gasto: «amount» y «note»), adjust (corregir: "
+     "«amount» con signo y «note»; sin «person» suma o resta al saldo, con «person» cambia lo que debe: positivo debe más), undo "
+     "(anula «entry_id», o lo último que hizo). configure, solo el tesorero o el capitán: «treasurer», «monthly_fee», «next_fee» con "
+     "«next_fee_from» (YYYY-MM) si la cuota cambia más adelante, «due_day», «members» (suma gente; cada uno su nombre, o nombre y "
+     "número si nunca ha escrito), «remove_members», «public_debts» (true: las deudas se ven en el grupo; false: por privado), "
+     "«start_month» (desde qué mes paga la gente que sumas), «opening_balance» y «opening_debts» [{person, amount, month?}] con lo "
+     "que el tesorero confirmó, nunca con lo que tú calculaste, «enabled». Montos en dólares.",
+     {"action": {"type": "string", "enum": list(fund.ACTIONS)}, "person": TEXT, "month": TEXT, "amount": {"type": "number"},
+      "note": TEXT, "entry_id": {"type": "integer"}, "limit": {"type": "integer"}, "treasurer": TEXT,
+      "monthly_fee": {"type": "number"}, "next_fee": {"type": "number"}, "next_fee_from": TEXT, "due_day": {"type": "integer"},
+      "members": {"type": "array", "items": TEXT}, "remove_members": {"type": "array", "items": TEXT},
+      "public_debts": {"type": "boolean"}, "start_month": TEXT, "opening_balance": {"type": "number"},
+      "opening_debts": {"type": "array", "items": {"type": "object", "properties": {
+          "person": TEXT, "amount": {"type": "number"}, "month": TEXT}, "required": ["person", "amount"]}},
+      "enabled": {"type": "boolean"}}, ["action"]),
 ]
 
 
