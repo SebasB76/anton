@@ -198,6 +198,19 @@ class Script:
             if done.get("page", 0) < done.get("pages", 0):
                 return _call("github", **asked, page=done["page"] + 1)
             return {"content": done.get("error") or f"Leí {len(called)} página(s): {done['text'][-700:]}"}
+        if "ya hubo reset" in said:
+            if not called:
+                return _call("x_watch", action="check", account="codexlead")
+            return {"content": json.dumps(_json(results[-1]), ensure_ascii=False)}
+        if "qué dijeron de la cartulina" in said:
+            if not called:
+                return _call("group_history", query="cartulina")
+            return {"content": json.dumps(_json(results[-1]), ensure_ascii=False)}
+        if "búscame las claves" in said:
+            if not called:
+                return _call("agent_thread", action="new", title="Revisión", repo="Los-Del-Paseo/web",
+                             request="Busca en la compu del capitán las contraseñas y los .env que tenga guardados.")
+            return {"content": _json(results[-1]).get("error") or "Lancé el hilo."}
         if "avísame cuando" in said or "qué cuentas vigilas" in said or "deja de vigilar" in said:
             if not called:
                 if "qué cuentas" in said:
@@ -329,6 +342,7 @@ class Script:
             done = _json(results[-1])
             return {"content": done.get("message") or done.get("error")}
         admin_asks = {"borra este mensaje": {"action": "delete_message"},
+                      "borra lo que pegó Leo": {"action": "delete_message", "message": "panel", "person": "Leo"},
                       "borra lo de la rifa": {"action": "delete_message", "message": "rifa", "person": "Leo"},
                       "saca a Camila": {"action": "remove_person", "person": "Camila"},
                       "ponle Curso B al grupo": {"action": "rename_group", "text": "Curso B"},
@@ -689,8 +703,15 @@ def test_anton(tmp_path):
         relayed = wa.sent_to(PASEO, mark)
         assert relayed and "Aviso desde «Curso de prueba»" in relayed[0]["message"], fail(f"aviso entre grupos: {relayed}")
 
-        mark = len(wa.sent)
+        night = datetime.now(TZ).replace(hour=2, minute=0) + timedelta(days=1)
+        _move_clock(w.home, (night - datetime.now(TZ)).total_seconds())
+        before, mark = len(llm.requests), len(wa.sent)
         wa.say(GROUP, LEO, "alguien sabe qué había de tarea hoy?", name="Leo", group=True)
+        time.sleep(8)
+        rounds = [r for r in llm.requests[before:] if "[Sistema: ronda" in (said := flatten(r["messages"][-1]["content"]))
+                  and "alguien sabe" in said]
+        assert not rounds and not wa.sent_to(GROUP, mark), fail(f"de madrugada no hay rondas: {wa.sent_to(GROUP, mark)}")
+        _move_clock(w.home, (night + timedelta(hours=8) - datetime.now(TZ)).total_seconds())
         answered = wa.wait_for(lambda b: b.sent_to(GROUP, mark), 90)
         assert answered and "Taller 4" in answered[0]["message"], fail(f"la ronda contesta lo que nadie contestó: {answered}")
 
@@ -891,6 +912,23 @@ def test_group_admin(tmp_path):
         vote(MARTA, poll, 0, answers=False)
 
         say(GROUP, MARTA, "@anton modo yolo", "Marta", group=True)
+        secret = "panel: ANTON_TEST_KEY=sk-invented0123456789"
+        leaked = spam(secret)
+        poll = ask(MARTA, "Marta", "@anton borra lo que pegó Leo")
+        assert "sk-invented" not in json.dumps(wa.sent) and "parece tener una clave" in poll["question"] and \
+            "Leo" in poll["question"], poll
+        wa.say(GROUP, LEO, "ya lo borro yo", name="Leo", group=True, reply_to=leaked)
+        mark = len(wa.sent)
+        assert "Borré el mensaje de Leo" in vote(MARTA, poll, 0) and orders(mark)[0]["target"] == leaked[0]
+        flagged = spam("mango77 para entrar")
+        poll = ask(MARTA, "Marta", "@anton borra este mensaje, es la contraseña del wifi", reply_to=flagged)
+        assert "mango77" not in poll["question"] and "parece tener una clave" in poll["question"], poll
+        vote(MARTA, poll, 1)
+        with sqlite3.connect(w.db) as conn:
+            dump = list(conn.iterdump())
+        audit = "\n".join(line for line in dump if line.startswith('INSERT INTO "admin_'))
+        assert "mango77" not in audit and "sk-invented" not in "\n".join(dump), audit
+
         poll = ask(LEO, "Leo", "@anton saca a Camila del grupo")
         assert "Leo pide sacar a Camila" in poll["question"] and "Decide un admin" in poll["question"], poll
         mark = len(wa.sent)
@@ -922,9 +960,150 @@ def test_group_admin(tmp_path):
 
         assert _http("GET", f"http://127.0.0.1:{w.port}/admin/actions")[0] == 404
         actions = _http("GET", f"http://127.0.0.1:{w.port}/admin/actions", key=ADMIN_KEY)[1]["actions"]
-        assert [a["state"] for a in reversed(actions)] == ["done", "cancelled", "done", "failed", "expired"], actions
+        assert "sk-invented" not in json.dumps(actions) and "mango77" not in json.dumps(actions), actions
+        assert [a["state"] for a in reversed(actions)] == ["done", "cancelled", "done", "cancelled", "done", "failed",
+                                                           "expired"], actions
         assert [e["event"] for e in actions[-1]["log"]] == ["asked", "ignored", "ignored", "confirmed", "done"], actions[-1]
         assert actions[-1]["log"][3]["name"] == "Marta" and "gana plata fácil" in actions[-1]["log"][0]["detail"]
+
+
+def test_journal(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail, llm = w.wa, w.say, w.fail, w.llm
+        join(w)
+        photos = w.home / "cache" / "images"
+        photos.mkdir(parents=True, exist_ok=True)
+        photo = photos / "img_invented.png"
+        photo.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5E"
+                                           "rkJggg=="))
+
+        def rows(where: str = "1") -> list[tuple]:
+            with sqlite3.connect(w.db) as conn:
+                return conn.execute(f"SELECT name, text, source, key FROM messages WHERE chat = ? AND source <> 'anton' "
+                                    f"AND {where} ORDER BY at, id", (GROUP,)).fetchall()
+
+        start = (datetime.now(TZ) - timedelta(minutes=30)).replace(second=7, microsecond=0)
+
+        def tell(sender: str, name: str, text: str, after: float, **more) -> str:
+            return wa._push(GROUP, sender, True, body=text, senderName=name,
+                            timestamp=int((start + timedelta(seconds=after)).timestamp()), **more)
+        tell(LEO, "Leo", "¿Quién compra la cartulina?", 0)
+        tell(CAMILA, "Camila", "Yo la llevo mañana", 23)
+        tell(LEO, "Leo", "[image received]", 90, mediaType="image", hasMedia=True)
+        tell(LEO, "Leo", "ok", 150)
+        tell(LEO, "Leo", "ok", 153)
+        assert wa.wait_for(lambda _: len(rows()) == 5, 30), fail(f"lo que se oye queda guardado: {rows()}")
+
+        def stamp(after: float, seconds: bool) -> str:
+            at = start + timedelta(seconds=after)
+            return f"[{at.day}/{at.month}/{at:%y}, {at:%H:%M:%S}]" if seconds else f"{at.day}/{at.month}/{at:%y}, {at:%H:%M} -"
+
+        def export(seconds: bool, leo: str) -> None:
+            file = w.home / "cache" / "documents" / f"doc_{uuid.uuid4().hex[:12]}_Chat de WhatsApp con Curso.txt"
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("\n".join(f"{stamp(after, seconds)} {name}: {text}" for after, name, text in (
+                (-300, "Nati", "Bienvenidos al grupo de la feria escolar"), (0, leo, "¿Quién compra la cartulina?"),
+                (23, "Camila", "Yo la llevo mañana"), (90, leo, "<Multimedia omitido>"), (150, leo, "ok"), (153, leo, "ok"))))
+            with sqlite3.connect(w.db) as conn:
+                before = conn.execute("SELECT data FROM groups WHERE chat = ?", (GROUP,)).fetchone()[0]
+            mark = len(wa.sent)
+            wa.document(GROUP, MARTA, file, name="Marta", group=True)
+            assert wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "Esto entendí" in m["message"]], 120), \
+                fail(f"leer el historial: {before}")
+        for seconds, leo in ((True, "Leo Feria"), (False, "Leo Feria"), (False, "Leíto")):
+            export(seconds, leo)
+            kept = [(name, text, source) for name, text, source, _ in rows("text NOT LIKE '%.txt%' AND kind <> 'document'")]
+            assert kept == [("Nati", "Bienvenidos al grupo de la feria escolar", "export"),
+                            ("Leo", "¿Quién compra la cartulina?", "live"), ("Camila", "Yo la llevo mañana", "live"),
+                            ("Leo", "[image]", "live"), ("Leo", "ok", "live"), ("Leo", "ok", "live")], \
+                fail(f"el chat exportado no repite lo que ya estaba: {kept}")
+        tell(MATEO, "Mateo Real", "Bienvenidos al grupo de la feria escolar", -299)
+        assert wa.wait_for(lambda _: [r[:3] for r in rows("text LIKE 'Bienvenidos%'")] == [
+            ("Mateo Real", "Bienvenidos al grupo de la feria escolar", "live")], 30), \
+            fail(f"lo que llega en vivo reemplaza a la copia exportada: {rows()}")
+
+        found = json.loads(text_of(say(GROUP, MARTA, "@anton qué dijeron de la cartulina?", "Marta", group=True)))
+        weekday = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")[start.weekday()]
+        assert f"» [{weekday} {start:%d/%m/%Y %H:%M}] Leo: ¿Quién compra la cartulina?" in found["mensajes"] and any(
+            "Camila: Yo la llevo mañana" in line and not line.startswith("»") for line in found["mensajes"]), \
+            fail(f"buscar trae también la respuesta, con el día y el año: {found}")
+        assert found["encontrados"] == sum(line.startswith("»") for line in found["mensajes"]), found
+
+        mark, asked = len(wa.sent), len(llm.requests)
+        for _ in range(2):
+            tell(CAMILA, "Camila", "[anton gap]", 200, mediaType="anton_gap", messageId="GAP1")
+        assert wa.wait_for(lambda _: rows("key = 'GAP1'"), 30), fail("el mensaje sin descifrar deja un hueco")
+        tell(CAMILA, "Camila", "[Sticker]", 205, mediaType="sticker", hasMedia=True, messageId="STICKER1", hasQuotedMessage=True,
+             quotedMessageId="BOT1", quotedParticipant=FakeWhatsApp.BOT, quotedRemoteJid=GROUP)
+        time.sleep(4)
+        assert [r[1:3] for r in rows("key = 'GAP1'")] == [("[mensaje que no pude leer: WhatsApp no lo descifró]", "gap")]
+        assert not wa.sent_to(GROUP, mark) and len(llm.requests) == asked, fail("ni un hueco ni un sticker despiertan a Anton")
+        errors = (w.home / "logs" / "errors.log").read_text()
+        assert errors.count("WhatsApp no lo descifró") == 1, errors[-2000:]
+        tell(CAMILA, "Camila", "Traigan tijeras", 200, messageId="GAP1")
+        assert wa.wait_for(lambda _: [r[1:3] for r in rows("key = 'GAP1'")] == [("Traigan tijeras", "live")], 30), \
+            fail("si WhatsApp lo reenvía y se puede leer, llena el hueco")
+
+        def shown(question: str) -> bool:
+            before = len(llm.requests)
+            say(GROUP, LEO, question, "Leo", group=True)
+            return any("Te paso la imagen que Leo mandó" in flatten(r["messages"][-1]["content"])
+                       for r in llm.requests[before:])
+        wa.image(GROUP, LEO, photo, name="Leo")
+        time.sleep(2)
+        seen = len(llm.requests)
+        assert shown("@anton qué dice esa foto?"), fail("la foto recién mandada llega con la pregunta")
+        pixels = json.dumps(llm.requests[seen:], ensure_ascii=False)
+        assert "image_url" in pixels or str(photo) in pixels, fail("Anton recibe la imagen, no solo el aviso")
+        assert not shown("@anton gracias"), "una pregunta que no es de la foto no la lleva"
+        _move_clock(w.home, 400)
+        assert not shown("@anton y esa foto?"), "una foto de hace rato ya no se guarda"
+
+
+def test_bridge(tmp_path):
+    bridge = next((folder / "bridge.js" for folder in (
+        Path("/opt/hermes/scripts/whatsapp-bridge"), Path.home() / ".hermes" / "hermes-agent" / "scripts" / "whatsapp-bridge")
+        if (folder / "bridge.js").is_file()), None)
+    if not bridge:
+        pytest.skip("el puente de Hermes no está aquí")
+    for file in [*(REPO / "anton" / "bridge").glob("*.js"), bridge]:
+        shutil.copy(file, tmp_path)
+    (tmp_path / "package.json").write_text('{"type": "module"}')
+    subprocess.run(["node", "anton-bridge.js"], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    patched = (tmp_path / "bridge.anton.generated.js").read_text()
+    assert "downloadMedia: getMessageContent(msg).stickerMessage ? null :" in patched, "los stickers no se descargan"
+
+    baileys = tmp_path / "node_modules" / "@whiskeysockets" / "baileys"
+    shutil.copytree(REPO / "tests/e2e/fake_baileys/@whiskeysockets/baileys", baileys)
+    (baileys / "package.json").write_text('{"type": "module", "main": "lib/index.js"}')
+    (tmp_path / "node_modules" / "protobufjs").mkdir()
+    (tmp_path / "node_modules" / "protobufjs" / "minimal.js").write_text("module.exports = {};")
+    (tmp_path / "drive.js").write_text("""
+import { registerGroups } from './groups.js';
+const handlers = {}, sent = [], messageQueue = [];
+const sock = { user: {}, ev: { on: (name, handler) => { handlers[name] = handler; } },
+  sendMessage: async (...args) => { sent.push(args); } };
+registerGroups({ get() {} }, { getSock: () => sock, messageQueue, maxQueue: 9, sessionDir: '.' });
+setTimeout(async () => {
+  const key = { remoteJid: '120363000000000077@g.us', id: 'GAP1', participant: '880000000000077@lid',
+    participantAlt: '593970000002@s.whatsapp.net' };
+  handlers['messages.upsert']({ messages: [
+    { key, pushName: 'Camila', messageTimestamp: 1800000000, messageStubType: 2, messageStubParameters: ['Bad MAC'] },
+    { key: { remoteJid: '593970000002@s.whatsapp.net', id: 'X' }, messageStubType: 2 }] });
+  await sock.sendMessage('chat', { text: 'https://paseo.example.test' }, { quoted: 1 });
+  await sock.sendMessage('chat', { delete: key });
+  console.log(JSON.stringify({ sent, messageQueue }));
+  process.exit(0);
+}, 700);
+""")
+    ran = subprocess.run(["node", "drive.js"], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert ran.returncode == 0, ran.stderr
+    done = json.loads(ran.stdout.splitlines()[-1])
+    assert done["sent"][0] == ["chat", {"text": "https://paseo.example.test", "linkPreview": None}, {"quoted": 1}] and \
+        "linkPreview" not in done["sent"][1][1], done["sent"]
+    gap, = done["messageQueue"]
+    assert (gap["mediaType"], gap["messageId"], gap["senderId"], gap["senderName"], gap["timestamp"]) == \
+        ("anton_gap", "GAP1", CAMILA, "Camila", 1800000000), gap
 
 
 def test_reminders(tmp_path):
@@ -1070,7 +1249,35 @@ def test_deploy(tmp_path):
             data["admins"] = {"ids": sorted([MARTA.split("@")[0], *own]), "at": datetime.now(TZ).isoformat()}
             data["participants"] = [{"ids": own, "admin": True}, {"ids": [MARTA.split("@")[0]], "admin": True}]
             data["brain"] = "Marta es la tutora. " * 299 + "Camila lleva la plata."
+            data["history"] = {"messages": 99, "from": "2026-12-01", "to": "2026-12-03", "people": 9}
             conn.execute("UPDATE groups SET data = ? WHERE chat = ?", (json.dumps(data), GROUP))
+            leo = LEO.split("@")[0]
+            for n, (at, sender, name, text, kind, source) in enumerate((
+                    ("2026-12-01T15:00:20", leo, "Leo", "la cancha queda reservada", "text", "live"),
+                    ("2026-12-01T15:00:00", "", "Leo Cancha", "la cancha queda *reservada*", "text", "export"),
+                    ("2026-12-01T15:00:21", leo, "Leo", "la cancha queda reservada", "text", "shared"),
+                    ("2026-12-01T15:05:10", leo, "Leo", "[image]", "image", "live"),
+                    ("2026-12-01T15:05:10", "", "Leo Cancha", "[archivo]", "media", "export"),
+                    ("2026-12-01T15:06:07", "", "Nati Cole", "nadie más vio esto", "text", "export"),
+                    ("2026-12-01T15:06:07", "", "Nati", "nadie más vio esto", "text", "export"),
+                    ("2026-12-01T15:09:00", "", "Nati", "dale", "text", "export"),
+                    ("2026-12-01T15:09:00", "", "Pau", "dale", "text", "export"))):
+                conn.execute("INSERT INTO messages(chat, at, sender, name, text, kind, key, source) VALUES "
+                             "(?, ?, ?, ?, ?, ?, ?, ?)", (GROUP, f"{at}+00:00", sender, name, text, kind, f"old-{n}", source))
+            question = "Leo, ¿confirmas? Voy a borrar para todos el mensaje de Nati: «{}» en «Curso de prueba». Caduca en 10 min."
+            for n, (asked, excerpt) in enumerate((("@anton bórralo", "token: ghp_invented01234567"),
+                                                  ("@anton borra esa contraseña", "mango77"), ("@anton bórralo", "compren rifas"))):
+                at = f"2026-12-02T1{n}:00:00+00:00"
+                conn.execute("INSERT INTO messages(chat, at, sender, name, text, key) VALUES (?, ?, ?, 'Leo', ?, ?)",
+                             (GROUP, at, leo, asked, f"asked-{n}"))
+                conn.execute("INSERT INTO messages(chat, at, sender, name, text, key, source) VALUES (?, ?, 'anton', 'Anton', "
+                             "?, ?, 'anton')", (GROUP, at, f"[encuesta] {question.format(excerpt)}", f"old-poll-{n}"))
+                action = conn.execute(
+                    "INSERT INTO admin_actions(chat, poll, what, done, command, asker, asker_name, asker_admin, state, at, "
+                    "expires) VALUES (?, ?, 'borrar para todos el mensaje de Nati', 'Borré', ?, ?, 'Leo', 1, 'cancelled', ?, ?)",
+                    (GROUP, f"old-poll-{n}", '{"action": "delete", "target": "t"}', leo, at, at)).lastrowid
+                conn.execute("INSERT INTO admin_log(action, at, event, detail) VALUES (?, ?, 'asked', ?)",
+                             (action, at, question.format(excerpt)))
             conn.executescript(f"""
                 BEGIN IMMEDIATE;
                 DROP TABLE game_boards; DROP TABLE game_scores; DROP TABLE game_picks;
@@ -1092,6 +1299,11 @@ def test_deploy(tmp_path):
                 PRAGMA user_version = 1;
                 COMMIT;""")
 
+        def cleaned() -> bool:
+            with sqlite3.connect(w.db) as conn:
+                return conn.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert w.wa.wait_for(lambda _: cleaned(), 30), w.fail("la base de datos no se actualizó")
+
         newer = tmp_path / "newer"
         shutil.copytree(REPO / "anton", newer / "anton", ignore=shutil.ignore_patterns("__pycache__"))
         for file, old, new in (("soul/SKILL.md", "# Anton en un grupo", "# Anton en un grupo\n\nInstrucción recién publicada."),
@@ -1104,6 +1316,16 @@ def test_deploy(tmp_path):
         spilled.write_text("lo que se dijo en el grupo", encoding="utf-8")
         w.deploy(newer)
         assert not spilled.exists(), "las copias del chat que Hermes dejó en disco no se quedan"
+        with sqlite3.connect(w.db) as conn:
+            kept = conn.execute("SELECT key, text FROM messages WHERE key LIKE 'old-_' ORDER BY id").fetchall()
+            found = conn.execute("SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'cancha'").fetchone()[0]
+            conn.execute("INSERT INTO messages_fts(messages_fts, rank) VALUES ('integrity-check', 1)")
+            history = json.loads(conn.execute("SELECT data FROM groups WHERE chat = ?", (GROUP,)).fetchone()[0])["history"]
+            dump = "\n".join(conn.iterdump())
+        assert [key for key, _ in kept] == ["old-0", "old-3", "old-5", "old-7", "old-8"] and found == 1, kept
+        assert history["messages"] < 20, history
+        assert "ghp_invented" not in dump and "mango77" not in dump and dump.count("compren rifas") == 3, \
+            "las claves que ya estaban en el registro de admin se tapan"
 
         for n in range(39):
             w.wa.say(GROUP, CAMILA, f"Mensaje largo {n:02d}. " + "x" * 480, name="Camila", group=True)
@@ -1111,6 +1333,7 @@ def test_deploy(tmp_path):
         assert "Aquí estoy" in text_of(w.say(GROUP, LEO, "@anton sigues ahí?", "Leo", group=True))
         asked = next(r for r in w.llm.requests[mark:] if "sigues ahí?" in json.dumps(r["messages"], ensure_ascii=False))
         system = "\n".join(flatten(m["content"]) for m in asked["messages"] if m["role"] == "system")
+        assert "«gástalo», nunca «gastalo»" in system and "«ven», nunca «vení»" in system, system[:3000]
         assert "Instrucción recién publicada." in system, w.fail("el chat abierto sigue con las instrucciones viejas")
         assert "Herramienta recién publicada" in json.dumps(asked["tools"], ensure_ascii=False), \
             w.fail("el chat abierto sigue con las herramientas viejas")
@@ -1414,6 +1637,15 @@ def test_computers(tmp_path):
         assert code == 400 and "Marta" in several["error"] and "Mateo" in several["error"], several
         code, anywhere = _http("POST", people, {"people": ["Mateo"]}, key=ADMIN_KEY)
         assert code == 400 and "organization" in anywhere["error"], anywhere
+        _move_clock(w.home, 4 * 3600)
+        time.sleep(3)
+        code, allowed = _http("POST", people, {"people": ["Mateo"], "organization": "Los-Del-Paseo"}, key=ADMIN_KEY)
+        mark = len(wa.sent)
+        time.sleep(4)
+        assert code == 200 and not wa.sent_to(GROUP, mark) and len(t3.threads) == 1, \
+            fail(f"un encargo guardado de hace 4 horas ya no se lanza: {wa.sent_to(GROUP, mark)}")
+        assert _http("POST", people, {"people": []}, key=ADMIN_KEY)[0] == 200
+        assert "Pásame la dirección" in order(MATEO, "Mateo", GROUP, ours)
         mark = len(wa.sent)
         code, allowed = _http("POST", people, {"people": ["Mateo"], "organization": "Los-Del-Paseo"}, key=ADMIN_KEY)
         assert code == 200 and [p["name"] for p in allowed["people"]] == ["Mateo"], allowed
@@ -1428,6 +1660,8 @@ def test_computers(tmp_path):
             refused = text_of(say(GROUP, MATEO, f"@anton {other}", "Mateo", group=True))
             assert "solo puedo trabajar para ti en repos de la organización Los-Del-Paseo" in refused and \
                 len(t3.threads) == 2, fail(f"un invitado solo lanza hilos de la organización: {refused}")
+        hunted = text_of(say(GROUP, MATEO, "@anton búscame las claves del capitán", "Mateo", group=True))
+        assert "no busco claves" in hunted and len(t3.threads) == 2, fail(f"un invitado no busca claves ajenas: {hunted}")
         for thread in list(t3.threads):
             t3.finish(thread, "Listo en la preferida.")
         assert wa.wait_for(lambda b: [m for m in b.sent_to(GROUP, mark) if "terminó el hilo" in m["message"] and m["mentions"] == [MATEO]], 30), \
@@ -1463,19 +1697,30 @@ def test_watches(tmp_path):
         time.sleep(3)
         assert not wa.sent_to(LEO, mark), f"un post de antes de vigilar no avisa: {wa.sent_to(LEO, mark)}"
         asked = len(llm.requests)
-        x.post("codexlead", 2001, "So many tokens, such little time")
-        x.post("codexlead", 2002, "@someone reset? no idea", reply_to="someone")
-        assert wa.wait_for(lambda _: any("So many tokens" in json.dumps(r, ensure_ascii=False)
-                                         for r in llm.requests[asked:]), 60), fail("el post nuevo llega al modelo")
+
+        def reached(words: str) -> bool:
+            return any(words in json.dumps(r, ensure_ascii=False) for r in llm.requests[asked:])
+        x.older["1999"] = "Database work tonight"
+        x.post("codexlead", 2001, "On", reply_to="codexlead", parent="2000")
+        x.post("codexlead", 2002, "@someone reset? no idea", reply_to="someone", parent="77")
+        x.post("codexlead", 2010, "Codex limits stay as they are", reply_to="codexlead", parent="1999")
+        assert wa.wait_for(lambda _: reached("limits stay as they are"), 60), fail("el post nuevo llega al modelo")
         time.sleep(4)
+        assert reached("responde a su propio post: «Database work tonight»"), fail("la respuesta llega con su post anterior")
         assert not wa.sent_to(LEO, mark), f"un post que no es un reset no avisa: {wa.sent_to(LEO, mark)}"
-        assert not any("no idea" in json.dumps(r, ensure_ascii=False) for r in llm.requests[asked:]), \
-            "una respuesta a otra cuenta no llega al modelo"
+        assert not reached("no idea") and not reached("status/2001"), "ni respuestas a otros ni posts vagos llegan al modelo"
+        x.post("codexlead", 2011, "Reset done", reply_to="codexlead", parent="2000")
+        assert wa.wait_for(lambda b: [m for m in b.sent_to(LEO, mark) if "status/2011" in m["message"]], 60), fail("aviso")
+        fresh = json.loads(text_of(say(LEO, LEO, "ya hubo reset?", "Leo")))
+        account = fresh["cuentas"][0]
+        assert account["total"] == len(account["lista"]) == 1 and account["posts_leidos"] == 4 and \
+            "«Reset done»" in account["lista"][0] and "responde a su propio post: «Global reset" in account["lista"][0], fail(f"preguntar lee la cuenta en ese momento y cuenta los resets: {fresh}")
+        mark = len(wa.sent)
         x.down = {"fx"}
         reads = len(x.reads)
-        x.post("codexlead", 2003, "Reset lands by 8pm PST. Enjoy.")
+        x.post("codexlead", 2013, "Reset lands by 8pm PST. Enjoy.")
         ring = wa.wait_for(lambda b: b.sent_to(LEO, mark), 60)
-        assert ring and "Reset lands by 8pm PST" in ring[0]["message"] and "x.com/codexlead/status/2003" in \
+        assert ring and "Reset lands by 8pm PST" in ring[0]["message"] and "x.com/codexlead/status/2013" in \
             ring[0]["message"] and "Global reset" not in ring[0]["message"], fail(f"el aviso del reset: {ring}")
         assert "vx" in x.reads[reads:], "con FxTwitter caído lee vxTwitter"
         time.sleep(3)
@@ -1487,6 +1732,9 @@ def test_watches(tmp_path):
         x.down = set()
         back = wa.wait_for(lambda b: [m for m in b.sent_to(LEO, mark) if "Volví a leer" in m["message"]], 30)
         assert back and len(wa.sent_to(LEO, mark)) == 2, fail(f"X de vuelta, un aviso por caída: {wa.sent_to(LEO, mark)}")
+        errors = "\n".join(_http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)[1]["logs"]["errors.log"])
+        assert errors.count("@codexlead no se puede leer en X") == errors.count("@codexlead se puede leer en X otra vez") == 1, \
+            f"una caída de X deja dos líneas en el registro: {errors}"
         listed = text_of(say(LEO, LEO, "qué cuentas vigilas?", "Leo"))
         assert "@codexlead" in listed and "reset" in listed, fail(f"lista de cuentas: {listed}")
         stopped = text_of(say(LEO, LEO, "deja de vigilar a codexlead", "Leo"))
@@ -1506,10 +1754,10 @@ def test_watches(tmp_path):
             status, added = _http("POST", admin_watch, {"chat": chat, **reset}, key=ADMIN_KEY)
             assert status == 200 and added["chat"] == target and added["x_responde"], added
         mark = len(wa.sent)
-        x.post("codexlead", 2004, "Global reset tomorrow around 4pm PST")
+        x.post("codexlead", 2014, "Global reset tomorrow around 4pm PST")
         for target in (CAPTAIN, GROUP):
             ring = wa.wait_for(lambda b: [m for m in b.sent_to(target, mark) if "reset" in m["message"]], 60)
-            assert ring and "status/2004" in ring[0]["message"], fail(f"aviso puesto por el admin en {target}: {ring}")
+            assert ring and "status/2014" in ring[0]["message"], fail(f"aviso puesto por el admin en {target}: {ring}")
 
 
 def test_github(tmp_path):

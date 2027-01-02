@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from itertools import takewhile
 
 from . import bridge, games, moderation, settings
-from .store import (DEFAULT_COLOR, aliases, bare, connect, groups_of, human, is_admin, iso, jid, known, load, name_of,
+from .store import (DEFAULT_COLOR, WEEKDAYS, aliases, bare, connect, groups_of, human, is_admin, iso, jid, known, load, name_of,
                     named, note_sent, own_ids, parse, plain, save, add_message, admins)
 
 log = logging.getLogger("anton")
@@ -30,6 +30,7 @@ TURN_TTL = timedelta(minutes=30)
 PAGE_TTL = timedelta(days=2)
 MAX_OPTIONS = 12
 MAX_ADDED_ROLES = 20
+QUIET_FROM, QUIET_UNTIL = 23, 8
 COLOR_NAMES = {"#346BF1": "azul", "#CDB98A": "arena", "#D4A28C": "terracota", "#C99AAE": "rosa", "#B5A8D6": "lila",
                "#9FB4CC": "celeste", "#9CBFA6": "verde", "#D9D3CA": "crema"}
 ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}(?!\d)")
@@ -333,10 +334,11 @@ def send_game(chat: str, kind: str, now: datetime, text: str = "", button: str =
 # -- what a turn needs to know ---------------------------------------------------------------------------------
 
 
-def line(row) -> str:
+def line(row, size: int = 500) -> str:
     at = parse(row["at"])
-    when = at.astimezone(settings.tz()).strftime("%d/%m %H:%M") if at else "?"
-    return f"[{when}] {row['name'] or row['sender'] or '?'}: {row['text'][:500]}"
+    local = at.astimezone(settings.tz()) if at else None
+    when = f"{WEEKDAYS[local.weekday()]} {local:%d/%m/%Y %H:%M}" if local else "?"
+    return f"[{when}] {row['name'] or row['sender'] or '?'}: {row['text'][:size]}"
 
 
 def _tally(poll: dict) -> str:
@@ -434,9 +436,16 @@ ROUND_TURN = ("[Sistema: ronda. Nadie te llamó: es tu momento de mirar el grupo
               "una meta), {mode} Si nada te toca, responde exactamente [SILENT] y nada más.]")
 
 
+def _quiet_hours(now: datetime) -> bool:
+    hour = now.astimezone(settings.tz()).hour
+    return hour >= QUIET_FROM or hour < QUIET_UNTIL
+
+
 def rounds(now: datetime) -> list[str]:
     """Each group with an active role that went quiet after new messages gets a round, at most once per ROUND_EVERY:
     a turn where Anton reads what was said and acts on its roles, or stays silent."""
+    if _quiet_hours(now):
+        return []
     quiet, every = settings.seconds("ANTON_ROUND_QUIET", 600), settings.seconds("ANTON_ROUND_EVERY", 3600)
     started = []
     with connect() as conn:

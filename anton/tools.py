@@ -17,6 +17,8 @@ from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, cl
 from .store import MONTHS, admins, aliases, connect, groups_of, human, is_admin, iso, jid, load, name_of, note_sent, plain, save
 
 log = logging.getLogger("anton")
+NEIGHBORS = 3
+NEIGHBOR_SIZE = 200
 FOREIGN = re.compile(r"<(?:script|style|link|iframe|img|object|embed)\b|\s(?:style|on\w+)\s*=", re.I)
 
 
@@ -52,6 +54,24 @@ def _person(conn, chat: str, who: str) -> tuple[str, str]:
     return hit[0]["id"], hit[0]["name"]
 
 
+def _with_neighbors(conn, chat: str, hits: list) -> list[str]:
+    found, blocks = {hit["id"] for hit in hits}, []
+    for hit in hits:
+        before, after = (conn.execute(
+            f"SELECT * FROM messages WHERE chat = ? AND (at, id) {way} (?, ?) ORDER BY at {order}, id {order} LIMIT ?",
+            (chat, hit["at"], hit["id"], NEIGHBORS)).fetchall() for way, order in (("<", "DESC"), (">", "ASC")))
+        window = {row["id"]: row for row in (*before[::-1], hit, *after)}
+        if blocks and blocks[-1].keys() & window.keys():
+            blocks[-1].update(window)
+        else:
+            blocks.append(window)
+    lines = []
+    for block in blocks:
+        lines += [*(["—"] if lines else []), *(f"» {line(row)}" if row["id"] in found else line(row, NEIGHBOR_SIZE)
+                                               for row in block.values())]
+    return lines
+
+
 def group_history(args: dict, t: Turn) -> dict:
     chat = t.group()
     limit = max(1, min(int(args.get("limit") or 60), 300))
@@ -68,10 +88,11 @@ def group_history(args: dict, t: Turn) -> dict:
             words = [w for w in re.findall(r"\w+", plain(args["query"])) if len(w) > 1]
             if not words:
                 raise GroupError("«query» necesita al menos una palabra.")
-            rows = conn.execute(f"SELECT m.* FROM messages_fts f JOIN messages m ON m.id = f.rowid "
-                                f"WHERE messages_fts MATCH ? AND {cond} ORDER BY m.at DESC LIMIT ?",
-                                [" OR ".join(f'"{w}"*' for w in words), *params, limit]).fetchall()
-            return {"encontrados": len(rows), "mensajes": [line(r) for r in reversed(rows)]}
+            found = f"FROM messages_fts f JOIN messages m ON m.id = f.rowid WHERE messages_fts MATCH ? AND {cond}"
+            match = [" OR ".join(f'"{w}"*' for w in words), *params]
+            count = conn.execute(f"SELECT COUNT(*) n {found}", match).fetchone()["n"]
+            rows = conn.execute(f"SELECT m.* {found} ORDER BY m.at DESC, m.id DESC LIMIT ?", [*match, limit]).fetchall()
+            return {"encontrados": count, "mensajes": _with_neighbors(conn, chat, rows[::-1])}
         total = conn.execute(f"SELECT COUNT(*) n, MIN(m.at) a, MAX(m.at) b FROM messages m WHERE {cond}", params).fetchone()
         people = conn.execute(f"SELECT COALESCE(NULLIF(m.name, ''), m.sender) who, COUNT(*) n, MAX(m.at) last "
                               f"FROM messages m WHERE {cond} AND m.source <> 'anton' GROUP BY who ORDER BY n DESC "
@@ -352,6 +373,9 @@ def x_watch(args: dict, t: Turn) -> dict:
         return {**done, "message": "Dejé de vigilar esa cuenta. Dilo en una línea."}
     if args.get("action") == "list":
         return watch.listed(t.chat)
+    if args.get("action") == "check":
+        return {**watch.look(t.chat, str(args.get("account") or ""), float(args.get("days") or 0), t.now),
+                "message": "Esto es lo que dice X ahora mismo. «total» ya está contado: di ese número, no cuentes tú."}
     done = watch.add(t.chat, t.name, str(args.get("account") or ""), str(args.get("about") or ""), t.now)
     return {**done, "message": "Vigilando: reviso sus posts cada minuto y aviso aquí cuando publique eso. Dilo en una "
                                "línea." if done["x_responde"] else "Quedó guardado, pero X no responde ahora mismo: "
@@ -374,7 +398,9 @@ TEXT = {"type": "string"}
 TOOLS = [
     (group_history, "Lee el historial de este grupo (el chat exportado o compartido, y todo lo que se dijo desde que "
      "estás aquí, aunque no te hablaran). Sin «query»: estadísticas (cuántos mensajes, quién escribe cuánto, de qué fecha "
-     "a qué fecha) y los últimos mensajes. Con «query»: los mensajes que lo mencionan, con fecha y autor. «person» filtra "
+     "a qué fecha) y los últimos mensajes. Con «query»: los mensajes que lo mencionan (marcados con »), con fecha y autor, "
+     "y los que se dijeron justo antes y después de cada uno, porque la respuesta suele venir en el siguiente; «encontrados» "
+     "cuenta solo los que lo mencionan. «person» filtra "
      "por quien escribió; «days» mira solo los últimos días.",
      {"query": TEXT, "person": TEXT, "days": {"type": "number"}, "limit": {"type": "integer"}}, []),
     (group_update, "Cambia lo que eres en este grupo. «changes» es una lista de {kind, value, note?}: brain (lo que "
@@ -456,8 +482,11 @@ TOOLS = [
     (x_watch, "Vigila una cuenta de X (Twitter) y avisa en este chat cuando publique algo sobre lo que te pidieron: "
      "cada post nuevo te llega como un turno y tú decides si es eso. «account»: su @ o el enlace de su perfil. "
      "«about»: de qué avisar, con las palabras de quien lo pide (por ejemplo «cuando anuncie un reset de los límites "
-     "de Codex»). action list muestra lo que vigilas aquí; remove con «watch_id» deja de vigilar.",
-     {"action": {"type": "string", "enum": ["add", "list", "remove"]}, "account": TEXT, "about": TEXT,
+     "de Codex»). action check: lee la cuenta en este momento; úsala siempre que pregunten por lo último "
+     "de una cuenta que vigilas, si ya hubo reset o cuántos van, en vez de contestar con lo que se dijo antes («days»: solo los últimos días). "
+     "action list muestra lo que vigilas aquí; remove con «watch_id» deja de vigilar.",
+     {"action": {"type": "string", "enum": ["add", "check", "list", "remove"]}, "account": TEXT, "about": TEXT,
+      "days": {"type": "number"},
       "watch_id": {"type": "integer"}}, []),
     (github, "Lee GitHub con tu propia cuenta, también los repos privados donde te invitaron. Solo lee: no comenta ni "
      "cambia nada. «link»: el enlace de un repo (o dueño/repo: descripción, PRs e issues abiertos, los últimos PRs fusionados y la lista de archivos), "

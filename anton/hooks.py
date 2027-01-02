@@ -12,8 +12,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from weakref import WeakValueDictionary
 
@@ -33,6 +34,14 @@ _TASKS: set = set()
 _VOTES = asyncio.Lock()
 _EARS = ThreadPoolExecutor(max_workers=3, thread_name_prefix="anton-voice")
 _VOICE_ORDER: WeakValueDictionary = WeakValueDictionary()
+IMAGES_FOR = timedelta(minutes=5)
+SAME_ALBUM = timedelta(minutes=1)
+IMAGES_KEPT = 8
+IMAGES_SHOWN = 4
+_IMAGES: dict[str, deque] = {}
+NAMES_IMAGE = re.compile(r"\b(?:fotos?|fotito|imagen|imagenes|capturas?|pantallazos?|screenshots?|memes?|afiche|flyer)\b")
+POINTS_AT_IT = re.compile(r"\b(?:mira|mirala|miralo|miralas|miralos|ves|revisala|revisalo|leela|leelo|que (?:dice|es|opinas)|esto|"
+                          r"eso|ahi)\b")
 PENDING_AUDIO = "[audio todavía sin transcribir]"
 
 
@@ -51,6 +60,9 @@ def wire(_native, adapter) -> None:
             with store.connect() as conn:
                 store.expire_admins(conn, chat)
             return False
+        if kind == "anton_gap":
+            _note_gap(chat, data)
+            return False
         if kind in EVENTS or kind == "poll_update":
             return True
         body = str(data.get("body") or "").strip()
@@ -66,6 +78,10 @@ def wire(_native, adapter) -> None:
                 store.note_reply(conn, chat, data)
         except Exception:
             log.exception("no pude anotar un mensaje del grupo")
+        if kind == "sticker":
+            return False
+        if kind == "image":
+            _keep_image(chat, data)
         if kind in AUDIO or (kind == "document" and store.EXPORT_NAME.search(str(data.get("fileName") or ""))):
             return True
         if finance.on(chat):
@@ -115,6 +131,50 @@ def wire(_native, adapter) -> None:
     adapter._should_process_message, adapter.send = should_process, send_and_note
     adapter._enqueue_text_event, adapter.handle_message = enqueue_text, handle_message
     adapter._anton = True
+
+
+def _note_gap(chat: str, data: dict) -> None:
+    try:
+        with store.connect() as conn:
+            at = datetime.fromtimestamp(int(data.get("timestamp") or 0) or settings.now().timestamp(), timezone.utc)
+            noted = store.add_message(conn, chat, at, store.GAP, sender=bare(data.get("senderId")), name=str(
+                data.get("senderName") or ""), kind="gap", key=str(data.get("messageId") or "") or None, source="gap")
+        if noted:
+            log.warning("falta un mensaje en el historial de %s: WhatsApp no lo descifró", chat)
+    except Exception:
+        log.exception("no pude anotar un mensaje sin descifrar")
+
+
+def _recent_images(chat: str) -> list[dict]:
+    oldest = settings.now() - IMAGES_FOR
+    for where in list(_IMAGES):
+        while _IMAGES[where] and _IMAGES[where][0]["at"] < oldest:
+            _IMAGES[where].popleft()
+        if not _IMAGES[where]:
+            del _IMAGES[where]
+    return [image for image in _IMAGES.get(chat, ()) if Path(image["path"]).is_file()]
+
+
+def _keep_image(chat: str, data: dict) -> None:
+    _recent_images(chat)
+    for path in data.get("mediaUrls") or []:
+        _IMAGES.setdefault(chat, deque(maxlen=IMAGES_KEPT)).append({
+            "at": settings.now(), "path": str(path), "mime": str(data.get("mime") or "image/jpeg"),
+            "sender": bare(data.get("senderId")), "name": str(data.get("senderName") or "alguien")})
+
+
+def _attach_image(event, chat: str, ids: list[str], text: str) -> str:
+    if event.media_urls or getattr(event, "reply_to_message_id", None):
+        return ""
+    images, mine, said = _recent_images(chat), {bare(i) for i in ids}, store.plain(text)
+    own = [i for i in images if i["sender"] in mine]
+    if not images or not (NAMES_IMAGE.search(said) or own and POINTS_AT_IT.search(said)):
+        return ""
+    last = (own or images)[-1]
+    album = [i for i in images if i["sender"] == last["sender"] and abs(last["at"] - i["at"]) <= SAME_ALBUM][-IMAGES_SHOWN:]
+    event.media_urls, event.media_types = [i["path"] for i in album], [i["mime"] for i in album]
+    return (f"\n[Te paso {'la imagen' if len(album) == 1 else f'las {len(album)} imágenes'} que {last['name']} mandó al grupo "
+            "hace un momento.]")
 
 
 def _spawn(coro) -> None:
@@ -300,7 +360,8 @@ async def _sort(event, source, gateway):
     _remember(gateway, source, chat)
     with store.connect() as conn:
         text = store.named(conn, chat, text, store.own_ids())
-    return {"action": "rewrite", "text": f"{HEADER.format(name=who or 'Alguien')}\n{text}"}
+    image = _attach_image(event, chat, ids, text)
+    return {"action": "rewrite", "text": f"{HEADER.format(name=who or 'Alguien')}\n{text}{image}"}
 
 
 def _unreadable(exc: Exception) -> str:

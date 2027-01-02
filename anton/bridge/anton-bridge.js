@@ -15,6 +15,10 @@ const POLL = "app.get('/messages', (req, res) => {";
 const HELD_POLL = "app.get('/messages', waitForMessages(messageQueue), (req, res) => {";
 if (source.includes(POLL)) source = source.replace(POLL, () => HELD_POLL);
 else console.warn('[anton] bridge.js answers /messages another way: messages wait for the next poll');
+const DOWNLOAD = 'downloadMedia: async (mediaMsg) =>';
+const NO_STICKERS = 'downloadMedia: getMessageContent(msg).stickerMessage ? null : async (mediaMsg) =>';
+if (source.includes(DOWNLOAD)) source = source.replace(DOWNLOAD, () => NO_STICKERS);
+else console.warn('[anton] bridge.js downloads media another way: stickers are downloaded too');
 const firstImport = source.indexOf('\nimport ');
 
 if (source.includes(ANCHOR) && firstImport !== -1) {

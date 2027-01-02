@@ -37,7 +37,12 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   (`anton/soul/assets/document.html`: its tokens and every piece with an example). Anton writes only the sheets;
   `group_document` adds the design and sends the file.
 - **Hears everything, speaks little.** It answers whoever mentions it. Every hour it answers a question nobody
-  answered, or stays silent.
+  answered, or stays silent; from 23:00 to 8:00 (`ANTON_TZ`) it starts nothing. Asked about a photo sent in the last
+  5 minutes, it looks at it without a reply to the photo.
+- **Keeps one copy of each message.** What it heard, what an admin shares and every exported chat become one journal: the
+  same words, from the same person, at the same time are one message, even after a contact is renamed. A search also
+  brings the messages right before and after each hit. A message WhatsApp could not decrypt stays as a gap, until a retry
+  brings it.
 - **Listens to voice notes.** A voice note, a forwarded audio or an audio someone replies to reaches Anton as text:
   «[audio transcrito, 0:12] …». See [Voice notes](#voice-notes).
 - **Across groups.** «@anton avísale al grupo del paseo…» passes a notice on. A private chat with Anton gathers
@@ -47,7 +52,10 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   it says which account to invite, accepts the invitation and answers without being asked again. See [GitHub](#github).
 - **Watches X accounts.** «@anton avísame cuando @thsottiaux anuncie un reset de Codex» makes Anton read that
   account's posts every minute (FxTwitter's public API, or vxTwitter's when FxTwitter is down: free, no X login) and
-  post in that chat only the ones about what was asked, with the time moved to local time.
+  post in that chat only the ones about what was asked, with the time moved to local time. For a reset, a post has to name
+  a reset, a limit or the product; a reply to their own post is read with that post. «¿ya hubo reset?» reads the account
+  again at that moment, and code counts the resets. The log says once that an account stopped answering (3 reads in a row)
+  and once that it is back.
 - **Keeps your accounts without you writing anything.** In a group with only you and Anton, named «Finanzas» (or after
   «lleva mis finanzas»), it reads your bank's notices and works out the rest: whether you reach payday, cash spent
   between two ATM withdrawals, monthly payments, who paid their part of a purchase. It tells you
@@ -65,7 +73,8 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   kept and launches by itself once it can; a revoked access gets a new approve button without asking for the address
   again. Someone with several computers links each one: threads go to the first and, when it does not answer, to the
   next. The captain can also let named people use his computers, only for repos of one GitHub organization: any other
-  thread they ask for is refused, and so is going on in one that is not for it. Then «@anton lanza un hilo para…» from
+  thread they ask for is refused, and so is going on in one that is not for it or looking for passwords, keys or private
+  files. What someone with no T3 Code of their own asked for is kept 3 hours. Then «@anton lanza un hilo para…» from
   any group or in private starts a T3 thread (Claude Code or Codex) on that person's computer, with the request and what the group said that matters. A thread belongs to the chat it
   came from: Anton sees that chat's recent threads and what each one delivered, so «mergéalo» goes on in the same thread
   whoever asked for it, from anyone allowed to use that computer, and a reply to a notice goes to that notice's thread.
@@ -204,6 +213,8 @@ If it says it cannot, look at the group in `GET /admin/status`: `anton_is_admin`
 
 - WhatsApp only deletes for everyone during two days, and Anton can only delete messages sent since it joined.
 - Deleting a message also deletes the poll that quotes it and its text in the group's journal.
+- When the message, or the request to delete it, looks like it carries a password or a key, the poll says whose message it is
+  and never repeats it (`anton/secrecy.py`).
 - Every request, vote, refusal and result stays in the tables `admin_actions` and `admin_log`, with the text the poll
   showed. `GET /admin/actions` returns the last 100 with the admin key.
 - A new action is one entry in `moderation._plan` and one in `anton/bridge/moderation.js`.
@@ -273,8 +284,9 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Roles, changes, polls, pages, turn context, rounds | `anton/group.py` |
 | Games: which exist, the words that ask for each, boards, scores, picks | `anton/games.py` |
 | Group admin actions: the poll, who may confirm, expiry, audit log | `anton/moderation.py` |
+| What looks like a password or a key, and how a poll or the audit log hides it | `anton/secrecy.py` |
 | Tools the model calls | `anton/tools.py` |
-| WhatsApp wiring: journal everything, votes, events, dispatch | `anton/hooks.py` |
+| WhatsApp wiring: journal everything, votes, events, recent photos, dispatch | `anton/hooks.py` |
 | Voice notes to text: Groq, or `faster-whisper` in its own process | `anton/voice.py`, `anton/local_whisper.py` |
 | Turns back into a conversation, rounds, reminders | `anton/loop.py` |
 | Pages (`/g/`), their saves, the games' scores and picks, the T3 Code sign-in callback, `/health`, admin API (`/admin/*`) | `anton/web.py`, `anton/web/` |
@@ -288,7 +300,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | What Anton proposes about someone's money and how it follows what they accept | `anton/ideas.py` |
 | How money and dates are written | `anton/wording.py` |
 | The captain's agent limits: what his laptops send, and the notice before each weekly reset | `anton/quota.py` |
-| Bridge patch: messages handed to Hermes as they arrive, url buttons, group events, shared history, group metadata, admin actions, pairing | `anton/bridge/` |
+| Bridge patch: messages handed to Hermes as they arrive, url buttons, group events, undecrypted messages, no sticker downloads nor link previews, shared history, group metadata, admin actions, pairing | `anton/bridge/` |
 | Personality and skill (Spanish, what users read), the design of printable documents | `anton/soul/` |
 | Words Anton uses for each thing, and the design skills agents follow here | `ux-writing.json`, `.agents/skills/` |
 | Hermes home setup, on every boot | `anton/setup.py`, `deploy/` |

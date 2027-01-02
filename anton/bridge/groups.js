@@ -124,6 +124,9 @@ export function registerGroups(app, { getSock, messageQueue, maxQueue, sessionDi
   }
 
   function attach(sock) {
+    const sendMessage = sock.sendMessage.bind(sock);
+    sock.sendMessage = (jid, content, ...rest) => sendMessage(
+      jid, content?.text && content.linkPreview === undefined ? { ...content, linkPreview: null } : content, ...rest);
     sock.ev.on('group-participants.update', ({ id, author, authorPn, participants, action }) => {
       if (action === 'promote' || action === 'demote') {
         enqueue({ chatId: id, senderId: authorPn || author || '', mediaType: 'anton_admins', body: '[anton admins]' });
@@ -155,6 +158,13 @@ export function registerGroups(app, { getSock, messageQueue, maxQueue, sessionDi
         if (msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT) {
           console.warn(`[anton] could not decrypt a message in ${msg.key.remoteJid} from `
             + `${msg.key.participant || msg.key.remoteJid}: ${(msg.messageStubParameters || []).join(' ')}`);
+          if (String(msg.key.remoteJid).endsWith('@g.us') && !msg.key.fromMe) {
+            enqueue({ chatId: msg.key.remoteJid, messageId: msg.key.id, mediaType: 'anton_gap', body: '[anton gap]',
+                      senderId: [msg.key.participantAlt, msg.key.participant].find(
+                        (id) => String(id || '').endsWith('@s.whatsapp.net')) || msg.key.participant || '',
+                      senderName: msg.pushName || '',
+                      timestamp: Number(msg.messageTimestamp?.low ?? msg.messageTimestamp ?? 0) });
+          }
         }
       }
     });
