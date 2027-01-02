@@ -368,6 +368,64 @@ class Script:
             return {"content": LONG_TEXT}
         if "quién organiza" in said:
             return {"content": f"Organiza @{MARTA.split('@')[0]}"}
+        if "[Sistema: seguimiento programado" in said:
+            if "chequeo sin novedades" in said:
+                return {"content": "[SILENT]"}
+            if "pulso cada 2 horas" in said:
+                return {"content": "Pulso de Startup Silenciosa: todo en marcha."}
+            if not called:
+                return _call("github", link="labs/startup-core")
+            done = _json(results[-1])
+            return {"content": f"Actualización programada: {done.get('text', '')[:400]}"}
+        if "prende modo proyecto" in said:
+            if not called:
+                return _call("project", action="enable", repos=["labs/pixel-client", "labs/pixel-server"],
+                             t3_project="paseo-web", links=["https://docs.example.test/pixel"],
+                             notes=["Demo el viernes"])
+            done = _json(results[-1])
+            return {"content": done.get("error") or done.get("message") or "Listo"}
+        if "apaga respuesta automática" in said:
+            if not called:
+                return _call("project", action="update", always_reply=False)
+            done = _json(results[-1])
+            return {"content": done.get("error") or done.get("message") or "Listo"}
+        if "apaga modo proyecto" in said:
+            if not called:
+                return _call("project", action="disable")
+            done = _json(results[-1])
+            return {"content": done.get("error") or done.get("message") or "Listo"}
+        if "vincula repo labs/secret-other" in said:
+            if not called:
+                return _call("project", action="update", add_repos=["labs/secret-other"])
+            done = _json(results[-1])
+            return {"content": done.get("error") or done.get("message") or "Listo"}
+        if "cambia t3_project" in said:
+            if not called:
+                return _call("project", action="update", t3_project="hack")
+            done = _json(results[-1])
+            return {"content": done.get("error") or done.get("message") or "Listo"}
+        if "programa seguimiento diario" in said:
+            if not called:
+                return _call("project", action="schedule_add", schedule_kind="daily", time="10:00",
+                             schedule_focus="revisar pendientes")
+            done = _json(results[-1])
+            return {"content": done.get("error") or done.get("message") or "Listo"}
+        if "estado del proyecto" in said:
+            if not called:
+                return _call("project", action="status")
+            return {"content": json.dumps(_json(results[-1]), ensure_ascii=False)}
+        if "lanza hilo del proyecto" in said:
+            if not called:
+                return _call("agent_thread", action="new", title="Ajuste pixel", request="Revisar colisiones.")
+            done = _json(results[-1])
+            return {"content": done.get("error") or f"Lancé el hilo «{done.get('hilo')}»."}
+        if "mira repo labs/startup-core" in said:
+            if not called:
+                return _call("github", link="labs/startup-core")
+            done = _json(results[-1])
+            return {"content": done.get("error") or done.get("text", "")[:300]}
+        if "cómo va el proyecto" in said or "qué descripción tiene" in said:
+            return {"content": "Todo claro por aquí."}
         return {"content": "Aquí estoy 👋"}
 
 
@@ -2940,3 +2998,197 @@ def test_fund_private(tmp_path):
         time.sleep(3)
         assert len(wa.sent_to(MATEO, mark)) == 1 and not wa.sent_to(LEO, mark), fail("quien pagó o avisó no recibe recordatorio")
         assert not [m for m in wa.sent_to(GROUP, mark)], fail("con deudas privadas el recordatorio no sale en el grupo")
+
+
+def test_project_channel(tmp_path):
+    community = "120363000000000061@g.us"
+    announce = "120363000000000062@g.us"
+    proj_a = "120363000000000063@g.us"
+    proj_b = "120363000000000064@g.us"
+    other = "120363000000000065@g.us"
+
+    with world(tmp_path) as w:
+        wa, say, fail, llm = w.wa, w.say, w.fail, w.llm
+        wa.admins[community] = {CAPTAIN}
+        wa.subjects[community] = "Comunidad Labs"
+        wa.group_flags[community] = {"isCommunity": True}
+        wa.admins[announce] = {CAPTAIN}
+        wa.subjects[announce] = "Avisos Labs"
+        wa.group_flags[announce] = {"isCommunityAnnounce": True, "announce": True}
+        wa.admins[proj_a] = {CAPTAIN, MARTA}
+        wa.subjects[proj_a] = "Pixel Quest"
+        wa.descriptions[proj_a] = "Juego 2D pixel art para el jam de mayo"
+        wa.admins[proj_b] = {CAPTAIN}
+        wa.subjects[proj_b] = "Startup Silenciosa"
+        wa.descriptions[proj_b] = "MVP de logística"
+        wa.admins[other] = {MARTA}
+        wa.subjects[other] = "Grupo Normal"
+
+        w.github.repo("labs/pixel-client", {"main": {"README.md": "Cliente"}}, pulls={
+            11: {"title": "Combate", "body": "Sistema de golpes", "comments": [], "files": []}})
+        w.github.repos["labs/pixel-client"]["joined"] = True
+        w.github.repo("labs/pixel-server", {"main": {"README.md": "Servidor"}})
+        w.github.repos["labs/pixel-server"]["joined"] = True
+        w.github.repo("labs/secret-other", {"main": {"README.md": "Privado ajeno"}})
+        w.github.repos["labs/secret-other"]["joined"] = True
+        w.github.repo("labs/startup-core", {"main": {"README.md": "Core"}}, pulls={
+            5: {"title": "Rutas", "body": "Cálculo de entregas", "comments": [], "files": []}})
+        w.github.repos["labs/startup-core"]["joined"] = True
+
+        wa.event(community, CAPTAIN, "anton_added", "[anton added]")
+        wa.event(announce, CAPTAIN, "anton_added", "[anton added]")
+        wa.event(proj_a, CAPTAIN, "anton_added", "[anton added]")
+        hello = wa.wait_for(lambda b: b.sent_to(proj_a), 60)
+        assert hello and "Soy Anton, un bot" in hello[0]["message"] and "Pixel Quest" in hello[0]["message"], fail(str(hello))
+        assert wa.wait_for(lambda _: all(
+            sqlite3.connect(w.db).execute("SELECT 1 FROM groups WHERE chat = ?", (c,)).fetchone()
+            for c in (community, announce)
+        ), 30), fail("grupos de comunidad registrados")
+        time.sleep(2)
+        assert not wa.sent_to(community), f"comunidad no recibe INTRO: {wa.sent_to(community)}"
+        assert not wa.sent_to(announce), f"grupo de anuncios no recibe INTRO: {wa.sent_to(announce)}"
+        with sqlite3.connect(w.db) as conn:
+            stored_a = json.loads(conn.execute("SELECT data FROM groups WHERE chat = ?", (proj_a,)).fetchone()[0])
+            stored_ann = json.loads(conn.execute("SELECT data FROM groups WHERE chat = ?", (announce,)).fetchone()[0])
+        assert stored_a["description"] == "Juego 2D pixel art para el jam de mayo", stored_a
+        assert stored_ann.get("is_community_announce") is True and stored_ann.get("announce") is True, stored_ann
+
+        asked = len(llm.requests)
+        say(proj_a, CAPTAIN, "@anton qué descripción tiene este grupo?", "Capi", group=True)
+        prompt_desc = "\n".join(
+            flatten(r["messages"][-1]["content"]) for r in llm.requests[asked:]
+            if r["messages"] and r["messages"][-1]["role"] == "user"
+        )
+        assert "Descripción del grupo: Juego 2D pixel art para el jam de mayo" in prompt_desc, prompt_desc
+
+        admin_agent = f"http://127.0.0.1:{w.port}/admin/agent"
+        approve(w, {"message": _http("POST", admin_agent, {"addresses": [w.t3.base]}, key=ADMIN_KEY)[1]["agents"][0]["url"]})
+        assert wa.wait_for(lambda b: [m for m in b.sent_to(CAPTAIN) if "quedó vinculado" in m["message"]], 30)
+
+        enabled = text_of(say(proj_a, CAPTAIN, "@anton prende modo proyecto", "Capi", group=True))
+        assert "Modo proyecto prendido" in enabled, fail(enabled)
+
+        asked = len(llm.requests)
+        no_mention = text_of(say(proj_a, CAPTAIN, "cómo va el proyecto?", "Capi", group=True))
+        assert "Todo claro" in no_mention, fail(no_mention)
+        prompt_proj = "\n".join(
+            flatten(r["messages"][-1]["content"]) for r in llm.requests[asked:]
+            if r["messages"] and r["messages"][-1]["role"] == "user"
+        )
+        assert "PROJECT (canal de proyecto activo):" in prompt_proj, prompt_proj
+        assert "Juego 2D pixel art para el jam de mayo" in prompt_proj, prompt_proj
+        assert "labs/pixel-client, labs/pixel-server" in prompt_proj, prompt_proj
+        assert "Proyecto de T3 Code por defecto: paseo-web" in prompt_proj, prompt_proj
+        assert "https://docs.example.test/pixel" in prompt_proj and "Demo el viernes" in prompt_proj, prompt_proj
+        assert "nadie te pasó el historial" not in prompt_proj, prompt_proj
+
+        say(proj_a, CAPTAIN, "/new", "Capi", group=True, expect=0)
+        with sqlite3.connect(w.db) as conn:
+            logged = conn.execute("SELECT 1 FROM messages WHERE chat = ? AND text LIKE '%cómo va el proyecto%'", (proj_a,)).fetchone()
+        assert logged is not None, "los mensajes en modo proyecto siguen guardándose en el diario"
+
+        launched = text_of(say(proj_a, CAPTAIN, "lanza hilo del proyecto", "Capi", group=True))
+        assert "Ajuste pixel" in launched, fail(launched)
+        launch_args = next(a for n, a in w.t3.calls if n == "t3_thread_launch")
+        assert launch_args.get("projectId") == "p-paseo", launch_args
+
+        toggled = text_of(say(proj_a, CAPTAIN, "apaga respuesta automática", "Capi", group=True))
+        assert "actualicé" in toggled, fail(toggled)
+        before = len(llm.requests)
+        say(proj_a, CAPTAIN, "cómo va el proyecto sin mención?", "Capi", group=True, expect=0)
+        assert len(llm.requests) == before, "con always_reply apagado no gasta modelo sin mención"
+        assert "Todo claro" in text_of(say(proj_a, CAPTAIN, "@anton cómo va el proyecto?", "Capi", group=True))
+
+        for bad_ask in ("@anton apaga modo proyecto", "@anton vincula repo labs/secret-other",
+                        "@anton cambia t3_project", "@anton programa seguimiento diario"):
+            refused = text_of(say(proj_a, MARTA, bad_ask, "Marta", group=True))
+            assert "solo el capitán" in refused, fail(f"admin no capitán debe ser rechazado para «{bad_ask}»: {refused}")
+        status_marta = json.loads(text_of(say(proj_a, MARTA, "@anton estado del proyecto", "Marta", group=True)))
+        assert status_marta["enabled"] is True and status_marta["repos"] == ["labs/pixel-client", "labs/pixel-server"] \
+            and status_marta["t3_project"] == "paseo-web" and status_marta["schedules"] == [], status_marta
+
+        state = _http("GET", f"http://127.0.0.1:{w.port}/admin/status", key=ADMIN_KEY)[1]
+        proj_group = next(g for g in state["groups"] if g["name"] == "Pixel Quest")
+        assert proj_group["project"]["enabled"] is True and proj_group["project"]["always_reply"] is False \
+            and proj_group["project"]["repos"] == ["labs/pixel-client", "labs/pixel-server"], proj_group
+
+        admin_proj = f"http://127.0.0.1:{w.port}/admin/project"
+        assert _http("POST", admin_proj, {"chat": proj_b})[0] == 404
+        code, configured = _http("POST", admin_proj, {
+            "chat": proj_b,
+            "name": "Startup Silenciosa",
+            "focus": "MVP de entregas rápidas",
+            "repos": ["labs/startup-core"],
+            "always_reply": True,
+            "schedules": [
+                {"kind": "daily", "time": "09:00", "focus": "revisar repo y bloqueos", "quiet_if_nothing": True},
+            ],
+        }, key=ADMIN_KEY)
+        assert code == 200 and configured["chat"] == proj_b and configured["repos"] == ["labs/startup-core"] \
+            and configured["session_ready"] is False, configured
+        with sqlite3.connect(w.db) as conn:
+            assert conn.execute("SELECT 1 FROM sessions WHERE chat = ?", (proj_b,)).fetchone() is None
+
+        now = datetime.now(TZ)
+        tomorrow_0905 = (now + timedelta(days=1)).replace(hour=9, minute=5, second=0, microsecond=0)
+        _move_clock(w.home, (tomorrow_0905 - now).total_seconds())
+        time.sleep(3)
+        with sqlite3.connect(w.db) as conn:
+            pending_turns = conn.execute("SELECT COUNT(*) FROM turns WHERE chat = ?", (proj_b,)).fetchone()[0]
+            saved_before = json.loads(conn.execute("SELECT data FROM projects WHERE chat = ?", (proj_b,)).fetchone()[0])
+        assert pending_turns == 0 and saved_before["schedules"][0]["last_run_at"] == "", saved_before
+
+        mark, asked = len(wa.sent), len(llm.requests)
+        say(proj_b, CAPTAIN, "arrancamos", "Capi", group=True)
+        update = wa.wait_for(lambda b: [m for m in b.sent_to(proj_b, mark) if "Actualización programada" in m["message"]], 60)
+        assert update and "PR #5 «Rutas»" in update[0]["message"], fail(f"actualización en grupo silencioso: {update}")
+        prompt_sched = "\n".join(
+            flatten(r["messages"][-1]["content"]) for r in llm.requests[asked:]
+            if r["messages"] and r["messages"][-1]["role"] == "user"
+        )
+        assert "PROJECT (canal de proyecto activo):" in prompt_sched and "MVP de entregas rápidas" in prompt_sched \
+            and "GitHub: aquí ya lees labs/startup-core" in prompt_sched, prompt_sched
+        time.sleep(4)
+        assert len([m for m in wa.sent_to(proj_b, mark) if "Actualización programada" in m["message"]]) == 1, \
+            "el seguimiento diario no dispara dos veces el mismo día"
+
+        code, with_quiet = _http("POST", admin_proj, {
+            "chat": proj_b,
+            "add_schedule": {"kind": "daily", "time": "14:00", "focus": "chequeo sin novedades", "quiet_if_nothing": True},
+        }, key=ADMIN_KEY)
+        assert code == 200 and len(with_quiet["schedules"]) == 2, with_quiet
+        tomorrow_1405 = tomorrow_0905.replace(hour=14, minute=5)
+        mark, asked = len(wa.sent), len(llm.requests)
+        _move_clock(w.home, (tomorrow_1405 - now).total_seconds())
+        assert wa.wait_for(lambda _: any("chequeo sin novedades" in json.dumps(r, ensure_ascii=False)
+                                         for r in llm.requests[asked:]), 60), fail("el turno silencioso llega al modelo")
+        time.sleep(4)
+        assert not wa.sent_to(proj_b, mark), f"[SILENT] debe callar cuando no hay novedades: {wa.sent_to(proj_b, mark)}"
+        with sqlite3.connect(w.db) as conn:
+            saved_b = json.loads(conn.execute("SELECT data FROM projects WHERE chat = ?", (proj_b,)).fetchone()[0])
+        assert all(s["last_slot"] == tomorrow_1405.strftime("%Y-%m-%d") and s["last_run_at"] for s in saved_b["schedules"]), saved_b
+
+        code, with_interval = _http("POST", admin_proj, {
+            "chat": proj_b,
+            "add_schedule": {"kind": "interval", "every_hours": 2, "focus": "pulso cada 2 horas", "quiet_if_nothing": False},
+        }, key=ADMIN_KEY)
+        assert code == 200 and len(with_interval["schedules"]) == 3, with_interval
+        mark = len(wa.sent)
+        _move_clock(w.home, (tomorrow_1405 + timedelta(hours=2, minutes=5) - now).total_seconds())
+        pulse = wa.wait_for(lambda b: [m for m in b.sent_to(proj_b, mark) if "Pulso de Startup Silenciosa" in m["message"]], 60)
+        assert pulse, fail("el seguimiento por intervalo dispara en su ventana")
+        time.sleep(4)
+        assert len(wa.sent_to(proj_b, mark)) == 1, "el intervalo no dispara dos veces"
+
+        say(other, MARTA, "hola sin mención", "Marta", group=True, expect=0)
+        asked = len(llm.requests)
+        other_status = json.loads(text_of(say(other, MARTA, "@anton estado del proyecto", "Marta", group=True)))
+        assert other_status["enabled"] is False and other_status["repos"] == [], other_status
+        other_prompt = "\n".join(
+            flatten(r["messages"][-1]["content"]) for r in llm.requests[asked:]
+            if r["messages"] and r["messages"][-1]["role"] == "user"
+        )
+        assert "PROJECT (canal de proyecto activo)" not in other_prompt and "labs/startup-core" not in other_prompt \
+            and "labs/pixel-client" not in other_prompt, other_prompt
+        denied_repo = text_of(say(other, MARTA, "@anton mira repo labs/startup-core", "Marta", group=True))
+        assert "no puedo entrar" in denied_repo, fail(f"repo privado de otro canal no se filtra: {denied_repo}")

@@ -36,7 +36,7 @@ from html import escape
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlsplit
 
-from . import agent, bridge, finance, fund, games, github, group, moderation, quota, settings, store, voice, watch
+from . import agent, bridge, finance, fund, games, github, group, moderation, project, quota, settings, store, voice, watch
 from .setup import write_config, write_env
 
 log = logging.getLogger("anton")
@@ -297,6 +297,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"chat": chat, **fund.administer(chat, body, settings.now())})
             except group.GroupError as exc:
                 return self._json(400, {"error": str(exc)})
+        if path == "/admin/project" and self._admin():
+            body = self._body()
+            try:
+                chat = _project_chat(str(body.get("chat") or "").strip())
+                done = project.admin_configure(chat, body, settings.now())
+            except group.GroupError as exc:
+                return self._json(400, {"error": str(exc)})
+            return self._json(200, {"chat": chat, **done})
         if path == "/admin/usage" and self._admin():
             try:
                 return self._json(200, quota.save(self._body().get("limits"), settings.now()))
@@ -323,6 +331,20 @@ def admin_chat(name: str) -> str:
         raise group.GroupError(f"{'varios grupos' if found else 'ningún grupo'} se llama «{name}». «chat» es "
                                f"«captain» o uno de: {', '.join(names)}.")
     return found[0]
+
+
+def _project_chat(name: str) -> str:
+    if name.endswith("@g.us"):
+        with store.connect() as conn:
+            if not store.known(conn, name):
+                store.admins(conn, name, settings.now())
+            if store.load(conn, name).get("left_at"):
+                raise group.GroupError("ya no estoy en ese grupo.")
+        return name
+    chat = admin_chat(name)
+    if not chat.endswith("@g.us"):
+        raise group.GroupError("el modo proyecto solo va en un grupo.")
+    return chat
 
 
 def paired() -> bool:
@@ -422,7 +444,8 @@ def status() -> dict:
                            "anton_is_admin": (data.get("admins") or {}).get("anton"), "model_tools": tools.get(row["chat"]),
                            "roles": [f"{r['title']} ({r['state']})" for r in data.get("roles") or []],
                            "history": data.get("history"), "left": bool(data.get("left_at")),
-                           "finance": finance.status(conn, row["chat"]), "fund": fund.summary(conn, row["chat"])})
+                           "finance": finance.status(conn, row["chat"]), "fund": fund.summary(conn, row["chat"]),
+                           "project": project.status(conn, row["chat"])})
         turns = conn.execute("SELECT COUNT(*) n FROM turns").fetchone()["n"]
         agents = [{"t3": urlsplit(r["base"]).netloc, "computer": r["label"], "linked": bool(r["token"]), "waiting_approval": bool(r["state"]),
                    "asked": bool(r["asked"])} for r in conn.execute(

@@ -117,6 +117,8 @@ class FakeWhatsApp(_Server):
         self.members: dict[str, set[str]] = {}
         self.admins: dict[str, set[str]] = {}
         self.subjects: dict[str, str] = {}
+        self.descriptions: dict[str, str] = {}
+        self.group_flags: dict[str, dict] = {}
         self.refusal: dict | None = None
         self.served = 0  # how many times Hermes polled /messages
         self.lock = threading.Lock()
@@ -222,9 +224,18 @@ class _WhatsAppHandler(_Quiet):
             with bridge.lock:
                 admins = bridge.admins.get(chat, set())
                 inside = sorted((bridge.members.get(chat, set()) | admins) - {bridge.BOT})
-            return self._json(200, {"subject": bridge.subjects.get(chat, "Grupo"), "participants": [
-                {"id": p, "phone": p, "lid": "", "admin": p in admins} for p in inside] + [
-                {"id": bridge.BOT_LID, "phone": bridge.BOT, "lid": bridge.BOT_LID, "admin": bridge.BOT in admins}]})
+                flags = bridge.group_flags.get(chat) or {}
+                desc = bridge.descriptions.get(chat, "")
+            return self._json(200, {
+                "subject": bridge.subjects.get(chat, "Grupo"),
+                "description": desc,
+                "isCommunity": bool(flags.get("isCommunity")),
+                "isCommunityAnnounce": bool(flags.get("isCommunityAnnounce")),
+                "announce": bool(flags.get("announce")),
+                "participants": [
+                    {"id": p, "phone": p, "lid": "", "admin": p in admins} for p in inside] + [
+                    {"id": bridge.BOT_LID, "phone": bridge.BOT, "lid": bridge.BOT_LID, "admin": bridge.BOT in admins}],
+            })
         if path.startswith("/chat/"):
             chat = unquote(path[len("/chat/"):])
             with bridge.lock:

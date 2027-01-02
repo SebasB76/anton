@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from html import escape
 
 from . import agent, bridge, fund, games, moderation, settings, watch
+from . import project as project_channel
 from .github import about, read
 from .finance import CATEGORIES, NOT_HERE, answer
 from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, clean_sections, config_page,
@@ -362,7 +363,15 @@ def agent_link(args: dict, t: Turn) -> dict:
 
 
 def agent_thread(args: dict, t: Turn) -> dict:
-    return agent.thread(t.ids, t.chat, t.name, t.message, args)
+    order = dict(args)
+    if str(order.get("action") or "new") == "new" and t.chat.endswith("@g.us"):
+        defaults = project_channel.defaults(t.chat)
+        if defaults:
+            if not str(order.get("project") or "").strip() and defaults.get("t3_project"):
+                order["project"] = defaults["t3_project"]
+            if not str(order.get("repo") or "").strip() and len(defaults.get("repos") or []) == 1:
+                order["repo"] = defaults["repos"][0]
+    return agent.thread(t.ids, t.chat, t.name, t.message, order)
 
 
 def x_watch(args: dict, t: Turn) -> dict:
@@ -396,6 +405,10 @@ def finance(args: dict, t: Turn) -> dict:
 
 def group_fund(args: dict, t: Turn) -> dict:
     return fund.answer(t.group(), args, t.ids, t.name, t.now, t.message)
+
+
+def project(args: dict, t: Turn) -> dict:
+    return project_channel.answer(t.group(), args, t.ids, t.name, t.now)
 
 
 TEXT = {"type": "string"}
@@ -550,6 +563,26 @@ TOOLS = [
       "opening_debts": {"type": "array", "items": {"type": "object", "properties": {
           "person": TEXT, "amount": {"type": "number"}, "month": TEXT}, "required": ["person", "amount"]}},
       "enabled": {"type": "boolean"}}, ["action"]),
+    (project, "Configura este grupo como canal de proyecto (solo el capitán puede cambiarlo; cualquiera del grupo "
+     "puede ver action status). action enable: prende el modo proyecto y fija enfoque, repos de GitHub (0, 1 o varios "
+     "en «repos» o «add_repos»), proyecto de T3 Code por defecto («t3_project»), enlaces fijados («links»), notas "
+     "(«notes») y si respondes sin @Anton («always_reply», por defecto true al prenderlo). action update: actualiza "
+     "esos campos (también «remove_repos», «add_links», «remove_links», «add_notes», «remove_notes»). action disable: "
+     "apaga el modo proyecto. action schedule_add: programa un seguimiento recurrente en este grupo con «schedule_kind» "
+     "(daily, weekdays, days o interval), «time» (HH:MM local), «days» (días para days), «every_hours» (horas para "
+     "interval), «schedule_focus» (qué revisar) y «quiet_if_nothing» (true para callar con [SILENT] si no hay "
+     "novedades). action schedule_remove con «schedule_id» borra uno.",
+     {"action": {"type": "string", "enum": ["status", "enable", "update", "disable", "schedule_add", "schedule_remove"]},
+      "name": TEXT, "focus": TEXT, "repos": {"type": "array", "items": TEXT},
+      "add_repos": {"type": "array", "items": TEXT}, "remove_repos": {"type": "array", "items": TEXT},
+      "t3_project": TEXT, "links": {"type": "array", "items": TEXT}, "add_links": {"type": "array", "items": TEXT},
+      "remove_links": {"type": "array", "items": TEXT}, "notes": {"type": "array", "items": TEXT},
+      "add_notes": {"type": "array", "items": TEXT}, "remove_notes": {"type": "array", "items": TEXT},
+      "always_reply": {"type": "boolean"},
+      "schedule_kind": {"type": "string", "enum": list(project_channel.SCHEDULE_KINDS)},
+      "time": TEXT, "days": {"type": "array", "items": TEXT}, "every_hours": {"type": "number"},
+      "schedule_focus": TEXT, "quiet_if_nothing": {"type": "boolean"}, "schedule_id": {"type": "integer"}},
+     ["action"]),
 ]
 
 

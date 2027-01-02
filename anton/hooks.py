@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from weakref import WeakValueDictionary
 
-from . import agent, finance, fund, games, github, group, moderation, settings, store, voice
+from . import agent, finance, fund, games, github, group, moderation, project, settings, store, voice
 from .store import aliases, bare
 
 log = logging.getLogger("anton")
@@ -84,7 +84,7 @@ def wire(_native, adapter) -> None:
             _keep_image(chat, data)
         if kind in AUDIO or (kind == "document" and store.EXPORT_NAME.search(str(data.get("fileName") or ""))):
             return True
-        if finance.on(chat):
+        if finance.on(chat) or project.always_reply(chat):
             return True
         if moderation.answer_to(body) is not None and moderation.waiting(chat, str(data.get("quotedMessageId") or "")):
             return True
@@ -355,7 +355,7 @@ async def _sort(event, source, gateway):
     if kind in AUDIO:
         quoted = bare((getattr(event, "raw_message", None) or {}).get("quotedParticipant"))
         if not getattr(event, "reply_to_is_own_message", False) and not CALLS_ANTON.search(store.plain(text)) \
-                and quoted not in store.own_ids() and not finance.on(chat):
+                and quoted not in store.own_ids() and not finance.on(chat) and not project.always_reply(chat):
             return _skip("audio que no llama a Anton")
     _remember(gateway, source, chat)
     with store.connect() as conn:
@@ -439,7 +439,8 @@ def context(**_):
         if finance.on(chat):
             parts = [finance.context(chat, name, settings.now()), agent.context(ids, chat, message, settings.now())]
             return {"context": "\n\n".join(p for p in parts if p)}
-        parts = [group.context(chat, ids, name, settings.now()), fund.context(chat, ids, settings.now()), github.context(chat, ids),
+        parts = [group.context(chat, ids, name, settings.now(), project_mode=project.on(chat)),
+                 project.context(chat), fund.context(chat, ids, settings.now()), github.context(chat, ids),
                  agent.context(ids, chat, message, settings.now())]
         return {"context": "\n\n".join(p for p in parts if p)}
     except Exception:  # the turn goes on without it

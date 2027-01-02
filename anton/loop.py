@@ -10,7 +10,7 @@ import threading
 import time
 from importlib import import_module
 
-from . import agent, bridge, finance, fund, github, group, moderation, quota, settings, store, watch
+from . import agent, bridge, finance, fund, github, group, moderation, project, quota, settings, store, watch
 
 log = logging.getLogger("anton")
 TICK = 2
@@ -32,7 +32,8 @@ def start(ctx) -> None:
 def _run(ctx, unloaded: threading.Event) -> None:
     last_rounds = last_quota = finance_from = 0.0
     while not unloaded.wait(settings.seconds("ANTON_TICK", TICK).total_seconds()):
-        for step in (lambda: _turns(ctx), _reminders, lambda: moderation.expire(settings.now())):
+        for step in (lambda: project.tick(settings.now()), lambda: _turns(ctx), _reminders,
+                     lambda: moderation.expire(settings.now())):
             try:
                 step()
             except Exception:
@@ -70,7 +71,7 @@ def _turns(ctx) -> None:
     for row in due:
         expired = (store.parse(row["expires"]) or now) < now
         if not expired and (not row["key"] or not ctx.inject_message(row["text"], session_key=row["key"])):
-            continue  # the gateway cannot take it yet: next tick
+            continue
         if expired:
             log.warning("un turno para %s venció sin volver a su chat", row["chat"])
         with store.connect() as conn:

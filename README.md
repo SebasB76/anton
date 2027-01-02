@@ -49,6 +49,11 @@ reads the group's history instead of interviewing anyone, and it's configured fr
   «[audio transcrito, 0:12] …». See [Voice notes](#voice-notes).
 - **Across groups.** «@anton avísale al grupo del paseo…» passes a notice on. A private chat with Anton gathers
   everything from your groups.
+- **Project channels.** Any group (such as a WhatsApp Community subgroup) can run in Project Channel mode
+  (`anton/project.py`), with a project focus, zero, one, or multiple GitHub repos, an optional default T3 Code project,
+  pinned links and notes, optional no-mention replies (`always_reply`, on by default), and recurring proactive updates
+  that run inside the group's live session (or stay `[SILENT]` when nothing changed). Community shells and announcement
+  groups never receive Anton's intro greeting.
 - **Reads GitHub.** «@anton revisa https://github.com/…/pull/12» makes Anton read the PR's description, comments, diff and
   whole files with its own account. It also reads repos, files, issues and commits, and never writes. For a private repo
   it says which account to invite, accepts the invitation and answers without being asked again. See [GitHub](#github).
@@ -323,6 +328,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Finance groups: mail intake, messages, page data, links, isolation | `anton/finance.py` |
 | What Anton proposes about someone's money and how it follows what they accept | `anton/ideas.py` |
 | How money and dates are written | `anton/wording.py` |
+| Project channels: per-group focus, linked repos, default T3 project, no-mention routing, recurring live-session updates | `anton/project.py` |
 | The captain's agent limits: what his laptops send, and the notice before each weekly reset | `anton/quota.py` |
 | Bridge patch: messages handed to Hermes as they arrive, url buttons, group events, undecrypted messages, no sticker downloads nor link previews, shared history, group metadata, admin actions, pairing | `anton/bridge/` |
 | Personality and skill (Spanish, what users read), the design of printable documents | `anton/soul/` |
@@ -392,6 +398,11 @@ Anton, with what was said intact.
    it names; `members` adds people and `remove_members` takes them out. `next_fee` with `next_fee_from` schedules a new fee.
    A new opening balance, or a person's new opening debts, replace the earlier ones. People are charged from `start_month`,
    or from the current month without it.
+
+10. Project channels set via Admin API: `POST /admin/project {"chat": "<group name or @g.us>", "name": "...", "focus":
+    "...", "repos": ["owner/repo"], "t3_project": "...", "always_reply": true, "schedules": [{"kind": "daily", "time":
+    "09:00", "focus": "...", "quiet_if_nothing": true}]}` with the admin key. `GET /admin/status` includes each group's
+    project summary under `project`.
 
 ### On a volume another bot used
 

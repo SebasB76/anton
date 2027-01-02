@@ -71,6 +71,10 @@ HISTORY_TURN = ("[Sistema: {who} te pasó el historial del grupo. Ya quedó guar
                 "algo hecho (un calendario, una lista), hazlo con group_page y entrégalo en ese mismo turno.]")
 
 
+def _silent_group(data: dict) -> bool:
+    return bool(data.get("is_community") or data.get("is_community_announce") or data.get("announce"))
+
+
 def added(chat: str, by: list[str], now: datetime) -> str:
     """Anton was just added to a group: its greeting, once (a re-add after a removal greets again)."""
     with connect() as conn:
@@ -80,7 +84,7 @@ def added(chat: str, by: list[str], now: datetime) -> str:
         save(conn, chat, data)
         admins(conn, chat, now)
         data = load(conn, chat)
-    if greeted or data.get("history"):  # a history shared on adding Anton: reading it is the greeting
+    if greeted or data.get("history") or _silent_group(data):
         return ""
     return INTRO.format(name=data.get("name") or "este grupo")
 
@@ -348,7 +352,7 @@ def _tally(poll: dict) -> str:
     return ", ".join(f"{o}: {counts.get(o, 0)}" for o in poll.get("options", []))
 
 
-def context(chat: str, ids: list[str], name: str, now: datetime) -> str:
+def context(chat: str, ids: list[str], name: str, now: datetime, *, project_mode: bool = False) -> str:
     """The end of each turn's prompt: the clock, the group as Anton understands it, who writes and whether they are
     an admin, and what was said since Anton last spoke (it hears the whole group). In a private chat, the person's
     groups."""
@@ -377,14 +381,18 @@ def context(chat: str, ids: list[str], name: str, now: datetime) -> str:
              f"({'actúas solo y avisas después' if data['mode'] == 'yolo' else 'propones y esperas un sí'}).",
              f"Te escribe: {name or 'alguien'} ({'admin' if admin else 'no es admin'}). "
              f"Admins: {', '.join(admin_names) or 'no sé'}. "
-             f"Tú {'eres' if (data.get('admins') or {}).get('anton') else 'no eres'} admin.",
-             "Lo que entendiste del grupo:\n" + (data["brain"] or (
-                 "(todavía nada guardado: lee el historial con group_history antes de opinar)" if history else
-                 "(todavía nada: nadie te pasó el historial. Pídelo una vez, sin insistir.)"))]
+             f"Tú {'eres' if (data.get('admins') or {}).get('anton') else 'no eres'} admin."]
+    if data.get("description"):
+        parts.append(f"Descripción del grupo: {data['description']}")
+    if data["brain"] or not project_mode:
+        parts.append("Lo que entendiste del grupo:\n" + (data["brain"] or (
+            "(todavía nada guardado: lee el historial con group_history antes de opinar)" if history else
+            "(todavía nada: nadie te pasó el historial. Pídelo una vez, sin insistir.)")))
     if history:
         parts.append(f"Historial guardado: {history.get('messages')} mensajes ({str(history.get('from'))[:10]} a "
                      f"{str(history.get('to'))[:10]}).")
-    parts.append("Tus cargos:\n" + ("\n".join(roles) or "(ninguno todavía)"))
+    if roles or not project_mode:
+        parts.append("Tus cargos:\n" + ("\n".join(roles) or "(ninguno todavía)"))
     if goals:
         parts.append("Metas del grupo:\n" + "\n".join(goals))
     if fixes:

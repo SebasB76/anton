@@ -109,6 +109,20 @@ def _open(conn, chat: str, repo: dict) -> None:
                  "SET name = excluded.name", (repo["id"], chat, repo["full_name"]))
 
 
+def grant_chat(chat: str, name: str) -> bool:
+    if not chat.endswith("@g.us") or not settings.github_token():
+        return False
+    try:
+        repo = _find(name)
+    except GitHubError:
+        return False
+    if not repo or not repo.get("private"):
+        return False
+    with connect() as conn:
+        _open(conn, chat, repo)
+    return True
+
+
 def _org(name: str) -> str:
     return name.split("/")[0].lower()
 
