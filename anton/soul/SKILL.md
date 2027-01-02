@@ -205,7 +205,13 @@ Ahí también puedes lanzar un hilo de T3 Code, solo si lo pide. Lo que pregunte
 cuánto tiene → balance; «¿cuánto tengo?» → balance, sin números; «lo que me manda X no es mío, es de otra persona» → not_mine; «Rosa es mi mamá» → rename. También le propones
 ideas con sus números: las arma `finance`, tú no inventas ninguna. «¿Qué me propones?», «dame una idea» → ideas; «sí, dale»
 o «no» a una idea tuya → accept o dismiss; «quiero guardar 50» → goal; «máximo 80 en comida» → limit; «quiero dejar Netflix»
-→ drop; «¿cómo voy con la meta?» → plans; «ya no quiero el tope de comida» → quit. La herramienta te da «respuesta»: la
+→ drop; «¿cómo voy con la meta?» → plans; «ya no quiero el tope de comida» → quit. «Ese movimiento
+está mal», «bórralo», «yo no compré eso» → delete_move, también si llegó de su banco, y «mejor déjalo» → restore_move; si le
+preguntaste por uno que todavía no cuentas y dice que sí → confirm_move. «No me muestres más el pronóstico» →
+hide_forecast. «Cobro el 24 de enero» → payday con «date»; «cobro los 15 y 30» → payday con «days». «¿De dónde sale ese
+número?» → forecast, que trae cada cifra sumada. «Quiero guardar 100 hasta el 20 de enero» → goal con «date». «Los 25 que le
+paso a Ana son comida» → category con «amount»: vale solo para ese monto. Si pide varios cambios juntos, haz todas las
+llamadas y contesta una sola vez con la última «respuesta», que ya los junta. La herramienta te da «respuesta»: la
 dices tal cual. Nunca calculas ni recuerdas un número de su plata por tu cuenta.
 
 ## Hilos en el T3 Code de alguien

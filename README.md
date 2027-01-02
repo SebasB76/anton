@@ -106,10 +106,25 @@ When it writes:
 - Once, right after connecting, to ask how much there is in the bank.
 - Sundays at 19:00 (the week) and the 1st at 9:00 (the month that closed).
 
+Some purchases wait for an answer before they count: one whose notice names no shop, one of more than $1,000 that is also
+over 5 times the biggest payment before it, and an amount written like «30.000», which can be $30 or $30,000. Each one
+is a WhatsApp poll, and the page lists them under «Por confirmar». Raffles, prizes and promotions are never movements, and
+a promotion inside a real notice is skipped.
+
+Any movement can be deleted, from the bank or not: «ese está mal», «borra el de 30», or «Borrar movimiento» on the page. It
+stops counting at once, the same notice cannot bring it back, and «Movimientos borrados» restores it.
+
+A rule can cover only some amounts of a person or a shop: «los 25 que le paso a Ana son comida», «lo que me manda Ana de más
+de 100 no es mío». The page lists those rules under «Reglas por monto».
+
 What the bank does not write about, you tell it: «gasté 4.60 en el Sweet» is noted with its category and counts at once. When
 the notice of that same purchase is there or comes later, the two are one: same day, same amount (or the same shop within
 50 cents), and a notice that names nobody takes the name you gave. Without «con tarjeta» or a notice it is cash, and comes
 out of the estimate of the last withdrawal instead of adding to it. «Ese no» takes back the last one.
+
+«Cobro el 24 de enero» or «cobro los 15 y 30» sets the payday instead of reading it from the deposits. «No me muestres más
+el pronóstico» hides the forecast from messages, proposals and the page until you ask for it back; asking for it directly still
+answers, with every figure it adds and subtracts.
 
 It answers questions about any of the last months: spent, received, latest movements, fixed payments, who owes, how much is
 left.
@@ -136,6 +151,8 @@ compute every number from the movements; the model writes none of it and receive
 - Without a payday, nothing is proposed to set apart in the last week of the month: the plan would end in days.
 - Nothing is followed or proposed while the notices are not arriving. The bank does not say whether a subscription is used,
   so Anton asks.
+- A goal or a limit can have a date: «quiero guardar 100 hasta el 20 de enero». The forecast then runs to that day, with the
+  paydays and monthly payments before it. Several changes in one message get one reply.
 - In the chat too: «quiero guardar 50», «máximo 80 en comida», «quiero dejar Netflix», «¿cómo va lo acordado?».
 
 What leaves the mailbox and what stays:
@@ -159,7 +176,7 @@ What leaves the mailbox and what stays:
 Most notices carry no balance, so Anton asks for it once and from there adds and subtracts every movement, also money that
 only passes through and transfers with an account of yours it does not read. A payment the bank does not write about makes
 it drift: say how much there is, in the group or on the page, and it counts from there. If the count goes below zero Anton
-asks again instead of showing it. Until you tell it (cash too), notices go without a balance and the forecast counts from
+asks once instead of showing it, and names the biggest payment since the last balance, to delete it if it is wrong. Until you tell it (cash too), notices go without a balance and the forecast counts from
 your last payday; without a payday there is no forecast until then, and the page compares months instead.
 
 The reader knows the formats of Pichincha, Deuna, Produbanco, Diners and the usual ways to word a purchase, a withdrawal

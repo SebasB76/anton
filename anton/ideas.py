@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from .money import DAY, Move, Picture, Split, midnight, month_start
+from .money import DAY, Move, Outlook, Picture, Split, midnight, month_start
 from .store import iso, parse
 from .wording import WHERE, count, early, listed, month_name, payday_name, short_date, some, usd
 
@@ -37,7 +37,9 @@ def _no(*keys: str, said: str = NOT_AGAIN) -> dict:
     return {"no": list(keys), "said": said}
 
 
-def _by(p: Picture) -> str:
+def _by(p: Picture, date: datetime | None = None) -> str:
+    if date:
+        return f"al {_day(date)}"
     return f"al {payday_name(p)}" if p.payday else f"a fin de {month_name(p.until - DAY)}"
 
 
@@ -46,7 +48,7 @@ def _day(at: datetime) -> str:
 
 
 def goal(p: Picture, data: dict, told: str = "") -> Idea | None:
-    if p.balance is None or p.leftover is None:
+    if p.balance is None or p.leftover is None or p.hides_forecast:
         return None
     amounts = [amount for amount in dict.fromkeys(5 * int(p.leftover * part / 5) for part in (0.5, 0.25, 0.75)) if amount > 0]
     if not amounts:
@@ -66,7 +68,7 @@ def _limit(p: Picture, until: datetime, usual: float, **over) -> dict:
 
 
 def cut(p: Picture, data: dict, told: str = "") -> Idea | None:
-    if p.leftover is None or p.leftover >= 0 or p.free <= 0:
+    if p.leftover is None or p.leftover >= 0 or p.free <= 0 or p.hides_forecast:
         return None
     need, expected = -p.leftover, defaultdict(float)
     for m in p.usual:
@@ -123,8 +125,8 @@ def jump(p: Picture) -> Idea | None:
         tops = [top for top in dict.fromkeys((round(whole.get(category, 0)), round((spent + pace) / 2))) if spent + 1 < top < pace]
         if before and spent - before >= max(8, 0.3 * before) and tops:
             found.append(Idea(f"jump:{category}", f"{WHERE[category][0].upper()}{WHERE[category][1:]} llevas {usd(round(spent))} "
-                              f"este mes, {usd(round(spent - before))} más que en {month_name(month.before)} a esta fecha. Si sigues "
-                              f"igual cierras en {usd(pace)}. ¿Le ponemos tope?",
+                              f"este mes, {usd(round(spent - before))} más que en {month_name(month.before)} a esta fecha. "
+                              f"{'' if p.hides_forecast else f'Si sigues igual cierras en {usd(pace)}. '}¿Le ponemos tope?",
                               [*((f"Hasta {usd(top)} este mes", _limit(p, ends, pace, of=[category], amount=top)) for top in tops),
                                ("Está bien así", _no())], pace - tops[0]))
     return max(found, key=lambda idea: idea.worth, default=None)
@@ -226,7 +228,7 @@ def best(p: Picture, data: dict, repeat: bool = False) -> Idea | None:
 
 
 def _name(plan: dict) -> str:
-    return {"goal": lambda: "goal", "limit": lambda: f"limit:{plan.get('label') or '+'.join(plan['of'])}",
+    return {"goal": lambda: f"goal:{plan['until']}" if plan.get("dated") else "goal", "limit": lambda: f"limit:{plan.get('label') or '+'.join(plan['of'])}",
             "drop": lambda: f"drop:{plan['label']}"}.get(plan["kind"], lambda: f"{plan['kind']}:{plan.get('id')}")()
 
 
@@ -276,9 +278,10 @@ def _measure(plan: dict) -> str:
 def accepted(p: Picture, plan: dict) -> list[str]:
     kind = plan["kind"]
     if kind == "goal":
-        per_day = int((p.free - plan["amount"]) / p.days)
+        ahead, date = _ahead(p, plan)
+        per_day = int((ahead.free - plan["amount"]) / ahead.days)
         apart = f"*{usd(plan['more'])}* más: van *{usd(plan['amount'])}*" if plan["more"] else f"*{usd(plan['amount'])}*"
-        return [f"Listo, apartamos {apart}.\nGasta hasta *{usd(per_day)} al día* y llegas {_by(p)} con eso."]
+        return [f"Listo, apartamos {apart}.\nGasta hasta *{usd(per_day)} al día* y llegas {_by(p, date)} con eso."]
     if kind == "limit":
         top = count(plan["times"], "vez", "veces") if "times" in plan else usd(plan["amount"])
         return [f"Listo, tope de *{top}* {_measure(plan)} hasta el {_day(parse(plan['until']).astimezone(p.tz))}.\n"
@@ -305,10 +308,17 @@ def _target(p: Picture, plan: dict) -> float:
     return max(0.0, plan["amount"] - sum(m.amount for m in p.moves if m.kind == "saving" and m.at > since))
 
 
+def _ahead(p: Picture, plan: dict) -> tuple[Outlook, datetime | None]:
+    if not plan.get("dated"):
+        return p.ahead, None
+    until = parse(plan["until"]).astimezone(p.tz)
+    return p.outlook(until), until
+
+
 def _goal_closed(data: dict, plan: dict, target: float, money: float) -> str:
     reached = money >= target - 0.5
     data["streak"] = data.get("streak", 0) + 1 if reached else 0
-    _end(data, "goal")
+    _end(data, _name(plan))
     text = f"Querías llegar con *{usd(target)}* y llegaste con *{usd(round(max(0, money)))}*"
     if not reached:
         return f"{text}: faltaron {usd(round(target - max(0, money)))}."
@@ -320,7 +330,7 @@ def follow(p: Picture, data: dict, moves: list[Move]) -> list[str]:
     said = []
     for name, plan in [*data.get("plans", {}).items()]:
         kind = plan["kind"]
-        if kind == "goal" and p.payday and p.balance is not None and any(m.kind == "in" and m.at == p.payday.last for m in moves):
+        if kind == "goal" and not plan.get("dated") and p.payday and p.balance is not None and any(m.kind == "in" and m.at == p.payday.last for m in moves):
             said.append(_goal_closed(data, plan, _target(p, plan), p.balance + p.wallet - sum(m.effect for m in moves)))
         elif kind == "goal":
             said += _on_track(p, plan)
@@ -347,19 +357,20 @@ def follow(p: Picture, data: dict, moves: list[Move]) -> list[str]:
 
 
 def _on_track(p: Picture, plan: dict) -> list[str]:
-    if p.leftover is None or p.balance is None or p.balance < 0 or iso(p.until) != plan["until"]:
+    ahead, date = _ahead(p, plan)
+    if ahead.leftover is None or p.balance is None or p.balance < 0 or p.hides_forecast or iso(ahead.until) != plan["until"]:
         return []
     target = _target(p, plan)
-    ok = p.leftover >= target
+    ok = ahead.leftover >= target
     if ok == plan["ok"]:
         return []
     plan["ok"] = ok
     if ok:
-        return [f"Otra vez llegas {_by(p)} con los *{usd(target)}* que apartaste."]
-    per_day = int((p.free - target) / p.days)
+        return [f"Otra vez llegas {_by(p, date)} con los *{usd(target)}* que apartaste."]
+    per_day = int((ahead.free - target) / ahead.days)
     if per_day < 1:
         return [f"Ya no alcanza para los {usd(target)} que apartaste, ni sin gastar más."]
-    return [f"A este paso no llegas con los {usd(target)} que apartaste: serían *{some(max(0, p.leftover))}*.\n"
+    return [f"A este paso no llegas con los {usd(target)} que apartaste: serían *{some(max(0, ahead.leftover))}*.\n"
             f"Para lograrlo, gasta hasta *{usd(per_day)} al día*."]
 
 
@@ -421,8 +432,10 @@ def progress(p: Picture, data: dict) -> list[str]:
     for plan in data.get("plans", {}).values():
         kind = plan["kind"]
         if kind == "goal":
-            now = f", a este paso llegas con {usd(round(max(0, p.leftover)))}" if p.leftover is not None else ""
-            lines.append(f"• Apartar {usd(_target(p, plan))}{now}.")
+            ahead, date = _ahead(p, plan)
+            now = f", a este paso llegas con {usd(round(max(0, ahead.leftover)))}" \
+                if ahead.leftover is not None and not p.hides_forecast else ""
+            lines.append(f"• Apartar {usd(_target(p, plan))}{f' hasta el {_day(date)}' if date else ''}{now}.")
         elif kind == "limit":
             used = _used(p, plan)
             top = f"{int(used)} de {count(plan['times'], 'vez', 'veces')}" if "times" in plan else f"{usd(used)} de {usd(plan['amount'])}"
@@ -437,17 +450,20 @@ def progress(p: Picture, data: dict) -> list[str]:
     return lines
 
 
-def asked_goal(p: Picture, amount: float) -> tuple[dict | None, str]:
+def asked_goal(p: Picture, amount: float, until: datetime | None = None) -> tuple[dict | None, str]:
     if p.balance is None or p.leftover is None:
         return None, "Para eso necesito tu saldo. Dime cuánto tienes en el banco."
-    if p.free - amount < p.days:
-        return None, f"No alcanza: hasta entonces tienes {usd(round(max(0, p.free)))} para todo."
-    plan = {**_goal(p, amount)["plan"], "ok": p.leftover >= amount}
+    ahead = p.outlook(until) if until else p.ahead
+    if ahead.free - amount < ahead.days:
+        return None, f"No alcanza para apartar {usd(amount)}: hasta entonces tienes {usd(round(max(0, ahead.free)))} para todo."
+    plan = {**_goal(p, amount)["plan"], "ok": ahead.leftover >= amount}
+    if until:
+        plan.update(until=iso(until), check=iso(until + CLOSES), dated=True)
     return plan, accepted(p, plan)[0] + ("" if plan["ok"] else f"\nAl ritmo de ahora gastas {usd(round(p.everyday))} al día.")
 
 
-def asked_limit(p: Picture, amount: float, category: str = "", label: str = "") -> tuple[dict, str]:
-    until = month_start(month_start(p.now) + 32 * DAY)
+def asked_limit(p: Picture, amount: float, category: str = "", label: str = "", until: datetime | None = None) -> tuple[dict, str]:
+    until = until or month_start(month_start(p.now) + 32 * DAY)
     over = {"of": [category]} if category else {"label": label}
     plan = _limit(p, until, 0, amount=amount, **over)["plan"]
     plan["since"] = iso(month_start(p.now) - timedelta(seconds=1))
@@ -460,6 +476,21 @@ def asked_drop(p: Picture, label: str) -> tuple[dict | None, str]:
         return None, f"No veo que {label} te cobre cada mes."
     plan = _drop(label, fixed.amount, fixed.next if fixed.next > p.now else p.now + MONTH, p.now)
     return plan, accepted(p, plan)[0]
+
+
+def move_payday(p: Picture, data: dict) -> None:
+    if plan := data.get("plans", {}).get("goal"):
+        plan.update(until=iso(p.until), check=iso(p.until + CLOSES))
+
+
+def together(data: dict, message: str, key: str, text: str) -> str:
+    turn = data.get("turn") or {}
+    said = {**(turn["said"] if message and turn.get("message") == message else {}), key: text}
+    data["turn"] = {"message": message, "said": said}
+    if len(said) == 1:
+        return text
+    lines = (each.removeprefix("Listo, ").removeprefix("Listo. ").replace("\n", " ") for each in said.values())
+    return "\n".join(["Esto quedó:", *(f"• {line[0].upper()}{line[1:]}" for line in lines)])
 
 
 def quit_plan(data: dict, called) -> str:

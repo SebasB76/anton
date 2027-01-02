@@ -11,7 +11,7 @@ from html import escape
 
 from . import agent, bridge, games, moderation, settings, watch
 from .github import about, read
-from .finance import CATEGORIES, answer
+from .finance import CATEGORIES, NOT_HERE, answer
 from .group import (CHANGE_KINDS, FREE_KINDS, MAX_OPTIONS, GroupError, apply, clean_sections, config_page,
                     describe, line, mine, open_box, page_url, send_game, send_poll)
 from .store import MONTHS, admins, aliases, connect, groups_of, human, is_admin, iso, jid, load, name_of, note_sent, plain, save
@@ -365,7 +365,9 @@ def github(args: dict, t: Turn) -> dict:
 
 
 def finance(args: dict, t: Turn) -> dict:
-    return answer(t.group(), args, t.ids, t.name, t.now, t.message)
+    if not t.chat.endswith("@g.us"):
+        return {"respuesta": NOT_HERE, "nota": "Dilo así."}
+    return answer(t.chat, args, t.ids, t.name, t.now, t.message)
 
 
 TEXT = {"type": "string"}
@@ -473,19 +475,26 @@ TOOLS = [
      "fixed: sus pagos fijos y suscripciones; afford: si le alcanza para algo de "
      "«amount» dólares; owed: quién le debe; paid: ya le pagaron «what», una compra dividida; balance: cuánto tiene; con «amount» "
      "(en el banco) o «cash» (en efectivo), te dijo cuánto tiene; not_mine: lo que le llega de «what» no es suyo, solo pasa por su cuenta; "
-     "mine: sí es suyo; rename: llamar a «what» de otra forma («name»: «Mamá»); category: mover «what» (un comercio o una persona) a «category»; not_fixed / not_split: «what» "
+     "mine: sí es suyo; category, not_mine y mine con «amount», o con «min» y «max», valen solo para los movimientos de «what» de ese monto "
+     "(«los 25 que le paso a Ana son comida»); forget_rule: borrar una de esas reglas; delete_move: un movimiento está mal, también si llegó de su "
+     "banco («ese está mal», «borra el de 30000»), con «what» o «amount»; sin nada, el que le acabas de señalar o el último; restore_move: "
+     "traerlo de vuelta; confirm_move: un movimiento por confirmar sí es suyo; forecast: de dónde sale si llega a fin de mes, con cada cifra; "
+     "hide_forecast / show_forecast: ya no quiere ver el pronóstico, o lo quiere de vuelta; payday: cuándo cobra, con «date» (el próximo día "
+     "de cobro) o «days» (los días del mes); sin nada, vuelves a calcularlo; rename: llamar a «what» de otra forma («name»: «Mamá»); category: mover «what» (un comercio o una persona) a «category»; not_fixed / not_split: «what» "
      "no es pago fijo o no se dividió; ideas: te pide una idea para su plata; accept / dismiss: dice que sí o que no a la "
-     "idea que le propusiste; goal: quiere llegar al próximo sueldo con «amount»; limit: tope de «amount» este mes en «what»; "
+     "idea que le propusiste; goal: quiere guardar «amount» hasta su próximo sueldo, o hasta «date»; limit: tope de «amount» en «what» este mes, o hasta «date»; "
      "drop: quiere dejar la suscripción «what»; plans: cómo va lo acordado; quit: ya no quiere seguir «what»; open: mandar su página "
      "con gráficos; connect: volver a conectar los correos; stop: borrar todo, solo si lo pide claramente.",
      {"action": {"type": "string", "enum": ["note_spend", "undo_spend", "status", "spent", "received", "moves", "fixed", "afford", "owed", "paid",
                                             "balance", "category", "not_fixed", "not_split", "not_mine", "mine",
-                                            "rename", "ideas", "accept", "dismiss", "goal", "limit", "drop", "plans",
+                                            "rename", "forget_rule", "delete_move", "restore_move", "confirm_move", "forecast",
+                                            "hide_forecast", "show_forecast", "payday", "ideas", "accept", "dismiss", "goal", "limit", "drop", "plans",
                                             "quit", "open", "connect", "start", "stop"]},
       "period": {"type": "string", "enum": ["today", "yesterday", "week", "last_week", "month", "last_month", *MONTHS]},
       "what": TEXT, "category": {"type": "string", "enum": CATEGORIES}, "amount": {"type": "number"},
       "cash": {"type": "number"}, "paid": {"type": "string", "enum": ["cash", "bank"]}, "days_ago": {"type": "integer"},
-      "name": TEXT},
+      "name": TEXT, "min": {"type": "number"}, "max": {"type": "number"}, "date": {"type": "string", "description": "YYYY-MM-DD"},
+      "days": {"type": "array", "items": {"type": "integer"}}},
      ["action"]),
 ]
 

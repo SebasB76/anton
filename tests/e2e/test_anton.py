@@ -272,7 +272,8 @@ class Script:
                 return _call("finance", **({"action": "afford", "amount": 45} if "alcanza" in said else
                                            {"action": "start"} if "lleva" in said else
                                            {"action": "stop"} if "borra" in said else
-                                           {"action": "received", "what": "ana perez"} if "mandó" in said else
+                                           {"action": "received", "what": "ana perez",
+                                            "period": "month" if datetime.now(TZ).day > 3 else "last_month"} if "mandó" in said else
                                            {"action": "spent", "period": "month"}))
             done = _json(results[-1])
             return {"content": done.get("respuesta") or done.get("error") or "[SILENT]"}
@@ -283,7 +284,12 @@ class Script:
             if not called:
                 pending = "Le propusiste algo" in text or ask["action"] not in ("accept", "dismiss")
                 return _call("finance", **(ask if pending else {"action": "status"}))
-            return {"content": "[SILENT]" if "Ya se lo escribí yo" in results[-1] else results[-1]}
+            return {"content": "[SILENT]" if "Ya se lo escribí yo" in results[-1] else _json(results[-1]).get("respuesta") or results[-1]}
+        if asked := re.search(r"cuentas (\[.+\])", said):
+            calls = json.loads(asked[1])
+            if len(called) < len(calls):
+                return _call("finance", **calls[len(called)])
+            return {"content": _json(results[-1]).get("respuesta") or results[-1]}
         if spent := re.search(r"gasté ([\d.]+) en (.+?)( en efectivo)?$", said):
             if not called:
                 return _call("finance", action="note_spend", amount=float(spent[1]), what=spent[2],
@@ -1065,7 +1071,8 @@ def test_deploy(tmp_path):
             data["participants"] = [{"ids": own, "admin": True}, {"ids": [MARTA.split("@")[0]], "admin": True}]
             data["brain"] = "Marta es la tutora. " * 299 + "Camila lleva la plata."
             conn.execute("UPDATE groups SET data = ? WHERE chat = ?", (json.dumps(data), GROUP))
-            conn.executescript("""
+            conn.executescript(f"""
+                BEGIN IMMEDIATE;
                 DROP TABLE game_boards; DROP TABLE game_scores; DROP TABLE game_picks;
                 ALTER TABLE finance_mails DROP COLUMN reader; ALTER TABLE finance_mails DROP COLUMN asked;
                 ALTER TABLE agent_threads DROP COLUMN said; ALTER TABLE agent_threads DROP COLUMN next;
@@ -1080,9 +1087,10 @@ def test_deploy(tmp_path):
                 CREATE TABLE dino_boards (chat TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE);
                 CREATE TABLE dino_scores (chat TEXT NOT NULL, player TEXT NOT NULL, name TEXT NOT NULL,
                   score INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY(chat, player));
-                PRAGMA user_version = 1;""")
-            conn.execute("INSERT INTO dino_boards VALUES (?, 'board-from-before')", (GROUP,))
-            conn.execute("INSERT INTO dino_scores VALUES (?, 'leo', 'Leo', 777, '2026-12-20T00:00:00+00:00')", (GROUP,))
+                INSERT INTO dino_boards VALUES ('{GROUP}', 'board-from-before');
+                INSERT INTO dino_scores VALUES ('{GROUP}', 'leo', 'Leo', 777, '2026-12-20T00:00:00+00:00');
+                PRAGMA user_version = 1;
+                COMMIT;""")
 
         newer = tmp_path / "newer"
         shutil.copytree(REPO / "anton", newer / "anton", ignore=shutil.ignore_patterns("__pycache__"))
@@ -1776,6 +1784,9 @@ class Bank:
     def written(self, mark: int) -> list[dict]:
         return self.w.wa.sent_to(FINANCE, mark, ("send", "send-url-button", "send-poll"))
 
+    def finance(self, *calls: dict) -> str:
+        return text_of(self.w.say(FINANCE, LEO, f"cuentas {json.dumps(calls)}", "Leo", group=True))
+
     def asks(self, mark: int, words: str) -> dict:
         hit = self.w.wa.wait_for(lambda b: [m for m in b.polls_to(FINANCE, mark) if words in m["question"]], 30)
         assert hit, self.w.fail(f"esperaba la encuesta «{words}»: {self.written(mark)}")
@@ -1851,7 +1862,9 @@ def test_finance(tmp_path):
         assert [(s["people"], s["paid"][0]["name"]) for s in page["splits"]] == [(3, "Ana")], page["splits"]
         assert "XXXXXX" in page["unread"][0]["shape"] and page["skipped"] == 2, page["unread"]
         month = page["month"]
-        assert month["line"][-1] == round(month["spent"], 2) and len(month["line"]) == now.day and month["before"], month
+        assert month["line"][-1] == round(month["spent"], 2) and month["before"], month
+        shown_until = now if now.day > 3 else now.replace(day=1) - timedelta(days=1)
+        assert month["closed"] == (now.day < 4) and len(month["line"]) == shown_until.day, "los 3 primeros días muestra el mes que cerró"
         assert month["same_days"] <= month["before"][-1] + 0.01, month
         noted = {n["kind"]: n["text"] for n in page["noticed"]}
         assert "En efectivo se te van unos *$35*" in noted["cash"], noted
@@ -2049,7 +2062,7 @@ def test_finance_notices(tmp_path):
         at = after()
         box.add(at, "Aviso de consumo", "Se realizó un consumo con tu tarjeta de débito.", "Valor: USD 5.00",
                 f"Fecha: {at:%d/%m/%Y %H:%M}")
-        news("Compra con tarjeta de $5: el aviso no dice en qué. Te quedan $200 en el banco. ¿En qué fue?")
+        news("Compra con tarjeta de $5: el aviso no dice en qué. No lo cuento hasta que me digas. ¿En qué fue?")
         answer = text_of(say(FINANCE, LEO, "eso fue un almuerzo", "Leo", group=True))
         assert "Listo, ese pago de $5 va en Comida fuera." in answer, fail(answer)
 
@@ -2078,14 +2091,193 @@ def test_finance_notices(tmp_path):
         box.card(after(), "DE PRATI CENTRO", 700)
         mark = len(wa.sent)
         bank.run_google()
-        assert bank.told(mark, "De Prati")["message"] == (
-            "Pagaste *$700* en De Prati.\nTu saldo ya no me cuadra: ¿cuánto tienes ahora en el banco?")
+        assert re.fullmatch(r"Pagaste \*\$700\* en De Prati\.\nTu saldo ya no me cuadra\. Lo más grande que salió fue \*\$700\* de De Prati, "
+                            r"el \d+ \w+\.\nSi está mal, dime «bórralo»\. Si está bien, ¿cuánto tienes ahora en el banco\?",
+                            bank.told(mark, "De Prati")["message"])
         assert "tienes *$90* en el banco" in text_of(say(FINANCE, LEO, "en el banco hay 90", "Leo", group=True))
         assert "Tienes *$90* en el banco" in text_of(say(FINANCE, LEO, "cuánto tengo?", "Leo", group=True))
         assert len([m for m in wa.sent_to(FINANCE) if "¿Cuánto tienes ahora en el banco?" in m["message"]]) == 1, \
             "el saldo se pide una vez"
         everything = [m.get("question") or m["message"] for m in bank.written(0)]
         assert [everything.count(each) for each in notices] == [1] * len(notices), "cada movimiento se cuenta una sola vez"
+
+
+def test_finance_doubts(tmp_path):
+    with world(tmp_path) as w:
+        wa, fail = w.wa, w.fail
+        now = datetime.now(TZ)
+        box = Mailbox(now)
+        for days in range(1, 40, 3):
+            box.card(now - timedelta(days=days, hours=2), ("KFC URDESA", "UBER *TRIP", "FYBECA CENTRO")[days % 5 % 3], 6 + days % 5)
+        raffles = [
+            box.add(now - timedelta(days=2), "Tus compras tienen recompensa", "Participa en el sorteo de $30,000 por cada consumo "
+                    "con tu tarjeta.", f"Fecha: {now:%d/%m/%Y}"),
+            box.add(now - timedelta(days=2), "Novedades de tu tarjeta", "Por tus compras puedes ser el ganador.", "$30,000",
+                    f"Fecha: {now:%d/%m/%Y}", "Tarjeta: 1234"),
+            box.add(now - timedelta(days=2), "Novedades de tu tarjeta", "Has realizado 3 consumos este mes. Un premio te espera.",
+                    "$30,000", f"Fecha: {now:%d/%m/%Y}"),
+            box.add(now - timedelta(days=2), "Campaña de beneficios", "Se realizó un consumo.", "Valor: USD 30,000.00")]
+        bank = Bank(w, box, tmp_path)
+        after = bank.after
+
+        def page() -> dict:
+            return _post(w, "page", {}, cookie)[1]
+
+        def news() -> int:
+            mark = len(wa.sent)
+            bank.run_google()
+            return mark
+
+        join(w)
+        bank.connect()
+        intro = bank.told(0, "en los avisos de tu banco")
+        cookie = _post(w, "open", {"ticket": intro["url"].split("=", 1)[1]})[2]
+        assert max(m["amount"] for m in page()["moves"]) < 20 and not page()["held"], "un sorteo no es una compra"
+        bank.told(0, "¿Cuánto tienes ahora en el banco?")
+        assert "tienes *$200* en el banco" in bank.finance({"action": "balance", "amount": 200})
+
+        at = after()
+        box.add(at, "Aviso de consumo", "Se realizó un consumo con tu tarjeta. Participa en el sorteo de $30,000.",
+                "Establecimiento: KFC URDESA", "Valor: USD 10.00", f"Fecha: {at:%d/%m/%Y %H:%M}")
+        assert "Pagaste *$10* en KFC.\nTe quedan *$190*" in bank.told(news(), "KFC")["message"], "un consumo con publicidad sí cuenta"
+
+        at = after()
+        doubtful = box.add(at, "Aviso de consumo", "Se realizó un consumo.", "Establecimiento: UBER *TRIP", "Valor: USD 30.000",
+                           f"Fecha: {at:%d/%m/%Y %H:%M}")
+        poll = bank.asks(news(), "el monto del aviso puede ser $30 o $30,000")
+        assert poll["options"] == ["$30", "$30,000", "No, bórralo"] and page()["balance"] == 190, poll
+        assert [(m["id"], m["doubt"]) for m in page()["held"]] == [(doubtful, "amount")], page()["held"]
+        assert "Te quedan *$160* en el banco" in bank.tap(poll, "$30", "ya cuento Uber")["message"]
+
+        huge = box.card(after(), "ZX9 VENTAS", 30000)
+        poll = bank.asks(news(), "Es mucho más de lo que sueles pagar")
+        assert page()["balance"] == 160 and page()["month"]["spent"] < 1000, "lo desmedido espera respuesta"
+        assert "Ya no cuenta" in bank.tap(poll, "No, bórralo", "borré Zx9 Ventas")["message"]
+        unnamed = after()
+        nameless = box.add(unnamed, "Aviso de consumo", "Se realizó un consumo con tu tarjeta de débito.", "Valor: USD 5.00",
+                           f"Fecha: {unnamed:%d/%m/%Y %H:%M}")
+        poll = bank.asks(news(), "No lo cuento hasta que me digas. ¿En qué fue?")
+        assert page()["balance"] == 160 and page()["held"][0]["id"] == nameless, page()["held"]
+        assert "Te quedan *$155*" in bank.tap(poll, "Transporte", "va en Transporte")["message"]
+
+        before = page()
+        with sqlite3.connect(w.db) as conn:
+            conn.execute("UPDATE finance_mails SET reader = 3, asked = 3")
+            conn.execute("INSERT INTO finance_moves VALUES (?, ?, ?, 'spend', 30000, 'Compra con tarjeta', 'Otros', 0, 0, 'purchase', "
+                         "NULL, '', 1)", (FINANCE, raffles[0], datetime.now(TZ).isoformat()))
+        assert page()["held"][0]["amount"] == 30000, page()["held"]
+        mark = news()
+        news()
+        again = page()
+        assert not again["held"] and again["balance"] == before["balance"] and again["month"]["spent"] == before["month"]["spent"], \
+            (again["held"], again["balance"])
+        assert [m["id"] for m in again["dismissed"]] == [huge], "lo borrado no vuelve al leer otra vez"
+        time.sleep(2)
+        assert not wa.sent_to(FINANCE, mark), "leer de nuevo no manda avisos"
+
+        box.card(after(), "FYBECA CENTRO", 5)
+        bank.told(news(), "Te quedan *$150*")
+        said = bank.finance({"action": "delete_move", "what": "fybeca", "amount": 5})
+        assert "borré Fybeca, *$5*" in said and "Te quedan *$155*" in said, fail(said)
+        assert "está de vuelta" in bank.finance({"action": "restore_move"} | {"what": "fybeca"}) and page()["balance"] == 150
+        kfc = next(m for m in page()["moves"] if m["label"] == "KFC" and m["amount"] == 10)
+        spent = page()["month"]["spent"]
+        gone = _post(w, "dismiss", {"id": kfc["id"]}, cookie)[1]
+        assert gone["balance"] == 160 and kfc["id"] not in {m["id"] for m in gone["moves"]}, gone["balance"]
+        assert gone["month"]["closed"] or round(spent - gone["month"]["spent"], 2) == 10, "el mes se recalcula"
+        assert _post(w, "reinstate", {"id": kfc["id"]}, cookie)[1]["balance"] == 150
+        assert _post(w, "dismiss", {"id": "otro"}, cookie)[0] == 400
+
+        wrong = box.card(after(), "DE PRATI CENTRO", 900)
+        off = bank.told(news(), "ya no me cuadra")["message"]
+        assert "fue *$900* de De Prati" in off and "dime «bórralo»" in off, off
+        for shop in ("KFC URDESA", "UBER *TRIP"):
+            box.card(after(), shop, 7)
+            assert "cuadra" not in bank.told(news(), "Pagaste *$7*")["message"], "lo dice una sola vez"
+        said = bank.finance({"action": "delete_move"})
+        assert "borré De Prati, *$900*" in said and "Te quedan *$136*" in said, fail(said)
+        assert wrong in {m["id"] for m in page()["dismissed"]}
+
+
+def test_finance_choices(tmp_path):
+    with world(tmp_path) as w:
+        wa, say, fail = w.wa, w.say, w.fail
+        now = datetime.now(TZ)
+        box = Mailbox(now)
+        for days in range(1, 60, 2):
+            box.card(now - timedelta(days=days, hours=2), ("KFC URDESA", "UBER *TRIP", "FYBECA CENTRO")[days % 3], 4 + days % 3)
+        for days in (62, 32, 2):
+            box.card(now - timedelta(days=days), "NETFLIX.COM", 9.19)
+        for days, amount in ((6, 25), (5, 60), (4, 25)):
+            box.sent(now - timedelta(days=days), "VEGA RUIZ TOMAS JOSE", amount, "pago")
+        for days, amount in ((6, 120), (5, 15)):
+            box.income(now - timedelta(days=days), "PEREZ SOLIS ANA LUCIA", amount, "pago")
+        bank = Bank(w, box, tmp_path)
+
+        def page() -> dict:
+            return _post(w, "page", {}, cookie)[1]
+
+        join(w)
+        assert "solo en tu grupo de finanzas" in text_of(say(LEO, LEO, 'cuentas [{"action": "status"}]', "Leo")), \
+            fail("por privado señala el grupo")
+        bank.connect()
+        intro = bank.told(0, "en los avisos de tu banco")
+        cookie = _post(w, "open", {"ticket": intro["url"].split("=", 1)[1]})[2]
+        bank.told(0, "¿Cuánto tienes ahora en el banco?")
+        bank.finance({"action": "balance", "amount": 2000})
+
+        payday = (now + timedelta(days=12)).replace(hour=0, minute=0, second=0, microsecond=0)
+        said = bank.finance({"action": "payday", "date": f"{payday:%Y-%m-%d}"})
+        assert f"tu próximo sueldo llega el {payday.day} de" in said and f"Llegas al sueldo del {payday.day}" in said, fail(said)
+        shown = page()
+        assert shown["payday"]["stated"] and datetime.fromisoformat(shown["payday"]["next"]) == payday, shown["payday"]
+        assert shown["payday"]["days"] == [payday.day] and shown["forecast"]["days"] == 12, shown["forecast"]
+        assert "días desde hoy" in bank.finance({"action": "payday", "date": "2020-01-24"})
+
+        said = bank.finance({"action": "forecast"})
+        figures = [float(re.findall(r"-?\$[\d,.]*\d", line)[-1].replace("$", "").replace(",", "")) for line in said.splitlines()
+                   if line.startswith("•")]
+        left = float(re.search(r"Te quedan \*\$([\d,.]*\d)\*", said)[1].replace(",", ""))
+        assert len(figures) >= 2 and round(sum(figures), 2) == left == page()["forecast"]["leftover"], fail(said)
+
+        assert "ya no te muestro el pronóstico" in bank.finance({"action": "hide_forecast"})
+        said = bank.finance({"action": "status"})
+        assert "Llegas" not in said and "gasta" in said and page()["hides_forecast"], fail(said)
+        mark = len(wa.sent)
+        box.income(bank.after(), "EMPRESA DE PRUEBA S.A.", 400, "ROL DE PAGOS")
+        bank.run_google()
+        assert "Llegas" not in bank.told(mark, "Cayó tu sueldo")["message"]
+        time.sleep(3)
+        assert "Apartamos" not in text_of(wa.polls_to(FINANCE, mark)) and not [
+            m for m in bank.written(mark) if "Llegas" in (m.get("question") or m["message"])], "el pronóstico sigue oculto"
+        assert "te muestro el pronóstico otra vez.\nLlegas al sueldo" in bank.finance({"action": "show_forecast"})
+        assert not _post(w, "forecast", {"show": True}, cookie)[1]["hides_forecast"]
+        assert "cada mes" not in bank.finance({"action": "payday", "days": [15, 30]}) and page()["payday"]["days"] == [15, 30]
+
+        target = now + timedelta(days=18)
+        mark = len(wa.sent)
+        said = bank.finance({"action": "goal", "amount": 100, "date": f"{target:%Y-%m-%d}"}, {"action": "goal", "amount": 50},
+                            {"action": "limit", "what": "comida", "amount": 80, "date": f"{target:%Y-%m-%d}"})
+        assert said.startswith("Esto quedó:") and said.count("•") == 3 and f"llegas al {target.day} " in said, fail(said)
+        assert "Apartamos *$100*" in said and "Apartamos *$50*" in said and "Tope de *$80* en comida" in said, fail(said)
+        time.sleep(3)
+        assert len(bank.written(mark)) == 1, "varios cambios en un mensaje tienen una sola respuesta"
+        going = bank.finance({"action": "plans"})
+        assert f"Apartar $100 hasta el {target.day} " in going and "Apartar $50, a este paso" in going, fail(going)
+
+        said = bank.finance({"action": "category", "what": "tomas", "amount": 25, "category": "Comida fuera"})
+        assert "Lo que le pasas a Tomas Vega de $25 va en Comida fuera" in said, fail(said)
+        kinds = {(m["amount"], m["category"]) for m in page()["moves"] if m["name"] == "Tomas Vega"}
+        assert kinds == {(25, "Comida fuera"), (60, "Transferencias")}, kinds
+        said = bank.finance({"action": "not_mine", "what": "ana", "min": 100})
+        assert "Lo que Ana Perez te manda desde $100 no cuenta como tuyo" in said, fail(said)
+        passed = {m["amount"]: m["canceled"] for m in page()["moves"] if m["name"] == "Ana Perez"}
+        assert passed == {120: True, 15: False}, passed
+        said = bank.finance({"action": "not_mine", "what": "tomas", "amount": 60})
+        assert {m["amount"]: m["spend"] for m in page()["moves"] if m["name"] == "Tomas Vega"} == {25: True, 60: False}, fail(said)
+        rules = page()["rules"]
+        assert len(rules) == 3 and len(_post(w, "unrule", {"rule": rules[0]["rule"]}, cookie)[1]["rules"]) == 2, rules
+        assert "Borré esta regla" in bank.finance({"action": "forget_rule", "what": "ana"}) and len(page()["rules"]) == 1
 
 
 def test_finance_ideas(tmp_path):
