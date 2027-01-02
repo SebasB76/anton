@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from statistics import median
 from zoneinfo import ZoneInfo
@@ -24,6 +24,10 @@ ONE_OFF = 8
 TOLD, TOLD_CASH, TOLD_BANK = "told", "told_cash", "told_bank"
 TOLD_LATE, TOLD_EARLY = timedelta(hours=6), timedelta(hours=1)
 ROUNDED = 0.5
+OUTSIZED, TIMES_THE_BIGGEST = 1000, 5
+PURCHASES = ("purchase", "credit")
+NO_AMOUNT, NO_NAME, TOO_BIG = "amount", "name", "size"
+PAID_EARLY = 5 * DAY
 
 
 @dataclass
@@ -46,6 +50,9 @@ class Move:
     name: str = ""
     given: str = ""
     through: str | None = None
+    ruled: bool = False
+    other: float | None = None
+    doubt: str = ""
     repeats: list[str] = field(default_factory=list)
 
     @property
@@ -111,8 +118,20 @@ class Payday:
     label: str
     amount: float
     days: list[int]
-    last: datetime
+    last: datetime | None
     next: datetime
+    stated: bool = False
+
+
+@dataclass
+class Outlook:
+    until: datetime
+    days: int
+    parts: dict[str, float]
+    bills: list[Fixed]
+    free: float | None
+    leftover: float | None
+    everyday: float
 
 
 @dataclass
@@ -176,9 +195,16 @@ class Picture:
         self.ignored, self.categories = set(fixes.get("ignored") or []), fixes.get("categories") or {}
         self.learned, self.names = fixes.get("learned") or {}, fixes.get("names") or {}
         self.not_mine = set(fixes.get("not_mine") or [])
+        self.rules = [dict(rule) for rule in fixes.get("rules") or []]
+        self.gone = {each for group in (fixes.get("dismissed") or {}).values() for each in group}
+        self.confirmed, self.amounts = set(fixes.get("confirmed") or []), fixes.get("amounts") or {}
+        self.unsure, self.hides_forecast = fixes.get("unsure") or {}, bool(fixes.get("hide_forecast"))
+        self.stated_payday = fixes.get("payday") or {}
+        self.dismissed: list[Move] = []
+        self.held: list[Move] = []
         self.passing: list[Passing] = []
         self.on_its_way: list[Move] = []
-        self.moves = self._clean(moves)
+        self.moves = self._without_doubts(self._clean(moves))
         self.has_credit = any(m.kind == "spend" and m.via == "credit" for m in self.moves)
         self.payday = self._payday()
         self.fixed = self._fixed()
@@ -196,6 +222,9 @@ class Picture:
         self._one_label_each(moves)
         for m in moves:
             m.at = m.at.astimezone(self.tz)
+            m.amount = self.amounts.get(m.id, m.amount)
+            m.other = None if m.id in self.confirmed else self.unsure.get(m.id)
+            m.doubt, m.ruled = "", False
             m.given = self.names.get(m.label) or (given_name(m.label) if m.person else m.label)
             m.name = self.names.get(m.label) or (short_name(m.label) if m.person else m.label)
             m.through = None
@@ -203,6 +232,9 @@ class Picture:
                 m.category if m.category != "Otros" or m.person else self.learned.get(m.label, m.category))
             m.split = m.settles = None
             m.canceled = False
+            if m.told and m.id in self.gone:
+                self.dismissed.append(m)
+                continue
             if m.told:
                 m.repeats = []
                 told.append(m)
@@ -216,6 +248,8 @@ class Picture:
                 kept[kept.index(twin)] = m
             else:
                 twin.repeats.append(m.id)
+        self.dismissed += [m for m in kept if {m.id, *m.repeats} & self.gone]
+        kept = [m for m in kept if not {m.id, *m.repeats} & self.gone]
         for m in kept:
             if m.kind == "refund":
                 paid = next((k for k in reversed(around(kept, m.at - 60 * DAY, m.at))
@@ -225,7 +259,8 @@ class Picture:
                 if paid:
                     paid.canceled = m.canceled = True
                     m.via = "credit" if paid.via == "credit" else m.via
-        self._set_aside(kept)
+        mine = self._follow_rules(kept)
+        self._set_aside(kept, mine)
         for m in kept:
             if m.kind == "in" and not m.salary and not m.canceled:
                 near = timedelta(minutes=15)
@@ -235,6 +270,46 @@ class Picture:
                     sent.canceled = m.canceled = True
         self._follow_concepts(kept)
         return self._with_told(kept, told)
+
+    def _follow_rules(self, moves: list[Move]) -> set[str]:
+        mine = set()
+        for m in moves:
+            for rule in self.rules:
+                if rule["label"] != m.label or rule["kind"] != m.kind or m.canceled \
+                        or not rule["min"] - 0.005 < m.amount < rule["max"] + 0.005:
+                    continue
+                if "category" in rule:
+                    m.ruled = True
+                    m.category = self.categories.get(m.id) or rule["category"]
+                elif rule["mine"]:
+                    mine.add(m.id)
+                else:
+                    m.canceled, m.through = True, ""
+        return mine
+
+    def _without_doubts(self, moves: list[Move]) -> list[Move]:
+        known, biggest = {notice.id for notice in self.noticed_too.values()}, 0.0
+        counted = []
+        for m in moves:
+            m.doubt = "" if m.canceled or m.told or {m.id, *m.repeats} & self.confirmed else self._doubt(m, biggest, m.id in known)
+            if m.doubt:
+                self.held.append(m)
+                continue
+            counted.append(m)
+            if m.kind == "spend":
+                biggest = max(biggest, m.amount)
+        return counted
+
+    def _doubt(self, m: Move, biggest: float, known: bool) -> str:
+        if known:
+            return ""
+        if m.other:
+            return NO_AMOUNT
+        if m.kind != "spend" or m.via not in (*PURCHASES, "payment", "debit"):
+            return ""
+        if m.amount > max(OUTSIZED, TIMES_THE_BIGGEST * biggest):
+            return TOO_BIG
+        return NO_NAME if m.via in PURCHASES and m.label in UNNAMED and m.id not in self.categories else ""
 
     def _with_told(self, kept: list[Move], told: list[Move]) -> list[Move]:
         self.noticed_too: dict[str, Move] = {}
@@ -247,7 +322,7 @@ class Picture:
             notice = min(same, key=lambda k: (abs(k.amount - m.amount), abs(k.at - m.at)))
             claimed.add(notice.id)
             self.noticed_too[m.id] = notice
-            if notice.category in UNSORTED and not {notice.id, notice.label} & {*self.categories}:
+            if notice.category in UNSORTED and not notice.ruled and not {notice.id, notice.label} & {*self.categories}:
                 notice.category = m.category
             if notice.label in UNNAMED and notice.via != "transfer":
                 notice.label, notice.name, notice.given = m.label, m.name, m.given
@@ -275,11 +350,13 @@ class Picture:
                 m.label = first.setdefault(same(m.label), m.label)
         self.categories = {first.get(same(label), label): category for label, category in self.categories.items()}
         self.names = {first.get(same(label), label): name for label, name in self.names.items()}
+        for rule in self.rules:
+            rule["label"] = first.get(same(rule["label"]), rule["label"])
 
-    def _set_aside(self, moves: list[Move]) -> None:
+    def _set_aside(self, moves: list[Move], mine: set[str]) -> None:
         deposits = defaultdict(list)
         for m in moves:
-            if m.kind == "in" and not m.salary and not m.canceled:
+            if m.kind == "in" and not m.salary and not m.canceled and m.id not in mine:
                 deposits[m.label].append(m)
         for label, pays in deposits.items():
             if f"not_mine:{label}" in self.ignored:
@@ -318,7 +395,7 @@ class Picture:
 
     def _follow_concepts(self, moves: list[Move]) -> None:
         told = defaultdict(Counter)
-        sent = [m for m in moves if m.person and m.kind == "spend" and m.label not in self.categories]
+        sent = [m for m in moves if m.person and m.kind == "spend" and not m.ruled and m.label not in self.categories]
         for m in sent:
             if m.category not in UNSORTED:
                 told[m.label][m.category] += 1
@@ -329,13 +406,14 @@ class Picture:
     def unsorted(self, since: datetime) -> list[list[Move]]:
         groups = defaultdict(list)
         for m in self.spends(since, self.now + DAY):
-            if m.category in UNSORTED and not MANY_PAYEES.search(m.label) \
+            if m.category in UNSORTED and not m.ruled and not MANY_PAYEES.search(m.label) \
                     and m.label not in (*UNNAMED, *self.categories):
                 groups[m.label].append(m)
         return sorted(groups.values(), key=lambda g: -sum(self.cost(m) for m in g))
 
     def unclear(self, m: Move) -> bool:
-        return m.kind == "spend" and self.is_spend(m) and m.category in UNSORTED and not {m.id, m.label} & {*self.categories}
+        return m.kind == "spend" and self.is_spend(m) and m.category in UNSORTED and not m.ruled \
+            and not {m.id, m.label} & {*self.categories}
 
     @staticmethod
     def _same_notice(a: Move, b: Move) -> bool:
@@ -357,6 +435,22 @@ class Picture:
         return m.split.share if m.split else m.amount
 
     def _payday(self) -> Payday | None:
+        seen, stated = self._seen_payday(), self.stated_payday
+        if not stated:
+            return seen
+        last = seen.last if seen else None
+        date = datetime.fromisoformat(stated["date"]).replace(tzinfo=self.tz) if stated.get("date") else None
+        coming = date and date > midnight(self.now) and not (last and last >= date - PAID_EARLY)
+        name, label, amount = (seen.name, seen.label, seen.amount) if seen else ("sueldo", "Sueldo", 0.0)
+        return Payday(name, label, amount, stated["days"], last, date if coming else self._next_payday(stated["days"], last), True)
+
+    def _next_payday(self, days: list[int], last: datetime | None) -> datetime:
+        next_at = midnight(self.now) + DAY
+        while not any(_on_day(next_at, d) for d in days) or last and (next_at - last) / DAY < 7:
+            next_at += DAY
+        return next_at
+
+    def _seen_payday(self) -> Payday | None:
         payers = defaultdict(list)
         for m in self.moves:
             if m.kind == "in" and not m.canceled:
@@ -387,10 +481,8 @@ class Picture:
         if len(groups) > 1 and groups[0][0] <= 2 and groups[-1][-1] == LAST_DAY:
             groups.pop(0)
         days = [Counter(g).most_common(1)[0][0] for g in groups]
-        next_at = midnight(self.now) + DAY
-        while not any(_on_day(next_at, d) for d in days) or (next_at - pays[-1].at) / DAY < 7:
-            next_at += DAY
-        return Payday("sueldo" if pays[0].salary else "depósito", label, pays[-1].amount, days, pays[-1].at, next_at)
+        return Payday("sueldo" if pays[0].salary else "depósito", label, pays[-1].amount, days, pays[-1].at,
+                      self._next_payday(days, pays[-1].at))
 
     def _fixed(self) -> list[Fixed]:
         groups = defaultdict(list)
@@ -507,32 +599,57 @@ class Picture:
 
     def _balance(self, stated: tuple[datetime, float] | None) -> float | None:
         noted = [(m.at, m.balance) for m in self.moves if m.balance is not None and m.via != "credit"]
+        self.balance_from = None
         if stated:
             noted.append((stated[0].astimezone(self.tz), stated[1]))
         if not noted:
             return None
         at, balance = max(noted, key=lambda n: n[0])
+        self.balance_from = at
         self.not_his = sum(m.amount for m in self.on_its_way if m.at >= at)
         return round(balance + sum(m.effect for m in self.moves if m.at > at), 2)
 
+    def suspect(self) -> Move | None:
+        out = [m for m in self.moves if m.effect < 0 and self.balance_from and m.at > self.balance_from]
+        return max(out, key=lambda m: -m.effect, default=None)
+
+    def outlook(self, until: datetime) -> Outlook:
+        pay, days = self.payday, max(1, round((until - midnight(self.now)) / DAY))
+        bills, parts = [], {}
+        for each in self.fixed:
+            at = each.next
+            while at < until:
+                if at > self.now:
+                    bills.append(replace(each, next=at))
+                at = _next_month(at)
+        if self.moves and self.now - self.moves[0].at >= 14 * DAY:
+            if self.balance is not None:
+                parts = {"balance": self.balance, "not_his": -self.not_his, "wallet": self.wallet}
+            elif pay and pay.last:
+                parts = {"salary": pay.amount, "flow": self._flow(pay.last), "wallet": self.wallet}
+        if not parts:
+            return Outlook(until, days, {}, bills, None, None, self.everyday)
+        if pay and pay.amount:
+            parts["income"] = pay.amount * self._paydays_before(until)
+        parts = {name: round(amount, 2) for name, amount in parts.items()}
+        free = round(sum(parts.values()) - sum(b.amount for b in bills), 2)
+        return Outlook(until, days, parts, bills, free, round(free - round(self.everyday * days, 2), 2), self.everyday)
+
+    def _paydays_before(self, until: datetime) -> int:
+        at, times = self.payday.next, 0
+        while at < until:
+            times += at == self.payday.next or any(_on_day(at, d) for d in self.payday.days)
+            at += DAY
+        return times
+
     def _forecast(self) -> None:
-        pay = self.payday
         month_end = month_start(self.now + 3 * DAY).replace(day=28) + 4 * DAY
-        self.until = pay.next if pay else month_start(month_end)
-        self.days = max(1, round((self.until - midnight(self.now)) / DAY))
-        self.bills = [f for f in self.fixed if self.now < f.next < self.until]
-        self.free: float | None = None
-        has_history = bool(self.moves) and self.now - self.moves[0].at >= 14 * DAY
-        if has_history and self.balance is not None:
-            self.free = self.balance - self.not_his + self.wallet
-        elif has_history and pay:
-            self.free = pay.amount + self._flow(pay.last) + self.wallet
-        if self.free is None:
-            self.leftover = self.runs_out = None
-            return
-        self.free = round(self.free - sum(b.amount for b in self.bills), 2)
-        self.leftover = round(self.free - self.everyday * self.days, 2)
-        self.runs_out = self.now + DAY * min(400.0, max(0.0, self.free / max(1.0, self.everyday)))
+        self.until = self.payday.next if self.payday else month_start(month_end)
+        self.ahead = self.outlook(self.until)
+        self.days, self.bills, self.free, self.leftover = (self.ahead.days, self.ahead.bills, self.ahead.free,
+                                                           self.ahead.leftover)
+        self.runs_out = None if self.free is None else \
+            self.now + DAY * min(400.0, max(0.0, self.free / max(1.0, self.everyday)))
 
     def month(self) -> Month:
         back = 1 if self.now.day < 4 else 0

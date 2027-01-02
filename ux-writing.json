@@ -21,6 +21,8 @@
     "saldo": ["balance"],
     "mis cuentas": ["Bolsillos", "dashboard"],
     "código de Anton": ["programa", "script"],
+    "pronóstico": ["proyección", "estimación"],
+    "borrar": ["descartar", "eliminar"],
     "ordenar": ["categorizar", "clasificar"]
   },
   "names": ["Anton", "WhatsApp", "T3 Code", "T3 Connect", "Claude Code", "Codex", "Gmail"],

@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from .store import plain
 
-READER = 3
+READER = 4
 
 CATEGORIES = {
     "Supermercado": "supermaxi megamaxi comisariato supermercado mercado despensa viveres fruta huevos tia tuti aki "
@@ -124,9 +124,17 @@ NOT_YET = re.compile(r"en proceso|pendiente de|se (?:debitara|cobrara|acreditara
                      r"vencimiento)|\bvence\b|programad[oa] para", re.I)
 NOT_A_MOVEMENT = re.compile(r"estado de cuenta|pago minimo|total a pagar|\bcupos?\b|\blimites?\b|oferta|promocion|"
                             r"\bgana[rs]?\b|premio|sorteo|preaprobad|pre aprobad|descuento|beneficios|encuesta|recargaste|"
-                            r"oportunidad|participa\b|\btasas?\b|aprovecha|\bcada (?:\$|usd)", re.I)
-PROMOTION = re.compile(r"oportunidades|\bsorte(?:o|os|amos)\b|\bparticipa\b|registrate|aprovecha|"
+                            r"oportunidad|\bparticipa|\btasas?\b|aprovecha|\bcada (?:\$|usd)|\brifas?\b|concurso|campanas?\b|beneficio\b|"
+                            r"\bganaste\b|ganador|registrate|inscribete", re.I)
+PROMOTION = re.compile(r"oportunidades|\bsorte(?:o|os|amos|ar\w*)\b|\bparticipa(?:r|s|n|ndo|cion)?\b|registrate|inscribete|"
+                       r"aprovecha|\brifas?\b|\bconcursos?\b|\bpremios?\b|\bgan(?:a|ar|as|aste|e|es|en|ador\w*)\b|"
+                       r"\bpromocion(?:es|al)?\b|\bcampanas?\b|\bbeneficios?\b|"
                        r"aplican (?:terminos|condiciones|restricciones)", re.I)
+SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ¡¿])")
+HAPPENED = re.compile(r"\bse (?:ha )?(?:realizo|realizado|registro|registrado|efectuo|efectuado|proceso|procesado|debito|debitado|"
+                      r"acredito|acreditado)\b|\b(?:realizaste|pagaste|compraste|recibiste|transferiste|retiraste|enviaste)\b|"
+                      r"\bhas (?:realizado|recibido|pagado)\b|gracias por usar|"
+                      r"^(?:compra|consumo|pago|transferencia|retiro)\b.{0,60} por (?:usd |us\$|\$)? ?\d", re.I)
 FOOTER = re.compile(r"^(?:si (?:no|usted|tu|tienes|tiene|desconoce)|nunca|jamas|recuerda|recuerde|importante|por seguridad|"
                     r"por tu seguridad|comunicate|comuniquese|llama|para mayor|ante cualquier|no compart|este (?:correo|"
                     r"mensaje|e ?mail)|has recibido est|la informacion contenida|consejos|protege|evita|visita|descarga)",
@@ -238,11 +246,23 @@ def lines_of(markup: str) -> list[str]:
     return [line for line in found if re.search(r"\w", line)]
 
 
-def amount_in(raw: str) -> float | None:
+def digits_in(raw: str) -> str:
     found = re.search(r"\d[\d.,]*", raw)
-    if not found:
+    return found[0].rstrip(".,") if found else ""
+
+
+def amounts_in(raw: str) -> tuple[float | None, float | None]:
+    digits = digits_in(raw)
+    if re.fullmatch(r"\d{1,3}\.\d{3}", digits) and float(digits) > 0:
+        small, large = round(float(digits), 2), float(digits.replace(".", ""))
+        return (small, None) if digits.startswith("0") else (small, large)
+    return amount_in(digits), None
+
+
+def amount_in(raw: str) -> float | None:
+    digits = digits_in(raw)
+    if not digits:
         return None
-    digits = found[0].rstrip(".,")
     cut = max(digits.rfind("."), digits.rfind(","))
     has_cents = cut >= 0 and len(digits) - cut - 1 <= 2
     whole = re.sub(r"[.,]", "", digits[:cut] if has_cents else digits) or "0"
@@ -437,15 +457,22 @@ def _kind_of(lines: list[str]) -> str:
     return vague
 
 
-def _amount(subject: str, fields: dict[str, str], prose: list[str]) -> float | None:
+def _amount(subject: str, fields: dict[str, str], prose: list[str]) -> tuple[float | None, float | None]:
     if "amount" in fields:
-        return amount_in(fields["amount"])
+        return amounts_in(fields["amount"])
     for line in [subject, *prose]:
         flat = fold(line)
         for m in MONEY.finditer(flat):
             if not re.search(r"\b(?:saldo|cupo|comision|costo|iva|minimo|maximo)\b[^$\d]{0,30}$", flat[:m.start()], re.I):
-                return amount_in(m[1] or m[2])
-    return None
+                return amounts_in(m[1] or m[2])
+    return None, None
+
+
+def _without_promotion(subject: str, fields: dict[str, str], prose: list[str]) -> list[str] | None:
+    kept = [part for line in prose for part in SENTENCE.split(line) if not PROMOTION.search(fold(part))]
+    happened = [fold(part) for part in [subject, *kept] if HAPPENED.search(fold(part))]
+    is_notice = {"merchant", "ref"} & fields.keys() or any("amount" in fields or MONEY.search(part) for part in happened)
+    return kept if is_notice and {"date", "account"} & fields.keys() else None
 
 
 def read(subject: str, markup: str, sent: datetime, tz: ZoneInfo) -> tuple[str, dict]:
@@ -459,9 +486,11 @@ def read(subject: str, markup: str, sent: datetime, tz: ZoneInfo) -> tuple[str, 
     told = fold("\n".join([subject, *prose]))
     if FAILED.search(told) or NOT_YET.search(told) or NOT_A_MOVEMENT.search(fold(subject)):
         return "ignored", {}
-    if PROMOTION.search(told) and not {"date", "account"} & fields.keys():
-        return "ignored", {}
-    amount = _amount(subject, fields, prose)
+    if PROMOTION.search(told):
+        prose = _without_promotion(subject, fields, prose)
+        if prose is None:
+            return "ignored", {}
+    amount, other = _amount(subject, fields, prose)
     kind = _kind_of([subject, fields.get("type", ""), *prose])
     if not amount:
         return "ignored", {}
@@ -471,7 +500,7 @@ def read(subject: str, markup: str, sent: datetime, tz: ZoneInfo) -> tuple[str, 
                 "cash" if "place" in fields and "cajero" in told.lower() else kind)
     if kind in ("", "transfer"):
         return ("unread", {"shape": shape_of(subject, lines)}) if MOVEMENT.search(told) else ("ignored", {})
-    move = _move(kind, amount, subject, fields, prose, lines)
+    move = {**_move(kind, amount, subject, fields, prose, lines), "other": other}
     move["at"], move["exact"] = moment_of("\n".join([fields.get("date", ""), fields.get("clock", ""), *prose]), sent, tz)
     if not move.pop("named"):
         move["shape"] = shape_of(subject, lines)
@@ -484,7 +513,7 @@ def _move(kind: str, amount: float, subject: str, fields: dict[str, str], prose:
     concept = fields.get("concept") or (text[told.start(1):told.end(1)].strip() if told else "")
     concept = concept if _is_name(concept) else ""
     left = re.search(r"\bsaldo\b[^$\d.]{0,30}(?:usd|us\$|\$)\s*(\d[\d.,]*)", fold(text), re.I)
-    balance = amount_in(fields.get("balance") or (left[1] if left else ""))
+    balance, unsure = amounts_in(fields.get("balance") or (left[1] if left else ""))
     ways = {
         "purchase": (fields.get("merchant") or fields.get("receiver"), "en|a favor de|a", "Compra con tarjeta"),
         "refund": (fields.get("merchant") or fields.get("sender"), "en|de", "Reverso"),
@@ -527,7 +556,7 @@ def _move(kind: str, amount: float, subject: str, fields: dict[str, str], prose:
             "amount": amount, "label": label or fallback, "named": bool(label), "person": person, "salary": salary,
             "concept": concept[:80], "category": category,
             "via": "credit" if credit else way,
-            "balance": balance,
+            "balance": None if unsure else balance,
             "ref": re.sub(r"\D", "", fields.get("ref", ""))[-12:]}
 
 

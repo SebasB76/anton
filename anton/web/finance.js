@@ -305,14 +305,47 @@ function balanceForm() {
     button("Guardar saldo", save, "btn-accent block")];
 }
 
+function confirming() {
+  const [item] = data.held, other = "Otra cosa";
+  if (!item) return null;
+  const why = { name: "Tu banco no dice en qué fue.", size: "Es mucho más de lo que sueles pagar.", amount: `Puede ser ${money(item.amount)} o ${money(item.other ?? 0)}.` }[item.doubt];
+  const answers = item.doubt === "name" ? [...data.choices, other].map((name) => [name, { category: name === other ? "Otros" : name }])
+    : item.doubt === "amount" ? [item.amount, item.other].map((amount) => [money(amount), { amount }]) : [["Contar movimiento", {}]];
+  return card("Por confirmar", el("span", { class: "muted" }, count(data.held.length, "movimiento", "movimientos")),
+    row({ lead: face(item), title: item.name, detail: relativeDay(item.at), amount: money(item.amount, 2) }), el("p", { class: "muted" }, `${why} No lo cuento hasta que me digas.`),
+    el("div", { class: "chips", role: "group", "aria-label": `Confirmar ${item.name}` }, answers.map(([name, answer]) => el("button", { type: "button", onclick: () => confirmMove(item, answer) }, name))),
+    button("Borrar movimiento", () => removeMove(item), "btn-quiet block"));
+}
+
+async function confirmMove(item, answer) {
+  const saved = await change("confirm", { id: item.id, ...answer });
+  if (saved) toast(`${item.name}, ${money(answer.amount ?? item.amount, 2)}, ya cuenta`);
+}
+
+async function removeMove(item) {
+  if (sheets.length) closeSheet();
+  const saved = await change("dismiss", { id: item.id });
+  if (saved) toast(`${item.name}, ${money(item.amount, 2)}, borrado`, () => change("reinstate", { id: item.id }));
+}
+
+async function restoreMove(item) {
+  const saved = await change("reinstate", { id: item.id });
+  if (saved) toast(`${item.name}, ${money(item.amount, 2)}, está de vuelta`);
+}
+
+async function showForecast(show) {
+  const saved = await change("forecast", { show });
+  if (saved) toast(show ? "Pronóstico a la vista" : "Pronóstico oculto", () => change("forecast", { show: !show }));
+}
+
 function forecast() {
   const f = data.forecast, short = f.leftover !== null && f.leftover < 0;
   const fix = data.stated ? el("div", { class: "asking" }, button("Corregir saldo", () => { view.editing = true; render(); document.getElementById("balance").focus(); })) : null;
-  if (f.leftover === null && data.balance !== null) {
-    return card(null, null, el("p", { class: "says" }, "Tienes ", el("b", {}, money(data.balance)), " en el banco"), el("p", { class: "muted" }, "Con 2 semanas de movimientos te digo hasta cuándo te alcanza."), view.editing ? balanceForm() : fix);
+  if ((f.leftover === null || data.hides_forecast) && data.balance !== null) {
+    return card(null, null, el("p", { class: "says" }, "Tienes ", el("b", {}, money(data.balance)), " en el banco"), data.hides_forecast ? null : el("p", { class: "muted" }, "Con 2 semanas de movimientos te digo hasta cuándo te alcanza."), view.editing ? balanceForm() : fix);
   }
-  if (f.leftover === null) {
-    return card("¿Te alcanza hasta fin de mes?", null, el("p", { class: "muted" }, "Escribe tu saldo una vez y lo actualizo con cada movimiento. Los avisos de tu banco no lo traen."), balanceForm());
+  if (f.leftover === null || data.hides_forecast) {
+    return card(data.hides_forecast ? "¿Cuánto tienes?" : "¿Te alcanza hasta fin de mes?", null, el("p", { class: "muted" }, "Escribe tu saldo una vez y lo actualizo con cada movimiento. Los avisos de tu banco no lo traen."), balanceForm());
   }
   const last = new Date(new Date(f.until).getTime() - 864e5).toISOString(), perDay = whole(Math.max(0, Math.floor(f.free / f.days)));
   const verdict = short && f.free <= 0 ? (!f.from_balance ? ["Gastaste de más desde tu último ", f.payday, ": "] : data.bills.length ? ["Te faltan para tus pagos fijos: "] : f.free < -0.5 ? ["Te pasaste de tu saldo por "] : ["Ya no te queda plata"]).concat(f.free < -0.5 ? el("b", {}, about(-f.free)) : [])
@@ -335,9 +368,9 @@ function upcoming() {
 }
 
 function summary() {
-  if (!data.moves.length) return [empty()];
+  if (!data.moves.length) return [confirming(), empty()];
   const known = data.forecast.leftover !== null || data.balance !== null;
-  return [monthHero(), known ? forecast() : null, noticed(), unsorted(), owed(), categories(), known ? null : forecast(), upcoming(), weeks()];
+  return [monthHero(), confirming(), known ? forecast() : null, noticed(), unsorted(), owed(), categories(), known ? null : forecast(), upcoming(), weeks()];
 }
 
 function empty() {
@@ -346,7 +379,7 @@ function empty() {
 }
 
 function describe(move) {
-  if (move.through !== null) return move.in ? `No es tuya${move.through ? `: va para ${move.through}` : ""}` : `De ${move.through}: no cuenta`;
+  if (move.through !== null) return move.in ? `No es tuya${move.through ? `: va para ${move.through}` : ""}` : move.through ? `De ${move.through}: no cuenta` : "No cuenta como tuyo";
   if (move.canceled) return "Anulado: no cuenta";
   if (move.settles) return move.settles;
   if (move.share) return `Entre ${move.people}, tu parte ${money(move.share, 2)}`;
@@ -404,6 +437,7 @@ function labelSheet(label, moveId) {
       spends && all.length > 1 && data.months.length > 1 ? [el("h3", {}, "Por mes"), monthBars(data.months.map((month) => total(all.filter((each) => sameMonth(each.at, month.at)))))] : null,
       editable ? categoryPicker(first, all.length) : null,
       first.person || passing ? namePicker(first) : null,
+      move ? button("Borrar movimiento", () => removeMove(move), "btn-quiet block") : null,
       passing || income ? button(passing ? "Sí es mía" : "No es mía", () => setMine(first, Boolean(passing)), "btn-quiet block") : null,
       rest.length ? [el("h3", {}, move ? "Otros movimientos" : "Movimientos"), rest.slice(0, 10).map((each) => row({ title: capital(weekday(each.at)), detail: describe(each), amount: `${each.in ? "+" : ""}${money(each.amount, 2)}`, tone: toneOf(each) })),
         rest.length > 10 ? button(`Ver los ${all.length} movimientos`, () => { Object.assign(view, NO_FILTER, { search: first.name }); closeSheet(); go("moves"); }, "btn-quiet block") : null] : null] };
@@ -486,12 +520,19 @@ function settings() {
   const { cash, fixed, splits, payday } = data, pay = payday?.name === "sueldo" ? "sueldo" : "depósito fijo";
   const paydays = payday && list(payday.days.map((day) => (day === 31 ? "el último día del mes" : `el ${day}`)));
   return [
-    payday ? card(pay === "sueldo" ? "Sueldo" : "Depósito fijo", null, row({ title: `Llega ${paydays}`, detail: `${pay === "sueldo" ? "" : `${payday.label} · `}El próximo es el ${date(payday.next)}`, amount: money(payday.amount, 2), more: true,
+    payday ? payday.stated ? card("Sueldo", null, el("p", { class: "muted" }, `El próximo es el ${date(payday.next)}. Después llega ${paydays}.`),
+      el("div", { class: "asking" }, button("Borrar fecha de sueldo", () => change("payday").then((saved) => saved && toast("Fecha de sueldo borrada"))))) : card(pay === "sueldo" ? "Sueldo" : "Depósito fijo", null, row({ title: `Llega ${paydays}`, detail: `${pay === "sueldo" ? "" : `${payday.label} · `}El próximo es el ${date(payday.next)}`, amount: money(payday.amount, 2), more: true,
       onclick: () => openSheet(correction(payday.label, money(payday.amount, 2), `Llega ${paydays}. Con esto calculo si te alcanza.`, `No es mi ${pay}`, `payday:${payday.label}`, `${payday.label} ya no cuenta como ${pay}`)) })) : null,
     card("Pagos fijos", fixed.length ? el("span", { class: "muted" }, `${money(fixed.reduce((sum, item) => sum + item.amount, 0))} al mes`) : null,
       fixed.length ? fixed.map((item) => row({ title: item.label, detail: `El ${item.day} de cada mes`, amount: money(item.amount, 2), more: true,
         onclick: () => openSheet(correction(item.label, money(item.amount, 2), `Lo vi ${count(item.times, "vez", "veces")}, cerca del ${item.day} de cada mes.`, "No es un pago fijo", `fixed:${item.label}`, `${item.label} salió de pagos fijos`)) }))
         : el("p", { class: "muted" }, "Aquí verás lo que te cobran cada mes, desde el segundo mes seguido.")),
+    data.forecast.leftover !== null || data.hides_forecast ? card("Pronóstico", null, el("p", { class: "muted" }, data.hides_forecast ? "No te digo hasta cuándo te alcanza la plata." : "Te digo hasta cuándo te alcanza la plata, aquí y en el grupo."),
+      el("div", { class: "asking" }, button(data.hides_forecast ? "Mostrar pronóstico" : "Ocultar pronóstico", () => showForecast(data.hides_forecast)))) : null,
+    data.rules.length ? card("Reglas por monto", null, data.rules.map(({ rule, text }) => el("div", { class: "row choose" }, el("span", { class: "x" }, text),
+      el("button", { class: "btn btn-quiet", type: "button", "aria-label": `Borrar regla: ${text}`, onclick: () => change("unrule", { rule }).then((saved) => saved && toast("Regla borrada")) }, "Borrar")))) : null,
+    data.dismissed.length ? card("Movimientos borrados", null, data.dismissed.map((move) => el("div", { class: "row choose" }, el("span", { class: "x" }, el("span", { class: "name" }, move.name), el("small", {}, `${money(move.amount, 2)} · ${date(move.at)}`)),
+      el("button", { class: "btn btn-quiet", type: "button", "aria-label": `Restaurar ${move.name}, ${money(move.amount, 2)}`, onclick: () => restoreMove(move) }, "Restaurar")))) : null,
     card("Compras divididas", null, splits.length ? splits.map((split) => row({ title: split.label, detail: `Entre ${split.people} · ${split.missing > 0 ? `te falta cobrar a ${count(split.missing, "persona", "personas")}` : "ya te pagaron"}`, amount: money(split.amount, 2), more: true,
       onclick: () => openSheet(splitSheet(split)) }))
       : el("p", { class: "muted" }, "Aquí verás quién te debe, cuando alguien te transfiera su parte exacta de una compra.")),
