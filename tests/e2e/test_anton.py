@@ -93,6 +93,7 @@ class Script:
         self.next_minute = ""
         self.t3 = ""
         self.shops: list[str] = []
+        self.fund: list[dict] = []
 
     def __call__(self, req: dict) -> dict:
         messages = req.get("messages") or []
@@ -130,6 +131,14 @@ class Script:
                     else "Queda como estaba."}
         if "[Sistema: ronda" in said:
             return {"content": "Leo, la tarea es el Taller 4." if "alguien sabe qué había de tarea" in text else "[SILENT]"}
+        if order := re.search(r"fondo (\{.*\})", said):
+            if not called:
+                return _call("group_fund", **json.loads(order[1]))
+            self.fund.append(_json(results[-1]))
+            return {"content": "Así va el fondo."}
+        if "qué sabes de las cuotas" in said:
+            own = text.split("Sus cuotas, ", 1)[-1] if "Sus cuotas, " in text else text.split("Fondo del grupo: ", 1)[-1]
+            return {"content": own.split("\n\n")[0] if "Sus cuotas, " in text or "Fondo del grupo: " in text else "Sin fondo."}
         if "modo yolo" in said:
             if not called:
                 return _call("group_update", changes=[{"kind": "mode", "value": "yolo"}])
@@ -459,6 +468,7 @@ def world(tmp_path: Path, linked: bool = True):
                                            "models": ["fake"]}}
         config["model"]["context_length"] = 256_000
         assert config["stt"]["enabled"] is False
+        assert config["cron"]["wrap_response"] is False
         config_file.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
         log = (tmp_path / "gateway.log").open("w")
 
@@ -2739,3 +2749,194 @@ def test_finance_told(tmp_path):
         done = bank.told(mark, "terminó el hilo")
         wa.say(FINANCE, LEO, "mergéalo", name="Leo", group=True, reply_to=(done["messageId"], FakeWhatsApp.BOT, done["message"]))
         bank.told(mark, "Se lo pasé a")
+
+
+class Fund:
+    def __init__(self, w, group: str, treasurer: str):
+        self.w, self.group, self.treasurer = w, group, treasurer
+        now = datetime.now(TZ)
+        following = (now.replace(day=1) + timedelta(days=32)).replace(day=5, hour=10, minute=0)
+        self.before = f"{now.replace(day=1) - timedelta(days=1):%Y-%m}"
+        self.month, self.next_month, self.due = f"{now:%Y-%m}", f"{following:%Y-%m}", following
+
+    def ask(self, sender: str, name: str, expect: int = 1, **args) -> dict:
+        known = len(self.w.llm.script.fund)
+        self.w.say(self.group, sender, f"@anton fondo {json.dumps(args, ensure_ascii=False)}", name, group=True, expect=expect)
+        assert len(self.w.llm.script.fund) > known, self.w.fail(f"group_fund no respondió a {args}")
+        return self.w.llm.script.fund[-1]
+
+    def arrive(self, at: datetime) -> None:
+        _move_clock(self.w.home, (at - datetime.now(TZ)).total_seconds())
+
+    def entries(self, where: str = "1") -> list[tuple]:
+        with sqlite3.connect(self.w.db) as conn:
+            return conn.execute("SELECT kind, person, month, amount_cents, status FROM fund_entries WHERE chat = ? AND "
+                                f"{where} ORDER BY id", (self.group,)).fetchall()
+
+    def told(self, chat: str, mark: int, words: str, timeout: float = 30) -> dict:
+        hit = self.w.wa.wait_for(lambda b: [m for m in b.sent_to(chat, mark) if words in m["message"]], timeout)
+        assert hit, self.w.fail(f"esperaba «{words}» en {chat}: {self.w.wa.sent_to(chat, mark)}")
+        return hit[0]
+
+
+def _fund_post(w, name: str, body: dict, cookie: str = "") -> tuple[int, dict, str]:
+    req = urllib.request.Request(f"http://127.0.0.1:{w.port}/g/api/fund/{name}", json.dumps(body).encode(),
+                                 {"Content-Type": "application/json", "Cookie": cookie})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return resp.status, json.loads(resp.read()), (resp.headers["Set-Cookie"] or "").split(";")[0]
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read()), ""
+
+
+def _introduce(w, group: str, people: dict[str, str]) -> None:
+    for person, name in people.items():
+        w.wa.say(group, person, "buenas", name=name, group=True)
+    assert w.wa.wait_for(lambda b: {"Camila", "Leo", "Mateo"} <= {row[0] for row in sqlite3.connect(w.db).execute(
+        "SELECT name FROM people WHERE chat = ?", (group,))}, 30), w.fail("nadie quedó anotado en el grupo")
+
+
+def test_fund(tmp_path):
+    with world(tmp_path) as w:
+        wa, fail = w.wa, w.fail
+        join(w)
+        _introduce(w, GROUP, {CAMILA: "Camila", LEO: "Leo", MATEO: "Mateo"})
+        book = Fund(w, GROUP, CAMILA)
+        setup = {"action": "configure", "treasurer": "Camila", "monthly_fee": 25, "next_fee": 30, "next_fee_from": book.next_month,
+                 "due_day": 5, "members": ["Camila", "Leo", "Mateo"], "public_debts": True, "opening_balance": 100.1,
+                 "opening_debts": [{"person": "Mateo", "amount": 10.05}]}
+
+        assert "capitán" in book.ask(MARTA, "Marta", **setup)["error"], "una admin de WhatsApp no prende el fondo"
+        incomplete = book.ask(CAPTAIN, "Capi", action="configure", monthly_fee=25)
+        assert "tesorero" in incomplete["error"] and not book.entries(), incomplete
+        started = book.ask(CAPTAIN, "Capi", **setup)
+        assert started["treasurer"] == "Camila" and started["balance"] == "$100.10" and started["monthly_fee"] == "$25", started
+        status = book.ask(LEO, "Leo", action="status")
+        assert status["total_owed"] == "$85.05" and {d["person"]: d["owes"] for d in status["debts"]} == \
+            {"Camila": "$25", "Leo": "$25", "Mateo": "$35.05"}, status
+        assert all(row[3] == 2500 for row in book.entries("kind = 'charge'")) and len(book.entries("kind = 'charge'")) == 3
+
+        assert "month" in book.ask(LEO, "Leo", action="pay")["error"] and not book.entries("kind = 'payment'")
+        mark = len(wa.sent)
+        paid = book.ask(LEO, "Leo", action="pay", month=book.month)
+        assert paid["payment"]["status"] == "pending" and paid["payment"]["amount"] == "$25", paid
+        asked = book.told(CAMILA, mark, "Leo dice que pagó $25")
+        assert asked["path"] == "send-url-button" and not wa.polls_to(GROUP, mark), fail(f"confirma la tesorera, sin encuesta: {asked}")
+        assert "ya estaba anotado" in book.ask(LEO, "Leo", action="pay", month=book.month)["message"]
+        assert book.ask(LEO, "Leo", action="status")["balance"] == "$100.10", "un pago por confirmar no suma al saldo"
+        for sender, name in ((MARTA, "Marta"), (LEO, "Leo"), (CAPTAIN, "Capi")):
+            assert "solo lo hace quien lleva el fondo" in book.ask(sender, name, action="confirm")["error"]
+        assert book.ask(CAMILA, "Camila", action="confirm", person="Leo")["balance"] == "$125.10"
+        assert book.ask(CAMILA, "Camila", action="pay", month=book.month)["payment"]["status"] == "confirmed"
+
+        assert book.ask(CAMILA, "Camila", action="spend", amount=12.35, note="Vasos")["balance"] == "$137.75"
+        assert "solo lo hace quien lleva el fondo" in book.ask(LEO, "Leo", action="undo")["error"]
+        assert book.ask(CAMILA, "Camila", action="undo")["entry"]["status"] == "void"
+        assert book.ask(CAMILA, "Camila", action="adjust", amount=-0.1, note="Redondeo")["balance"] == "$150"
+        spent = next(e for e in book.ask(LEO, "Leo", action="history")["entries"] if e["kind"] == "expense")
+        assert (spent["status"], spent["author"], spent["decided_by"]) == ("void", "Camila", "Camila"), spent
+        shown = text_of(w.say(GROUP, LEO, "@anton qué sabes de las cuotas?", "Leo", group=True))
+        assert "saldo $150" in shown and "no es el tesorero" in shown and "nunca lo sumes" in shown, fail(shown)
+
+        button = next(m for m in w.say(GROUP, LEO, '@anton fondo {"action": "page"}', "Leo", group=True) if m["path"] == "send-url-button")
+        link = _page(button["url"])
+        opened, page, cookie = _fund_post(w, "page", {"key": link["key"]})
+        assert link["k"] == "fund" and opened == 200 and not cookie and not page["treasurer"] and page["balance"] == 15000, page
+        assert {p["name"]: p["debt"] for p in page["people"]} == {"Camila": 0, "Leo": 0, "Mateo": 3505}, page
+
+        wa.subjects[PASEO], wa.admins[PASEO] = "Paseo de prueba", {CAMILA}
+        other = Fund(w, PASEO, CAMILA)
+        foreign = other.ask(CAMILA, "Camila", action="status", chat=GROUP)
+        assert "no tiene un fondo" in foreign["error"], foreign
+
+        mark = len(wa.sent)
+        book.arrive(book.due)
+        ring = book.told(GROUP, mark, "Hoy vence la cuota")
+        assert "$30" in ring["message"] and "$65.05" in ring["message"] and len(ring["mentions"]) == 3, ring
+        charged = [row for row in book.entries("kind = 'charge'") if row[2] == book.next_month]
+        assert len(charged) == 3 and {row[3] for row in charged} == {3000}, charged
+        time.sleep(4)
+        assert len(wa.sent_to(GROUP, mark)) == 1, fail("el recordatorio sale una sola vez")
+        book.ask(CAMILA, "Camila", action="pay", month=book.next_month)
+        book.ask(LEO, "Leo", action="pay", month=book.next_month)
+        mark = len(wa.sent)
+        w.deploy(REPO)
+        time.sleep(3)
+        assert len(book.entries("kind = 'charge'")) == 6 and not wa.sent_to(GROUP, mark), fail("un reinicio no cobra ni recuerda otra vez")
+        book.arrive(book.due + timedelta(days=7))
+        late = book.told(GROUP, mark, "Sigue pendiente la cuota")
+        assert MATEO.split("@")[0] in late["message"] and late["mentions"] == [MATEO], fail(f"solo quien debe: {late}")
+        assert len([m for m in wa.sent_to(GROUP) if "Cronjob" in m["message"]]) == 0
+
+
+def test_fund_private(tmp_path):
+    with world(tmp_path) as w:
+        wa, fail, api = w.wa, w.fail, f"http://127.0.0.1:{w.port}/admin/fund"
+        join(w)
+        _introduce(w, GROUP, {CAMILA: "Camila", LEO: "Leo", MATEO: "Mateo"})
+        book = Fund(w, GROUP, CAMILA)
+        seed = {"chat": "Curso de prueba", "treasurer": "Camila", "monthly_fee": 25, "due_day": 5, "public_debts": False,
+                "members": ["Leo", "Mateo", f"Sofi +{MARTA.split('@')[0]}"], "opening_balance": 80}
+        assert _http("POST", api, seed)[0] == 404 and _http("POST", api, {**seed, "due_day": 40}, ADMIN_KEY)[0] == 400
+        for _ in range(2):
+            status, done = _http("POST", api, seed, ADMIN_KEY)
+            assert status == 200 and done["balance"] == "$80" and done["debts"] == {"Leo": "$25", "Mateo": "$25", "Sofi": "$25"}, done
+        assert len(book.entries("kind = 'charge'")) == 3, "configurar dos veces no cobra dos veces"
+
+        seen = book.ask(MATEO, "Mateo", action="status")
+        assert seen["total_owed"] == "$75" and not {"debts", "up_to_date"} & set(seen), seen
+        book.ask(CAMILA, "Camila", action="adjust", person="Mateo", amount=5, note="Multa")
+        assert "Multa" not in json.dumps(book.ask(LEO, "Leo", action="history"), ensure_ascii=False)
+
+        mark = len(wa.sent)
+        book.ask(LEO, "Leo", action="page")
+        own = book.told(LEO, mark, "debes $25")
+        assert not [m for m in wa.sent_to(GROUP, mark) if m["path"] == "send-url-button"], "su deuda no sale en el grupo"
+        mine = _page(own["url"])["key"]
+        status, page, phone = _fund_post(w, "page", {"key": mine})
+        assert status == 200 and [p["name"] for p in page["people"]] == ["Leo"] and phone, page
+        assert _fund_post(w, "page", {"key": mine})[0] == 403, "un enlace privado no se abre en otro teléfono"
+        assert _fund_post(w, "page", {"key": mine}, phone)[0] == 200
+
+        mark = len(wa.sent)
+        first = book.ask(LEO, "Leo", action="pay", month=book.month)["payment"]["id"]
+        desk = _page(book.told(CAMILA, mark, "Leo dice que pagó")["url"])["key"]
+        second = book.ask(MATEO, "Mateo", action="pay", month=book.month, amount=30)["payment"]["id"]
+        assert _fund_post(w, "confirm", {"key": mine, "id": first}, phone)[0] == 403, "solo confirma quien lleva el fondo"
+        assert _fund_post(w, "confirm", {"key": "x" * 32, "id": first})[0] == 403
+        status, page, tablet = _fund_post(w, "page", {"key": desk})
+        assert status == 200 and page["treasurer"] and [p["id"] for p in page["pending"]] == [first, second], page
+        mark = len(wa.sent)
+        status, page, _ = _fund_post(w, "confirm", {"key": desk, "id": first}, tablet)
+        assert status == 200 and page["balance"] == 10500 and page["told"] and [p["id"] for p in page["pending"]] == [second], page
+        assert page["people"][0]["months"][book.month] == {"state": "paid", "amount": 2500}, page
+        assert "confirmado" in book.told(LEO, mark, "Tu pago de $25")["message"] and not wa.sent_to(GROUP, mark)
+        assert _fund_post(w, "confirm", {"key": desk, "id": first}, tablet)[0] == 400, "un pago se confirma una sola vez"
+        assert _fund_post(w, "reject", {"key": desk, "id": second}, tablet)[1]["balance"] == 10500
+        book.told(MATEO, mark, "no encontró tu pago")
+        assert [row[4] for row in book.entries("kind = 'payment'")] == ["confirmed", "void"]
+
+        private = text_of(w.say(MATEO, MATEO, "qué sabes de las cuotas?", "Mateo"))
+        assert "«Curso de prueba» debes $30" in private, fail(f"su deuda sale del fondo: {private}")
+        wa.subjects[PASEO] = "Paseo de prueba"
+        other = Fund(w, PASEO, CAMILA)
+        assert "no tiene un fondo" in other.ask(CAMILA, "Camila", action="confirm", entry_id=second)["error"]
+        status, _ = _http("POST", api, {**seed, "chat": "Paseo de prueba", "members": ["Camila"]}, ADMIN_KEY)
+        assert status == 200 and "no hay un movimiento" in other.ask(CAMILA, "Camila", action="undo", entry_id=first)["error"]
+
+        for file, words in (("fund.js", "Pagos por confirmar"), ("fund.css", ".fund-sum"), ("app.js", "fund.js?v=")):
+            served = _http("GET", f"http://127.0.0.1:{w.port}/g/{file}")
+            assert served[0] == 200 and words in served[1]["text"], file
+
+        book.ask(LEO, "Leo", action="pay", month=book.next_month)
+        status, done = _http("POST", api, {"chat": "Curso de prueba", "treasurer": "Leo"}, ADMIN_KEY)
+        assert status == 200 and done["treasurer"] == "Leo"
+        assert _fund_post(w, "page", {"key": desk}, tablet)[1]["treasurer"] is False, "quien ya no lleva el fondo no confirma"
+
+        mark = len(wa.sent)
+        book.arrive(book.due)
+        due = book.told(MATEO, mark, "debes $55")
+        assert "Curso de prueba" in due["message"], due
+        time.sleep(3)
+        assert len(wa.sent_to(MATEO, mark)) == 1 and not wa.sent_to(LEO, mark), fail("quien pagó o avisó no recibe recordatorio")
+        assert not [m for m in wa.sent_to(GROUP, mark)], fail("con deudas privadas el recordatorio no sale en el grupo")

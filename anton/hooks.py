@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from weakref import WeakValueDictionary
 
-from . import agent, finance, games, github, group, moderation, settings, store, voice
+from . import agent, finance, fund, games, github, group, moderation, settings, store, voice
 from .store import aliases, bare
 
 log = logging.getLogger("anton")
@@ -439,7 +439,7 @@ def context(**_):
         if finance.on(chat):
             parts = [finance.context(chat, name, settings.now()), agent.context(ids, chat, message, settings.now())]
             return {"context": "\n\n".join(p for p in parts if p)}
-        parts = [group.context(chat, ids, name, settings.now()), github.context(chat, ids),
+        parts = [group.context(chat, ids, name, settings.now()), fund.context(chat, ids, settings.now()), github.context(chat, ids),
                  agent.context(ids, chat, message, settings.now())]
         return {"context": "\n\n".join(p for p in parts if p)}
     except Exception:  # the turn goes on without it

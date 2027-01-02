@@ -10,7 +10,7 @@ import threading
 import time
 from importlib import import_module
 
-from . import agent, bridge, finance, github, group, moderation, quota, settings, store, watch
+from . import agent, bridge, finance, fund, github, group, moderation, quota, settings, store, watch
 
 log = logging.getLogger("anton")
 TICK = 2
@@ -39,10 +39,11 @@ def _run(ctx, unloaded: threading.Event) -> None:
                 log.exception("anton-loop")
         if time.monotonic() - last_rounds >= settings.seconds("ANTON_ROUNDS_EVERY", ROUNDS_EVERY).total_seconds():
             last_rounds = time.monotonic()
-            try:
-                group.rounds(settings.now())
-            except Exception:
-                log.exception("anton-loop: rondas")
+            for step in (group.rounds, fund.tick):
+                try:
+                    step(settings.now())
+                except Exception:
+                    log.exception("anton-loop: rondas y fondos")
         if time.monotonic() >= finance_from:
             try:
                 finance.tick(settings.now())

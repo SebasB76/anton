@@ -36,6 +36,8 @@ reads the group's history instead of interviewing anyone, and it's configured fr
 - **Printable documents**: a chronicle, a report or a certificate as an A4 HTML file, always in the same design
   (`anton/soul/assets/document.html`: its tokens and every piece with an example). Anton writes only the sheets;
   `group_document` adds the design and sends the file.
+- **Keeps the group's fund.** Monthly fee, payments, expenses and balance in an exact ledger, run by a treasurer who does
+  not have to be a WhatsApp admin. See [Group fund](#group-fund).
 - **Hears everything, speaks little.** It answers whoever mentions it. Every hour it answers a question nobody
   answered, or stays silent; from 23:00 to 8:00 (`ANTON_TZ`) it starts nothing. Asked about a photo sent in the last
   5 minutes, it looks at it without a reply to the photo.
@@ -193,6 +195,27 @@ or a transfer. For a new bank, copy the masked shape the page shows under «Avis
 and raise its `READER`: Anton then asks each script again for every notice an older version read, 100 per run, and
 replaces what it had stored. `older_reader` in `/admin/status` counts the ones left.
 
+## Group fund
+
+The money of a group is a ledger in `anton.db`, not arithmetic over the chat. Every balance and debt is computed in
+`anton/fund.py` from integer cents; the model only passes on what `group_fund` answers.
+
+- **Who does what.** The captain turns the fund on and names the treasurer. From then on the treasurer, admin or not,
+  confirms and rejects payments, records expenses and adjustments, undoes them and changes the settings. No poll.
+- **Payments.** «@anton ya pagué enero» notes a pending payment; without a month Anton asks which one. The treasurer gets a
+  private button to confirm it on the page, or says so in the group.
+- **Charges.** On the 1st every active member is charged the fee of that month, once: the database refuses a second charge for
+  the same person and month. A fee change is scheduled with the month it starts.
+- **Reminders.** On the due day, and every 7 days while someone still owes, between 9:00 and 21:00, straight from the ledger
+  without the model. Who paid, or has a payment waiting for the treasurer, is not named.
+- **Visibility.** `public_debts` is asked when the fund starts. True: debts are listed in the group. False: the group sees only
+  totals, and each person gets their own debt and reminder privately.
+- **The page** (`anton/web/fund.js`) shows the balance, a grid of people by month, the payments to confirm and the expenses. A
+  personal link works on the first device that opens it, for 30 days. Only the treasurer's own can confirm, and the server
+  checks who the treasurer is on every request. The button in the group only reads.
+- Money that changes hands outside the ledger goes in as an adjustment: with a person it changes what they owe, without one it
+  changes the balance. Nothing is deleted: an undone entry stays as void with who did it.
+
 ## Group admin actions
 
 To turn it on in a group, a WhatsApp admin makes Anton one: group info → Anton → «Designar como admin. del grupo». There is
@@ -282,6 +305,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Plugin entry: tools, hooks, web server, clock | `anton/__init__.py` |
 | Database: groups, journal with full-text search, polls, turns, reminders, page mailboxes | `anton/store.py` |
 | Roles, changes, polls, pages, turn context, rounds | `anton/group.py` |
+| Group fund: ledger, charges, reminders, who may do what, page data and links | `anton/fund.py` |
 | Games: which exist, the words that ask for each, boards, scores, picks | `anton/games.py` |
 | Group admin actions: the poll, who may confirm, expiry, audit log | `anton/moderation.py` |
 | What looks like a password or a key, and how a poll or the audit log hides it | `anton/secrecy.py` |
@@ -293,7 +317,7 @@ only) on Hermes' official Docker image, with Hermes' WhatsApp bridge:
 | Each person's T3 Code: OAuth link, MCP calls, threads watched until they finish | `anton/agent.py` |
 | GitHub with Anton's own account: repos, files, PRs, issues, commits; invitations, and which chat may read each private repo | `anton/github.py` |
 | X accounts a chat watches: their new posts (FxTwitter, else vxTwitter) come back as a turn | `anton/watch.py` |
-| Page screens: router (`app.js`), shared pieces (`ui.js`), built pages (`page.js`, `quiz.js`), roles (`config.js`), games (`games.js` the menu, `game.js` what they share, `pixels.js` and `worlds.css` their pixel look, `dino.js`, `dino-scene.js`, `older.js`, `rather.js`), their cards (`older.json`, `rather.json`), Anton's face (`anton*.svg`). `web.py` replaces every `?v=` with a hash of that file and phones keep it for a year, so nobody bumps it; a new screen's script also goes in `index.html` as `modulepreload` | `anton/web/` |
+| Page screens: router (`app.js`), shared pieces (`ui.js`), built pages (`page.js`, `quiz.js`), roles (`config.js`), the group fund (`fund.js`, `fund.css`), games (`games.js` the menu, `game.js` what they share, `pixels.js` and `worlds.css` their pixel look, `dino.js`, `dino-scene.js`, `older.js`, `rather.js`), their cards (`older.json`, `rather.json`), Anton's face (`anton*.svg`). `web.py` replaces every `?v=` with a hash of that file and phones keep it for a year, so nobody bumps it; a new screen's script also goes in `index.html` as `modulepreload` | `anton/web/` |
 | Bank notices to movements: amount, shop, date, category | `anton/bank.py` |
 | Movements to a picture: payday, monthly payments, cash, split purchases, forecast | `anton/money.py` |
 | Finance groups: mail intake, messages, page data, links, isolation | `anton/finance.py` |
@@ -361,6 +385,13 @@ Anton, with what was said intact.
    newest reading of each limit wins; `GET /admin/status` shows them under `quotas`.
 
 8. What Anton was asked to do as a group admin: `GET /admin/actions` with the admin key.
+
+9. A group's fund: `POST /admin/fund {"chat": "<group name>", "treasurer": "<name> <number>", "monthly_fee": 25, "due_day": 5,
+   "members": ["<name>", "<name> <number>", …], "public_debts": false, "start_month": "2027-02", "opening_balance": 130.5,
+   "opening_debts": [{"person": "<name>", "amount": 25, "month": "2027-01"}]}` with the admin key. A later call changes only what
+   it names; `members` adds people and `remove_members` takes them out. `next_fee` with `next_fee_from` schedules a new fee.
+   A new opening balance, or a person's new opening debts, replace the earlier ones. People are charged from `start_month`,
+   or from the current month without it.
 
 ### On a volume another bot used
 

@@ -104,6 +104,17 @@ CREATE TABLE IF NOT EXISTS finance_moves (chat TEXT NOT NULL, id TEXT NOT NULL, 
   via TEXT NOT NULL, balance REAL, ref TEXT NOT NULL, exact INTEGER NOT NULL, PRIMARY KEY(chat, id));
 CREATE TABLE IF NOT EXISTS finance_notes (id INTEGER PRIMARY KEY, chat TEXT NOT NULL, text TEXT NOT NULL,
   button TEXT NOT NULL DEFAULT '', tab TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS funds (chat TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS fund_entries (id INTEGER PRIMARY KEY, chat TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('charge', 'payment', 'expense', 'adjustment')), person TEXT NOT NULL DEFAULT '',
+  month TEXT NOT NULL CHECK (month GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]'), amount_cents INTEGER NOT NULL,
+  author TEXT NOT NULL, source_message TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK (status IN ('pending', 'confirmed', 'void')), opening INTEGER NOT NULL DEFAULT 0,
+  at TEXT NOT NULL, decided_by TEXT, decided_at TEXT);
+CREATE INDEX IF NOT EXISTS fund_entries_chat ON fund_entries(chat, status);
+CREATE UNIQUE INDEX IF NOT EXISTS fund_one_charge ON fund_entries(chat, person, month) WHERE kind = 'charge';
+CREATE TABLE IF NOT EXISTS fund_keys (hash TEXT PRIMARY KEY, chat TEXT NOT NULL, person TEXT NOT NULL,
+  device TEXT NOT NULL DEFAULT '', expires TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS replies (chat TEXT NOT NULL, key TEXT NOT NULL, quoted TEXT NOT NULL,
   mine INTEGER NOT NULL, text TEXT NOT NULL DEFAULT '', PRIMARY KEY(chat, key));
 CREATE TABLE IF NOT EXISTS admin_actions (id INTEGER PRIMARY KEY, chat TEXT NOT NULL, poll TEXT NOT NULL UNIQUE,

@@ -36,7 +36,7 @@ from html import escape
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlsplit
 
-from . import agent, bridge, finance, games, github, group, moderation, quota, settings, store, voice, watch
+from . import agent, bridge, finance, fund, games, github, group, moderation, quota, settings, store, voice, watch
 from .setup import write_config, write_env
 
 log = logging.getLogger("anton")
@@ -144,6 +144,17 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(200, data, f"{finance.COOKIE}={device}; Max-Age={int(finance.DEVICE_TTL.total_seconds())}; "
                                      "Path=/g/api/finance; HttpOnly; Secure; SameSite=Strict" if device else "")
 
+    def _fund(self, name: str) -> None:
+        sent = SimpleCookie(self.headers.get("Cookie") or "").get(fund.COOKIE)
+        try:
+            data, device = fund.serve(name, self._body(), sent.value if sent else "", settings.now())
+        except fund.Denied as exc:
+            return self._json(403, {"error": str(exc)})
+        except group.GroupError as exc:
+            return self._json(400, {"error": str(exc)})
+        return self._json(200, data, f"{fund.COOKIE}={device}; Max-Age={int(fund.KEY_TTL.total_seconds())}; "
+                                     "Path=/g/api/fund; HttpOnly; Secure; SameSite=Strict" if device else "")
+
     def _body(self, limit: int = MAX_BODY) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
         if not 0 < length <= limit:
@@ -238,6 +249,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._game(m[1], m[2], self._body())
         if m := re.fullmatch(r"/g/api/finance/(\w{1,20})", path):
             return self._finance(m[1])
+        if m := re.fullmatch(r"/g/api/fund/(page|confirm|reject)", path):
+            return self._fund(m[1])
         if path == "/admin/pair" and self._admin():
             body = self._body()
             return self._json(200, pair(re.sub(r"\D", "", str(body.get("number") or "")), bool(body.get("force"))))
@@ -277,6 +290,13 @@ class Handler(BaseHTTPRequestHandler):
             except group.GroupError as exc:
                 return self._json(400, {"error": str(exc)})
             return self._json(200, {"chat": chat, **done})
+        if path == "/admin/fund" and self._admin():
+            body = self._body()
+            try:
+                chat = admin_chat(str(body.pop("chat", "")))
+                return self._json(200, {"chat": chat, **fund.administer(chat, body, settings.now())})
+            except group.GroupError as exc:
+                return self._json(400, {"error": str(exc)})
         if path == "/admin/usage" and self._admin():
             try:
                 return self._json(200, quota.save(self._body().get("limits"), settings.now()))
@@ -402,7 +422,7 @@ def status() -> dict:
                            "anton_is_admin": (data.get("admins") or {}).get("anton"), "model_tools": tools.get(row["chat"]),
                            "roles": [f"{r['title']} ({r['state']})" for r in data.get("roles") or []],
                            "history": data.get("history"), "left": bool(data.get("left_at")),
-                           "finance": finance.status(conn, row["chat"])})
+                           "finance": finance.status(conn, row["chat"]), "fund": fund.summary(conn, row["chat"])})
         turns = conn.execute("SELECT COUNT(*) n FROM turns").fetchone()["n"]
         agents = [{"t3": urlsplit(r["base"]).netloc, "computer": r["label"], "linked": bool(r["token"]), "waiting_approval": bool(r["state"]),
                    "asked": bool(r["asked"])} for r in conn.execute(
