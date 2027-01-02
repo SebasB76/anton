@@ -186,6 +186,9 @@ export function registerGroups(app, { getSock, messageQueue, maxQueue, sessionDi
       res.json({
         subject: meta.subject || '',
         description: meta.desc || '',
+        isCommunity: !!meta.isCommunity,
+        isCommunityAnnounce: !!meta.isCommunityAnnounce,
+        announce: !!meta.announce,
         participants: (meta.participants || []).map((p) => ({
           id: p.id, phone: p.phoneNumber || (String(p.id).endsWith('@s.whatsapp.net') ? p.id : ''),
           lid: p.lid || (String(p.id).endsWith('@lid') ? p.id : ''), admin: !!p.admin,

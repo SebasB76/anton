@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS github_asks (name TEXT NOT NULL, chat TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS quotas (agent TEXT NOT NULL, name TEXT NOT NULL, used REAL NOT NULL, resets TEXT NOT NULL,
   read_at TEXT NOT NULL, warned INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(agent, name));
 CREATE TABLE IF NOT EXISTS finance (chat TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS projects (chat TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS finance_keys (hash TEXT PRIMARY KEY, chat TEXT NOT NULL, kind TEXT NOT NULL,
   tab TEXT NOT NULL DEFAULT '', expires TEXT NOT NULL, used TEXT);
 CREATE TABLE IF NOT EXISTS finance_mails (chat TEXT NOT NULL, id TEXT NOT NULL, at TEXT NOT NULL, result TEXT NOT NULL,
@@ -531,20 +532,27 @@ def admins(conn: sqlite3.Connection, chat: str, now: datetime) -> set[str]:
     cached = data.get("admins") or {}
     if "anton" not in cached or parse(cached["at"]) < now - ADMINS_FRESH:
         meta = bridge.group(chat)
-        if meta.get("participants"):
-            people, me, anton = meta["participants"], set(aliases(own_ids())), {}
-            for p in people:
-                if me & {bare(i) for i in (p.get("id"), p.get("phone"), p.get("lid"))}:
-                    anton, p["admin"] = {"anton": bool(p.get("admin"))}, False
-            data["admins"] = {"ids": sorted({bare(i) for p in people if p.get("admin")
-                                             for i in (p.get("id"), p.get("phone"), p.get("lid")) if i}), "at": iso(now),
-                              **anton}
-            data["participants"] = [{"ids": sorted({bare(i) for i in (p.get("id"), p.get("phone"), p.get("lid")) if i}),
-                                     "admin": bool(p.get("admin"))} for p in people]
+        if meta:
             if meta.get("subject"):
                 data["name"] = meta["subject"]
+            if "description" in meta:
+                data["description"] = str(meta.get("description") or "").strip()[:2000]
+            for key, field in (("isCommunity", "is_community"), ("isCommunityAnnounce", "is_community_announce"),
+                               ("announce", "announce")):
+                if key in meta:
+                    data[field] = bool(meta[key])
+            if meta.get("participants"):
+                people, me, anton = meta["participants"], set(aliases(own_ids())), {}
+                for p in people:
+                    if me & {bare(i) for i in (p.get("id"), p.get("phone"), p.get("lid"))}:
+                        anton, p["admin"] = {"anton": bool(p.get("admin"))}, False
+                data["admins"] = {"ids": sorted({bare(i) for p in people if p.get("admin")
+                                                 for i in (p.get("id"), p.get("phone"), p.get("lid")) if i}), "at": iso(now),
+                                  **anton}
+                data["participants"] = [{"ids": sorted({bare(i) for i in (p.get("id"), p.get("phone"), p.get("lid")) if i}),
+                                         "admin": bool(p.get("admin"))} for p in people]
+                cached = data["admins"]
             save(conn, chat, data)
-            cached = data["admins"]
     return set(cached.get("ids") or []) | set(data.get("added_by") or [])
 
 
