@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import bridge, settings
+from . import bridge, secrecy, settings
 
 log = logging.getLogger("anton")
 
@@ -26,7 +26,20 @@ WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "do
 MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
           "noviembre", "diciembre")
 
-VERSION = 5
+VERSION = 6
+TWIN_SECONDS = 5
+MINUTE = 60
+LONG_ENOUGH = 20
+GAP = "[mensaje que no pude leer: WhatsApp no lo descifró]"
+JOURNAL_TRIGGERS = (
+    """CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid, text, name) VALUES (new.id, new.text, new.name); END""",
+    """CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF text, name ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, text, name) VALUES ('delete', old.id, old.text, old.name);
+  INSERT INTO messages_fts(rowid, text, name) VALUES (new.id, new.text, new.name); END""",
+    """CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, text, name) VALUES ('delete', old.id, old.text, old.name); END""",
+)
 GAME_TABLES = (
     """CREATE TABLE IF NOT EXISTS game_boards (chat TEXT NOT NULL, game TEXT NOT NULL, id TEXT NOT NULL UNIQUE,
   PRIMARY KEY(chat, game))""",
@@ -46,11 +59,6 @@ CREATE INDEX IF NOT EXISTS messages_chat_at ON messages(chat, at);
 CREATE INDEX IF NOT EXISTS messages_chat ON messages(chat);
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text, name, content='messages', content_rowid='id',
   tokenize='unicode61 remove_diacritics 2');
-CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-  INSERT INTO messages_fts(rowid, text, name) VALUES (new.id, new.text, new.name); END;
-CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF text ON messages BEGIN
-  INSERT INTO messages_fts(messages_fts, rowid, text, name) VALUES ('delete', old.id, old.text, old.name);
-  INSERT INTO messages_fts(rowid, text, name) VALUES (new.id, new.text, new.name); END;
 CREATE TABLE IF NOT EXISTS people (chat TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
   last_at TEXT NOT NULL, PRIMARY KEY(chat, id));
 CREATE TABLE IF NOT EXISTS decisions (poll TEXT PRIMARY KEY, chat TEXT NOT NULL, data TEXT NOT NULL, at TEXT NOT NULL);
@@ -103,7 +111,7 @@ CREATE TABLE IF NOT EXISTS admin_actions (id INTEGER PRIMARY KEY, chat TEXT NOT 
   asker_admin INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'pending', at TEXT NOT NULL, expires TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS admin_log (id INTEGER PRIMARY KEY, action INTEGER NOT NULL, at TEXT NOT NULL,
   event TEXT NOT NULL, person TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '');
-""" + "".join(f"{table};\n" for table in GAME_TABLES)
+""" + "".join(f"{made};\n" for made in (*JOURNAL_TRIGGERS, *GAME_TABLES))
 
 
 def _upgrade(conn: sqlite3.Connection) -> None:
@@ -142,6 +150,9 @@ def _upgrade(conn: sqlite3.Connection) -> None:
         for table, column in (("agent_guests", "org"), ("agent_threads", "repo"), ("agent_asks", "repo")):
             if conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+    if version < 6:
+        _merge_twins(conn)
+        secrecy.clean_actions(conn)
     conn.execute(f"PRAGMA user_version = {VERSION}")
     conn.commit()
 
@@ -234,20 +245,142 @@ def known(conn: sqlite3.Connection, chat: str) -> bool:
     return conn.execute("SELECT 1 FROM groups WHERE chat = ?", (chat,)).fetchone() is not None
 
 
+MEDIA_MARK = re.compile(
+    r"^(?:\[(?:archivo|foto|imagen|video|audio|sticker|image|ptt|gif|document|media)\b[^\]]*\]|"
+    r"<?(?:multimedia omitido|media omitted|(?:imagen|image|video|audio|sticker|gif|documento|document) "
+    r"(?:omitid[oa]|omitted)|(?:adjunto|attached):[^\n]*|[^\n]+\((?:archivo adjunto|file attached)\))>?)", re.I)
+MEDIA = "[media]"
+MEDIA_KINDS = ("media", "image", "video", "gif", "document", "ptt", "audio", "sticker")
+EDITED_MARK = re.compile(r"<(?:se editó este mensaje|this message was edited)\.?>\s*$", re.I)
+
+
+def _same_words(text: str) -> str:
+    text = unicodedata.normalize("NFKC", "".join(c for c in str(text) if unicodedata.category(c) != "Cf"))
+    text = EDITED_MARK.sub("", text).strip()
+    if text.casefold().startswith("[audio"):
+        return MEDIA
+    caption = MEDIA_MARK.sub("", text, count=1).strip()
+    text = caption or MEDIA if MEDIA_MARK.match(text) else text
+    return " ".join(re.sub(r"[*_~\ufe0f]", "", text).casefold().split())
+
+
+def _same_message(row, other) -> bool:
+    words, others = _same_words(row["text"]), _same_words(other["text"])
+    return words == others or MEDIA in (words, others) and all(
+        said == MEDIA or r["kind"] in MEDIA_KINDS for said, r in ((words, row), (others, other)))
+
+
+class _Twins:
+    def __init__(self, conn: sqlite3.Connection, chat: str):
+        self.conn, self.chat, self.taken = conn, chat, set()
+        self.ids: dict[str, str] = {}
+        self.people: dict[str, set[str]] = {"anton": {"anton"}}
+        for row in conn.execute("SELECT DISTINCT sender, name FROM messages WHERE chat = ? AND sender <> '' AND "
+                                "name <> ''", (chat,)):
+            self.people.setdefault(plain(row["name"]) or row["name"], set()).add(self._id(row["sender"]))
+
+    def _id(self, sender: str) -> str:
+        if sender not in self.ids:
+            self.ids[sender] = min(aliases([sender]) or [sender], key=len)
+        return self.ids[sender]
+
+    def _person(self, row) -> str:
+        if row["sender"]:
+            return self._id(row["sender"])
+        known = self.people.get(plain(row["name"]) or row["name"], set())
+        return next(iter(known)) if len(known) == 1 else ""
+
+    def renamed(self, row, first) -> bool:
+        person, found = self._person(row), self._person(first)
+        told_apart = parse(row["at"]).second or len(_same_words(row["text"])) >= LONG_ENOUGH
+        return not (person and found and person != found) and bool(told_apart)
+
+    def _distance(self, row, other) -> float | None:
+        if row["source"] == other["source"] == "live" or "gap" in (row["source"], other["source"]):
+            return None
+        if not _same_message(row, other):
+            return None
+        person, found = self._person(row), self._person(other)
+        if person and found and person != found:
+            return None
+        at, was = parse(row["at"]), parse(other["at"])
+        by_minute = any(r["source"] == "export" and not when.second for r, when in ((row, at), (other, was)))
+        apart = abs((at - was).total_seconds())
+        if apart >= MINUTE if by_minute else apart > TWIN_SECONDS:
+            return None
+        same = person and person == found or plain(row["name"]) == plain(other["name"])
+        return apart if same else apart + MINUTE
+
+    def find(self, row, other_sources: bool = False) -> sqlite3.Row | None:
+        at = parse(row["at"])
+        near = self.conn.execute("SELECT * FROM messages WHERE chat = ? AND at BETWEEN ? AND ?", (
+            self.chat, iso(at - timedelta(seconds=MINUTE)), iso(at + timedelta(seconds=MINUTE)))).fetchall()
+        close = [(distance, other["id"], other) for other in near if other["id"] not in self.taken
+                 and other["id"] != row["id"] and not (other_sources and other["source"] == row["source"]) and (distance := self._distance(row, other)) is not None]
+        return min(close, key=lambda c: c[:2])[2] if close else None
+
+
+def _merge_twins(conn: sqlite3.Connection) -> None:
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'messages'").fetchone():
+        return
+    for trigger in ("messages_ai", "messages_au", "messages_ad"):
+        conn.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+    for (chat,) in conn.execute("SELECT DISTINCT chat FROM messages WHERE source IN ('export', 'shared')").fetchall():
+        twins = _Twins(conn, chat)
+        for source in ("export", "shared"):
+            twins.taken = set()
+            kept: dict[tuple, sqlite3.Row] = {}
+            for row in conn.execute("SELECT * FROM messages WHERE chat = ? AND source = ? ORDER BY at, id",
+                                    (chat, source)).fetchall():
+                first = kept.setdefault((row["at"], _same_words(row["text"])), row)
+                twin = None if first is not row and twins.renamed(row, first) else twins.find(row, other_sources=True)
+                if twin:
+                    twins.taken.add(twin["id"])
+                if twin or first is not row and twins.renamed(row, first):
+                    conn.execute("DELETE FROM messages WHERE id = ?", (row["id"],))
+        data = load(conn, chat)
+        if data.get("history"):
+            data["history"].update(_history(conn, chat))
+            save(conn, chat, data)
+    conn.execute("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')")
+    for trigger in JOURNAL_TRIGGERS:
+        conn.execute(trigger)
+
+
 def add_message(conn: sqlite3.Connection, chat: str, at: datetime, text: str, *, sender: str = "", name: str = "",
-                kind: str = "text", key: str | None = None, source: str = "live") -> bool:
+                kind: str = "text", key: str | None = None, source: str = "live", twins: _Twins | None = None) -> bool:
     text = str(text or "").strip()
     if not text:
         return False
     key = key or hashlib.sha1("\x1f".join((iso(at), sender or name, text)).encode()).hexdigest()[:20]
+    row = {"id": None, "at": iso(at), "sender": sender, "name": name, "text": text, "kind": kind, "source": source}
+    if twins and (twin := twins.find(row)):
+        twins.taken.add(twin["id"])
+        return False
+    if source == "live":
+        conn.execute("DELETE FROM messages WHERE chat = ? AND key = ? AND source = 'gap'", (chat, key))
     cur = conn.execute("INSERT OR IGNORE INTO messages(chat, at, sender, name, text, kind, key, source) "
                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (chat, iso(at), sender, name, text, kind, key, source))
+    if cur.rowcount and twins:
+        twins.taken.add(cur.lastrowid)
+    elif cur.rowcount and source == "live":
+        _replace_imported(conn, chat, {**row, "id": cur.lastrowid})
     if cur.rowcount and sender and source != "anton":
         conn.execute("INSERT INTO people(chat, id, name, last_at) VALUES (?, ?, ?, ?) ON CONFLICT(chat, id) DO UPDATE "
                      "SET name = CASE WHEN excluded.name <> '' AND excluded.last_at >= people.last_at "
                      "THEN excluded.name ELSE people.name END, last_at = MAX(people.last_at, excluded.last_at)",
                      (chat, sender, name, iso(at)))
     return bool(cur.rowcount)
+
+
+def _replace_imported(conn: sqlite3.Connection, chat: str, row: dict) -> None:
+    at = parse(row["at"])
+    if not conn.execute("SELECT 1 FROM messages WHERE chat = ? AND at BETWEEN ? AND ? AND source IN ('export', 'shared')",
+                        (chat, iso(at - timedelta(seconds=MINUTE)), iso(at + timedelta(seconds=MINUTE)))).fetchone():
+        return
+    twin = _Twins(conn, chat).find(row)
+    if twin and twin["source"] in ("export", "shared"):
+        conn.execute("DELETE FROM messages WHERE id = ?", (twin["id"],))
 
 
 def write_heard(conn: sqlite3.Connection, chat: str, key: str, text: str) -> None:
@@ -340,15 +473,19 @@ def parse_export(text: str, tz: ZoneInfo) -> list[dict]:
     return out
 
 
+def _history(conn: sqlite3.Connection, chat: str) -> dict:
+    stats = conn.execute("SELECT COUNT(*) n, MIN(at) a, MAX(at) b, COUNT(DISTINCT name) p FROM messages "
+                         "WHERE chat = ? AND source <> 'anton'", (chat,)).fetchone()
+    return {"messages": stats["n"], "from": stats["a"], "to": stats["b"], "people": stats["p"]}
+
+
 def import_rows(chat: str, rows: list[dict], source: str) -> dict:
     with connect() as conn:
+        twins = _Twins(conn, chat)
         added = sum(add_message(conn, chat, r["at"], r["text"], sender=r.get("sender", ""), name=r.get("name", ""),
-                                kind=r.get("kind", "text"), source=source) for r in rows)
+                                kind=r.get("kind", "text"), source=source, twins=twins) for r in rows)
         data = load(conn, chat)
-        stats = conn.execute("SELECT COUNT(*) n, MIN(at) a, MAX(at) b, COUNT(DISTINCT name) p FROM messages "
-                             "WHERE chat = ? AND source <> 'anton'", (chat,)).fetchone()
-        data["history"] = {"messages": stats["n"], "from": stats["a"], "to": stats["b"], "people": stats["p"],
-                           "imported_at": iso(settings.now())}
+        data["history"] = {**_history(conn, chat), "imported_at": iso(settings.now())}
         save(conn, chat, data)
     return {"added": added, **data["history"]}
 

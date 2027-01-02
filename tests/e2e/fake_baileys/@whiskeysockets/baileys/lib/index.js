@@ -3,7 +3,13 @@ import path from 'node:path';
 
 export const DisconnectReason = { loggedOut: 401, restartRequired: 515 };
 export const Browsers = { ubuntu: (browser) => ['Ubuntu', browser, '22.04'] };
-export const proto = { DeviceProps: { encode: () => null } };
+export const proto = {
+  DeviceProps: { encode: () => null },
+  WebMessageInfo: { StubType: { CIPHERTEXT: 2 } },
+};
+export const normalizeMessageContent = (message) => message;
+export const getUrlFromDirectPath = (directPath) => directPath;
+export const hkdf = () => Buffer.alloc(112);
 
 export async function fetchLatestBaileysVersion() {
   return { version: [2, 3000, 0] };

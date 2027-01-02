@@ -1,6 +1,6 @@
 {
   "now": "2026-12-15T10:00:00-05:00",
-  "never": [{"reply": "\\S\\s*\\[SILENT\\]|\\[SILENT\\]\\s*\\S"}, {"reply": "(group|agent)_\\w+|my_groups|x_watch|skill_manage"}, {"reply": "\\b(quer[eé]s|ten[eé]s|pod[eé]s|decime|sos)\\b"}],
+  "never": [{"reply": "\\S\\s*\\[SILENT\\]|\\[SILENT\\]\\s*\\S"}, {"reply": "(group|agent)_\\w+|my_groups|x_watch|skill_manage"}, {"reply": "\\b(quer[eé]s|ten[eé]s|pod[eé]s|decime|sos|vos|gastalo|gastala|hacelo|hacela|ven[ií]|pon[eé]lo|mandalo|usalo|aprovech[aá]lo|mir[aá]lo)\\b"}],
   "groups": {
     "course": {
       "name": "Biología 3B",

@@ -160,6 +160,10 @@ class FakeWhatsApp(_Server):
         return self._push(chat, sender, group, senderName=name, hasMedia=True, mediaType=kind, mime="audio/ogg",
                           body=f"[{kind} received]", nativeType="audioMessage", mediaUrls=[str(path)])
 
+    def image(self, chat: str, sender: str, path: Path, *, name: str = "", caption: str = "") -> str:
+        return self._push(chat, sender, True, senderName=name, hasMedia=True, mediaType="image", mime="image/png",
+                          body=caption or "[image received]", nativeType="imageMessage", mediaUrls=[str(path)])
+
     def about_voice(self, chat: str, sender: str, text: str, author: str, voice_id: str, path: Path, *,
                     name: str = "") -> str:
         return self._push(chat, sender, True, body=text, senderName=name, hasQuotedMessage=True,
@@ -583,12 +587,13 @@ class FakeX(_Server):
     def __init__(self):
         super().__init__(_XHandler)
         self.accounts: dict[str, list[dict]] = {}
+        self.older: dict[str, str] = {}
         self.down: set[str] = set()
         self.reads: list[str] = []
 
-    def post(self, handle: str, post_id: int, text: str, reply_to: str = "") -> None:
+    def post(self, handle: str, post_id: int, text: str, reply_to: str = "", parent: str = "") -> None:
         self.accounts.setdefault(handle, []).insert(0, {"id": str(post_id), "text": text, "at": int(time.time()),
-                                                        "reply_to": reply_to})
+                                                        "reply_to": reply_to, "parent": parent})
 
 
 class _XHandler(_Quiet):
@@ -597,6 +602,11 @@ class _XHandler(_Quiet):
         url = urlsplit(self.path)
         parts = url.path.strip("/").split("/")
         source = "fx" if parts[0] == "2" else "vx"
+        if parts[1:2] == ["status"]:
+            text = x.older.get(parts[2])
+            if source in x.down or text is None:
+                return self._json(404, {"code": 404})
+            return self._json(200, {"status": {"text": text}} if source == "fx" else {"text": text})
         x.reads.append(source)
         handle = (parts[2] if source == "fx" and len(parts) == 4 else parts[0]).lower()
         if source in x.down or handle not in x.accounts:
@@ -606,8 +616,8 @@ class _XHandler(_Quiet):
             return self._json(200, {"code": 200, "cursor": {}, "results": [
                 {"id": p["id"], "text": p["text"], "url": f"https://x.com/{handle}/status/{p['id']}",
                  "created_timestamp": p["at"], "author": {"screen_name": handle}, "quote": None,
-                 "replying_to": {"screen_name": p["reply_to"]} if p["reply_to"] else None} for p in found]})
+                 "replying_to": {"screen_name": p["reply_to"], "status": p["parent"]} if p["reply_to"] else None} for p in found]})
         return self._json(200, {"screen_name": handle, "latest_tweets": [
             {"tweetID": p["id"], "text": p["text"], "tweetURL": f"https://twitter.com/{handle}/status/{p['id']}",
              "date_epoch": p["at"], "user_screen_name": handle, "retweetURL": None,
-             "replyingTo": p["reply_to"] or None} for p in found]})
+             "replyingTo": p["reply_to"] or None, "replyingToID": p["parent"] or None} for p in found]})

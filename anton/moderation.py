@@ -6,7 +6,7 @@ import re
 import sqlite3
 from datetime import datetime, timedelta
 
-from . import bridge, settings
+from . import bridge, secrecy, settings
 from .store import add_message, aliases, bare, connect, iso, name_of, note_sent, own_ids, parse, plain
 
 log = logging.getLogger("anton")
@@ -113,7 +113,8 @@ def _find_message(conn: sqlite3.Connection, args: dict, room: Room, asked: sqlit
             raise ModerationError("no encontré ese mensaje en los últimos dos días. Pide que respondan al mensaje que "
                                   "quieren borrar.")
         if len(rows) > 1:
-            options = "\n".join(f"{r['id']} · {_when(r['at'])}, {r['name'] or 'alguien'}: {_clip(r['text'], 150)}" for r in rows[:8])
+            options = "\n".join(f"{r['id']} · {_when(r['at'])}, {r['name'] or 'alguien'}: "
+                                + (secrecy.HIDDEN if secrecy.sensitive(r["text"]) else _clip(r["text"], 150)) for r in rows[:8])
             raise ModerationError("hay varios mensajes así. Si por lo que te pidieron está claro cuál es, llama otra vez "
                                   f"con su «message_id»; si no, pregunta cuál. Del más nuevo al más viejo:\n{options}")
     else:
@@ -180,9 +181,21 @@ def _plan(conn: sqlite3.Connection, args: dict, room: Room, asked: sqlite3.Row, 
     raise ModerationError(f"«action» es una de: {', '.join(ACTIONS)}.")
 
 
+def _without_secrets(plan: dict, args: dict, asked: str) -> dict:
+    if not secrecy.sensitive(plan.get("excerpt"), args.get("message"), args.get("text"), asked):
+        return plan
+    quiet = {**plan, "what": secrecy.cover(plan["what"], True), "done": secrecy.cover(plan["done"], True)}
+    if quiet.pop("excerpt", ""):
+        quiet["warning"] = f" {secrecy.UNREPEATED}"
+    if plan.get("before") and secrecy.sensitive(args.get("text")):
+        quiet.update(what="cambiar la descripción del grupo", before=f"Hay una descripción nueva {secrecy.UNREPEATED}.")
+    return quiet
+
+
 def _question(plan: dict, room: Room, name: str, admin: bool) -> str:
     start = f"{_clip(name, 25)}, ¿confirmas? Voy a {plan['what']}" if admin else f"{_clip(name, 25)} pide {plan['what']}"
     end = f" en «{_clip(room.name, 25)}». " + ("" if admin else "Decide un admin. ") + "Caduca en 10 min."
+    start += plan.get("warning", "")
     if plan.get("excerpt"):
         start += f": «{_clip(plan['excerpt'], QUESTION_LIMIT - len(start) - len(end) - 6)}»"
     return start + end
@@ -201,7 +214,7 @@ def ask(args: dict, chat: str, ids: list[str], message: str, now: datetime) -> d
         if asked is None:
             raise ModerationError("esto lo haces solo cuando alguien te lo acaba de pedir en el grupo.")
         reply = conn.execute("SELECT * FROM replies WHERE chat = ? AND key = ?", (chat, message)).fetchone()
-        plan = _plan(conn, args, room, asked, reply, now)
+        plan = _without_secrets(_plan(conn, args, room, asked, reply, now), args, asked["text"])
         if not plan["command"].get("mine") and not room.anton_is_admin():
             raise ModerationError("no soy admin de este grupo. Un admin me hace admin desde la info del grupo: toca mi "
                                   "nombre y «Designar como admin. del grupo».")
@@ -236,6 +249,11 @@ def waiting(chat: str, poll: str) -> bool:
         return conn.execute("SELECT 1 FROM admin_actions WHERE chat = ? AND poll = ?", (chat, poll)).fetchone() is not None
 
 
+def _forget_command(conn: sqlite3.Connection, action: int) -> None:
+    row = conn.execute("SELECT command FROM admin_actions WHERE id = ?", (action,)).fetchone()
+    conn.execute("UPDATE admin_actions SET command = ? WHERE id = ?", (secrecy.spent_command(row["command"]), action))
+
+
 def _claim(conn: sqlite3.Connection, action: int, state: str) -> bool:
     return bool(conn.execute("UPDATE admin_actions SET state = ? WHERE id = ? AND state = 'pending'",
                              (state, action)).rowcount)
@@ -265,6 +283,8 @@ def answer(chat: str, poll: str, yes: bool, ids: list[str], now: datetime) -> st
         if not _claim(conn, row["id"], "running" if yes else "cancelled"):
             return ""
         _note(conn, row["id"], "confirmed" if yes else "cancelled", now, ids, name)
+        if not yes:
+            _forget_command(conn, row["id"])
     return _run(row, room, name) if yes else f"Cancelado, no hice nada. Lo canceló {name}."
 
 
@@ -281,10 +301,12 @@ def _run(row: sqlite3.Row, room: Room, name: str) -> str:
     detail = "" if state == "done" else json.dumps(result, ensure_ascii=False)
     with connect() as conn:
         conn.execute("UPDATE admin_actions SET state = ? WHERE id = ?", (state, row["id"]))
-        _note(conn, row["id"], state, settings.now(), detail=detail)
+        _note(conn, row["id"], state, settings.now(), detail=secrecy.cover(detail))
+        _forget_command(conn, row["id"])
         if state == "done" and command["action"] == "delete":
             conn.execute("UPDATE messages SET text = ? WHERE chat = ? AND key IN (?, ?)",
                          (ERASED, row["chat"], command["target"], row["poll"]))
+            conn.execute("UPDATE replies SET text = '' WHERE chat = ? AND quoted = ?", (row["chat"], command["target"]))
     if state == "unknown":
         return f"WhatsApp no me respondió y no sé si quedó: {row['what']}. Revísenlo antes de pedírmelo otra vez."
     if state == "failed":
@@ -309,6 +331,7 @@ def expire(now: datetime) -> None:
             state = "expired" if row["state"] == "pending" else "unknown"
             conn.execute("UPDATE admin_actions SET state = ? WHERE id = ?", (state, row["id"]))
             _note(conn, row["id"], state, now)
+            _forget_command(conn, row["id"])
 
 
 def recent(conn: sqlite3.Connection, chat: str, now: datetime) -> list[str]:
