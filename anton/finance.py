@@ -179,8 +179,6 @@ def stop(chat: str) -> None:
             return
         for table in ("finance", "finance_keys", "finance_mails", "finance_moves", "finance_notes"):
             conn.execute(f"DELETE FROM {table} WHERE chat = ?", (chat,))
-        conn.execute("INSERT INTO messages_fts(messages_fts, rowid, text, name) SELECT 'delete', id, text, name "
-                     "FROM messages WHERE chat = ?", (chat,))
         conn.execute("DELETE FROM messages WHERE chat = ?", (chat,))
 
 
